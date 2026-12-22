@@ -115,7 +115,7 @@ jobs:
           . ./scripts/dev-shell.ps1
           python scripts/ci-check-cmake.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/ci-no-cmake-warnings.py cmake --preset windows-release "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET" -DKALVE137_WARNINGS_AS_ERRORS=ON -Werror=author
+          python scripts/ci-no-cmake-warnings.py cmake --preset windows-release -DKALVE137_WARNINGS_AS_ERRORS=ON -Werror=author
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/ci-no-cmake-warnings.py cmake --build --preset windows-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
