@@ -209,10 +209,16 @@ TEST_F(PanelPickPairTest, ShowsPickedEdgesFacesAndBodiesWhereTheOldViewDoes)
                 render::Highlight bare = full;
                 bare.selected.clear();
                 bare.selectedOutline.clear();
+                bare.selectedDrawn.clear();
                 ui->viewport()->setHighlight(bare);
                 const QRgb behind = medianAt(ui->canvasImage(), at);
                 ui->viewport()->setHighlight(full);
-                expected = towardGold(behind, pick.oldPreviewCovers ? render::kHiddenFaceWeight : render::kSelectedMix);
+                if (has(full.selectedDrawn, render::PickKind::Face)) {
+                    expected = rgbOf(render::highlighted(encodedOf(behind), false, true));
+                } else {
+                    expected =
+                        towardGold(behind, pick.oldPreviewCovers ? render::kHiddenFaceWeight : render::kSelectedMix);
+                }
             }
             rule = gapOf(expected, medianAt(picked, at));
             EXPECT_LE(rule, kRuleTolerance)

@@ -135,6 +135,7 @@ private:
     std::vector<const core::Body*> highlightedBodies(const core::Model& model, core::FeatureId featureId) const;
     void showPicks(const Resolved& resolved, const std::vector<const core::Body*>& bodies);
     void showPreview(const core::Document& document, const core::Model& model);
+    void showMovedFaces(const Resolved& resolved, const core::Model& model);
     void endPreview();
     std::set<core::BodyKey> previewBodies(const core::Model& model) const;
     core::FilletSet& activeSet(core::FilletFeature& fillet);
