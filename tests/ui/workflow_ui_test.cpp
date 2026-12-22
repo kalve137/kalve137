@@ -288,7 +288,7 @@ TEST_F(WorkflowTest, WithoutLookAtTheViewStaysPutThroughASketch)
 {
     app::Preferences preferences = app::Preferences::load();
     preferences.lookAtSketch = false;
-    preferences.save();
+    preferences.save(app::Preferences::load());
     ui = std::make_unique<UiDriver>();
     ui->settle();
     const std::vector<QPointF> before = viewMarks(*ui);
