@@ -269,18 +269,30 @@ list(JOIN viewport_tests ":" viewport_filter)
 set(unscaled_env "QT_ENABLE_HIGHDPI_SCALING=0;QT_FONT_DPI=96")
 set(ui_env "${unscaled_env};QT_SCALE_FACTOR=1")
 set(viewport_env "${ui_env};KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new")
+set(ui_fixture)
+if(WIN32)
+    set(file_dialog_copy "${CMAKE_CURRENT_BINARY_DIR}/file-dialog-history.reg")
+    foreach(action save restore)
+        add_test(NAME FileDialogHistory.${action}
+            COMMAND ${CMAKE_COMMAND} -DACTION=${action} "-DCOPY=${file_dialog_copy}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/file_dialog_history.cmake")
+    endforeach()
+    set_tests_properties(FileDialogHistory.save PROPERTIES LABELS ui FIXTURES_SETUP file_dialog_history)
+    set_tests_properties(FileDialogHistory.restore PROPERTIES LABELS ui FIXTURES_CLEANUP file_dialog_history)
+    set(ui_fixture FIXTURES_REQUIRED file_dialog_history)
+endif()
 gtest_discover_tests(kalve137_uitests
     TEST_FILTER -${ui_serial_filter}
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60
-    PROPERTIES LABELS ui ENVIRONMENT "${ui_env}"
+    PROPERTIES LABELS ui ENVIRONMENT "${ui_env}" ${ui_fixture}
 )
 gtest_discover_tests(kalve137_uitests
     TEST_PREFIX Viewport.
     TEST_FILTER ${viewport_filter}-${ui_serial_filter}
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60
-    PROPERTIES LABELS ui ENVIRONMENT "${viewport_env}"
+    PROPERTIES LABELS ui ENVIRONMENT "${viewport_env}" ${ui_fixture}
 )
 foreach(test IN LISTS ui_serial)
     set(names ${test})
@@ -296,6 +308,7 @@ foreach(test IN LISTS ui_serial)
         add_test(NAME ${name} COMMAND kalve137_uitests --gtest_filter=${test})
         set_tests_properties(${name} PROPERTIES
             LABELS ui
+            ${ui_fixture}
             RESOURCE_LOCK ui_serial
             SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
         )
@@ -316,6 +329,7 @@ foreach(scale 125 150 175)
     set_tests_properties(ScreenTest.AtScale${scale} PROPERTIES
         ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=${whole}.${part};KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/scale-${scale}"
         LABELS ui
+        ${ui_fixture}
     )
 endforeach()
 add_test(NAME Viewport.ViewportTest.AtScale150
@@ -323,4 +337,5 @@ add_test(NAME Viewport.ViewportTest.AtScale150
 set_tests_properties(Viewport.ViewportTest.AtScale150 PROPERTIES
     ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=1.5;KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new-scale-150"
     LABELS ui
+    ${ui_fixture}
 )
