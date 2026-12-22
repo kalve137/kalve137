@@ -30,7 +30,7 @@ target_link_libraries(kalve137_render_rhi
         Qt6::GuiPrivate
         Qt6::Svg
 )
-qt_add_shaders(kalve137_render_rhi "kalve137_body_shaders"
+kalve137_add_shaders(kalve137_render_rhi kalve137_body_shaders
     PREFIX "/kalve137/shaders"
     BASE shaders
     # The palette lookup needs texelFetch, which GLSL ES 100 and GLSL 120 lack.
