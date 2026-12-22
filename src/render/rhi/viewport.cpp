@@ -537,8 +537,7 @@ void Viewport::refreshMarkers()
 void Viewport::setScene(snapshot::Scene scene)
 {
     m_scene = std::move(scene);
-    m_bounds = render::sceneBounds(m_scene);
-    m_camera.fitDepth(m_bounds);
+    refreshBounds();
     refreshSketches();
     refreshActiveSketch();
     refreshPreview();
@@ -574,7 +573,17 @@ void Viewport::setPickScene(std::optional<snapshot::Scene> scene)
         return;
     }
     m_pickScene = std::move(scene);
+    refreshBounds();
     updateChunks();
+}
+
+void Viewport::refreshBounds()
+{
+    m_bounds = render::sceneBounds(m_scene);
+    if (m_pickScene) {
+        m_bounds = unite(m_bounds, render::sceneBounds(*m_pickScene));
+    }
+    m_camera.fitDepth(m_bounds);
 }
 
 void Viewport::updateChunks()
