@@ -12,6 +12,7 @@
 #include "app/panels/properties_dialog.h"
 #include "app/panels/timeline_widget.h"
 #include "app/session/autosave.h"
+#include "app/session/design_loader.h"
 #include "app/session/design_session.h"
 #include "app/session/paths.h"
 #include "app/session/preferences_dialog.h"
@@ -58,12 +59,14 @@
 #include <QMenuBar>
 #include <QPainter>
 #include <QPixmap>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
 #include <QStatusBar>
 #include <QSvgRenderer>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -136,6 +139,22 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_hint->setObjectName(QStringLiteral("statusHint"));
     m_hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusBar()->addWidget(m_hint, 1);
+    m_openProgress = new QProgressBar(this);
+    m_openProgress->setTextVisible(false);
+    m_openProgress->setFixedWidth(theme::kWidthStatusProgress);
+    m_openProgress->hide();
+    m_openCancel = new QToolButton(this);
+    m_openCancel->setText(tr("Cancel"));
+    m_openCancel->setToolTip(tr("Stop opening and keep the current design (Esc)"));
+    m_openCancel->hide();
+    connect(m_openCancel, &QToolButton::clicked, this, &MainWindow::cancelOpening);
+    m_openPoll = new QTimer(this);
+    m_openPoll->setInterval(kOpenPollMs);
+    connect(m_openPoll, &QTimer::timeout, this,
+            [this] { m_openProgress->setValue(static_cast<int>(m_loader->progress() * kOpenProgressSteps)); });
+    m_loader = new DesignLoader(this);
+    connect(m_loader, &DesignLoader::loaded, this, &MainWindow::adoptOpened);
+    connect(m_loader, &DesignLoader::failed, this, &MainWindow::failOpening);
     new ModalScrim(this);
 
     if (!restoreGeometry(QSettings().value(kWindowGeometryKey).toByteArray()) ||
@@ -229,6 +248,10 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
 
 MainWindow::~MainWindow()
 {
+    m_loader->cancel();
+    if (m_opening) {
+        QGuiApplication::restoreOverrideCursor();
+    }
     m_measurePanel->stop();
     m_featurePanel->cancel();
     m_sketchEditor->end();

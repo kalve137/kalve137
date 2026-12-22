@@ -13,9 +13,12 @@
 #include "core/shape_store.h"
 #include "core/snapshot_cache.h"
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,7 +30,10 @@ class QDockWidget;
 class QFrame;
 class QLabel;
 class QMenu;
+class QProgressBar;
+class QTimer;
 class QToolBar;
+class QToolButton;
 
 namespace kalve137::viewer {
 class OcctViewWidget;
@@ -43,6 +49,7 @@ class Autosave;
 class BrowserPanel;
 class CameraCommands;
 class CommandSearch;
+class DesignLoader;
 class DesignSession;
 class FeaturePanel;
 class MeasurePanel;
@@ -55,7 +62,9 @@ class SketchPalette;
 class TimelineWidget;
 class ViewControls;
 class ViewProjection;
+class LoadProgress;
 struct ImportedStep;
+struct LoadedDesign;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -66,6 +75,8 @@ public:
 
     void openDesignAt(const std::filesystem::path& path);
     void openDesignWhenShown(const std::filesystem::path& path);
+    bool isOpening() const { return m_opening.has_value(); }
+    bool waitUntilOpened();
     void addImport(const std::filesystem::path& path, ImportedStep imported);
     viewer::OcctViewWidget* oldView() const { return m_view; }
     render::Viewport* viewport() const { return m_viewport; }
@@ -73,6 +84,9 @@ public:
     PickSource* picks() const { return m_picks; }
     Scene* scene() const { return m_scene.get(); }
     void beginSketch(core::FeatureId id);
+
+signals:
+    void openingFinished(bool opened);
 
 protected:
     bool event(QEvent* event) override;
@@ -105,8 +119,23 @@ private:
     void onViewSelection();
     void onViewHover();
 
+    struct Opening {
+        QString name;
+        QString failureTitle;
+        QString doneMessage;
+        std::function<void(LoadedDesign&)> adopt;
+        std::uint64_t serial = 0;
+        bool adopted = false;
+    };
+
     void restoreSession();
     void offerRecovery();
+    void startOpening(Opening opening, std::function<std::unique_ptr<LoadedDesign>(LoadProgress&)> job);
+    void adoptOpened(const std::shared_ptr<LoadedDesign>& design);
+    void failOpening(const QString& message);
+    bool cancelOpening();
+    void endOpening(bool opened);
+    void showOpeningState();
     void showVersionHistory();
     bool maybeSave();
     bool save();
@@ -148,6 +177,8 @@ private:
     void lookAtSketch();
 
     static constexpr int kMessageTimeoutMs = 5000;
+    static constexpr int kOpenProgressSteps = 1000;
+    static constexpr int kOpenPollMs = 50;
 
     Preferences m_preferences;
     DesignSession* m_session = nullptr;
@@ -176,6 +207,16 @@ private:
     QLabel* m_sketchStatus = nullptr;
     QLabel* m_hint = nullptr;
     QMenu* m_recentMenu = nullptr;
+
+    DesignLoader* m_loader = nullptr;
+    std::optional<Opening> m_opening;
+    std::uint64_t m_openings = 0;
+    bool m_opened = false;
+    QElapsedTimer m_openTimer;
+    QProgressBar* m_openProgress = nullptr;
+    QToolButton* m_openCancel = nullptr;
+    QTimer* m_openPoll = nullptr;
+    std::vector<QAction*> m_designActions;
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;

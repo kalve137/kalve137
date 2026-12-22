@@ -219,6 +219,9 @@ void MainWindow::editFeature(core::FeatureId id)
 
 void MainWindow::escape()
 {
+    if (cancelOpening()) {
+        return;
+    }
     if (m_measurePanel->isActive()) {
         m_measurePanel->stop();
         return;

@@ -818,7 +818,7 @@ std::vector<geometry::StepPart> Model::stepParts() const
     return result;
 }
 
-Model recompute(const Document& document, FaceLookup* lookup)
+Model recompute(const Document& document, FaceLookup* lookup, const std::function<bool()>& stopped)
 {
     const auto start = std::chrono::steady_clock::now();
     Model model;
@@ -826,6 +826,9 @@ Model recompute(const Document& document, FaceLookup* lookup)
     const auto& features = document.features();
     std::size_t failed = 0;
     for (std::size_t i = 0; i < features.size(); ++i) {
+        if (stopped && stopped()) {
+            return model;
+        }
         const Feature& feature = features[i];
         if (i >= document.marker()) {
             model.status[feature.id] = {FeatureHealth::RolledBack, {}};

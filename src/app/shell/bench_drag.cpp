@@ -337,6 +337,7 @@ int runBenchDrag(const StartupOptions& options, const std::filesystem::path& des
         return 1;
     }
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     auto* session = window.findChild<DesignSession*>();
     auto* panel = window.findChild<FeaturePanel*>();

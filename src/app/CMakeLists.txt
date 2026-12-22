@@ -39,6 +39,10 @@ add_library(kalve137_app STATIC
     panels/timeline_widget.h
     session/autosave.cpp
     session/autosave.h
+    session/design_load.cpp
+    session/design_load.h
+    session/design_loader.cpp
+    session/design_loader.h
     session/design_session.cpp
     session/design_session.h
     session/paths.h

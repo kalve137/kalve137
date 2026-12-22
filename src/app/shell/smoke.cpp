@@ -127,6 +127,7 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
     }
     if (loaded) {
         window.openDesignAt(design);
+        report.check(window.waitUntilOpened(), std::format("Open {} in the window", utf8(design)));
         QCoreApplication::processEvents();
         const core::Model& model = window.findChild<DesignSession*>()->model();
         int failed = 0;

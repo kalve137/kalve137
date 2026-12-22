@@ -4,8 +4,13 @@
 #include "app/shell/main_window.h"
 
 #include "app/feature/feature_panel.h"
+#include "app/feature/measure_panel.h"
+#include "app/panels/browser_panel.h"
 #include "app/panels/project_panel.h"
+#include "app/panels/timeline_widget.h"
 #include "app/session/autosave.h"
+#include "app/session/design_load.h"
+#include "app/session/design_loader.h"
 #include "app/session/design_session.h"
 #include "app/session/paths.h"
 #include "app/session/step_import.h"
@@ -14,6 +19,7 @@
 #include "app/shell/version_dialog.h"
 #include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
+#include "app/view/scene.h"
 
 #include "core/history.h"
 #include "core/serialization.h"
@@ -42,6 +48,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -180,10 +187,15 @@ ImportedStep readStepInBackground(QWidget* parent, const std::filesystem::path& 
     return task.get();
 }
 
+void reportFailure(QWidget* parent, const QString& title, const QString& message)
+{
+    K137_ERROR(Io, "{}: {}", title.toStdString(), message.toStdString());
+    QMessageBox::critical(parent, title, message);
+}
+
 void reportFailure(QWidget* parent, const QString& title, const std::exception& error)
 {
-    K137_ERROR(Io, "{}: {}", title.toStdString(), error.what());
-    QMessageBox::critical(parent, title, QString::fromUtf8(error.what()));
+    reportFailure(parent, title, QString::fromUtf8(error.what()));
 }
 
 void rememberProject(const std::filesystem::path& root)
@@ -237,15 +249,28 @@ void MainWindow::offerRecovery()
     const QAbstractButton* clicked = box.clickedButton();
     const char* choice = clicked == recover ? "recovered" : clicked == discard ? "discarded" : "postponed";
     K137_INFO(App, "Recovery offered for {}, {}", name.toStdString(), choice);
-    if (clicked == recover) {
-        leaveModes();
-        m_session->recover(std::move(recovery->document), recovery->source);
-        m_cameraCommands->home(CameraCommands::Move::Jump);
-        statusBar()->showMessage(tr("Recovered %1, save to keep it").arg(name), kMessageTimeoutMs);
-    }
-    if (clicked == recover || clicked == discard) {
+    if (clicked == discard) {
         Autosave::remove(*recovery);
     }
+    if (clicked != recover) {
+        return;
+    }
+    auto kept = std::make_shared<Recovery>(std::move(*recovery));
+    Opening opening{.name = name,
+                    .failureTitle = tr("Recovery Failed"),
+                    .doneMessage = tr("Recovered %1, save to keep it").arg(name),
+                    .adopt = [this, kept](LoadedDesign& design) {
+                        m_session->adopt(design, true);
+                        Autosave::remove(*kept);
+                    }};
+    startOpening(std::move(opening),
+                 [document = std::move(kept->document), source = kept->source](LoadProgress& progress) mutable {
+                     auto design = std::make_unique<LoadedDesign>();
+                     design->path = source;
+                     design->document = std::move(document);
+                     prepareDesign(*design, progress);
+                     return design;
+                 });
 }
 
 void MainWindow::showVersionHistory()
@@ -354,6 +379,7 @@ void MainWindow::newDesign()
     if (!maybeSave()) {
         return;
     }
+    cancelOpening();
     leaveModes();
     m_session->reset(core::Document{}, {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
@@ -402,32 +428,154 @@ void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
 void MainWindow::openDesignAt(const std::filesystem::path& path)
 {
     const QString fileName = toQString(path.filename());
-    statusBar()->showMessage(tr("Opening %1...").arg(fileName));
-    statusBar()->repaint();
-    std::optional<BusyCursor> busy(std::in_place);
-    core::Document document;
-    try {
-        document = core::loadDesign(path, shapesOf(path));
-    } catch (const std::exception& error) {
-        busy.reset();
-        statusBar()->clearMessage();
-        reportFailure(this, tr("Open Failed"), error);
-        return;
+    Opening opening{.name = fileName,
+                    .failureTitle = tr("Open Failed"),
+                    .doneMessage = tr("Opened %1").arg(fileName),
+                    .adopt = [this](LoadedDesign& design) {
+                        const std::filesystem::path folder = design.path.parent_path();
+                        std::error_code ec;
+                        if (core::Project::isProjectFolder(folder) &&
+                            (!m_project || !std::filesystem::equivalent(m_project->root(), folder, ec))) {
+                            try {
+                                setProject(core::Project::open(folder));
+                            } catch (const std::exception& error) {
+                                K137_WARN(Io, "Opening the design's project failed: {}", error.what());
+                            }
+                        }
+                        m_shapes = std::move(design.shapes);
+                        m_session->adopt(design, false);
+                    }};
+    startOpening(std::move(opening), [path](LoadProgress& progress) {
+        std::unique_ptr<LoadedDesign> design = readDesign(path, progress);
+        prepareDesign(*design, progress);
+        return design;
+    });
+}
+
+void MainWindow::startOpening(Opening opening, std::function<std::unique_ptr<LoadedDesign>(LoadProgress&)> job)
+{
+    if (m_opening) {
+        K137_INFO(Io, "Opening {} superseded by {}", m_opening->name.toStdString(), opening.name.toStdString());
+    } else {
+        QGuiApplication::setOverrideCursor(Qt::BusyCursor);
     }
     leaveModes();
-    const std::filesystem::path folder = path.parent_path();
-    std::error_code ec;
-    if (core::Project::isProjectFolder(folder) &&
-        (!m_project || !std::filesystem::equivalent(m_project->root(), folder, ec))) {
-        try {
-            setProject(core::Project::open(folder));
-        } catch (const std::exception& error) {
-            K137_WARN(Io, "Opening the design's project failed: {}", error.what());
-        }
+    m_measurePanel->stop();
+    K137_INFO(Io, "Opening {} on the worker", opening.name.toStdString());
+    opening.serial = ++m_openings;
+    m_opening = std::move(opening);
+    m_openTimer.start();
+    m_loader->start(std::move(job));
+    statusBar()->showMessage(tr("Opening %1...").arg(m_opening->name));
+    showOpeningState();
+}
+
+void MainWindow::adoptOpened(const std::shared_ptr<LoadedDesign>& design)
+{
+    if (!m_opening) {
+        return;
     }
-    m_session->reset(std::move(document), path);
-    m_cameraCommands->home(CameraCommands::Move::Jump);
-    statusBar()->showMessage(tr("Opened %1").arg(fileName), kMessageTimeoutMs);
+    QElapsedTimer timer;
+    timer.start();
+    const qint64 worker = m_openTimer.elapsed();
+    Opening& opening = *m_opening;
+    opening.adopted = true;
+    showOpeningState();
+    leaveModes();
+    opening.adopt(*design);
+    const bool stepping = m_scene->isShowingBodies();
+    m_cameraCommands->home(CameraCommands::Move::Jump, stepping ? design->bounds : Bnd_Box());
+    K137_INFO(Io, "Opened {}: {} ms until ready on the worker, {} ms to swap in on the UI thread",
+              opening.name.toStdString(), worker, timer.elapsed());
+    if (!stepping) {
+        endOpening(true);
+        return;
+    }
+    connect(
+        m_scene.get(), &Scene::bodiesShown, this,
+        [this, serial = opening.serial] {
+            if (m_opening && m_opening->serial == serial) {
+                m_cameraCommands->home(CameraCommands::Move::Jump);
+                endOpening(true);
+            }
+        },
+        Qt::SingleShotConnection);
+}
+
+void MainWindow::failOpening(const QString& message)
+{
+    if (!m_opening) {
+        return;
+    }
+    const QString title = m_opening->failureTitle;
+    endOpening(false);
+    statusBar()->clearMessage();
+    reportFailure(this, title, message);
+}
+
+bool MainWindow::cancelOpening()
+{
+    if (!m_opening || m_opening->adopted) {
+        return false;
+    }
+    m_loader->cancel();
+    K137_INFO(Io, "Opening {} canceled", m_opening->name.toStdString());
+    endOpening(false);
+    statusBar()->showMessage(tr("Opening canceled"), kMessageTimeoutMs);
+    return true;
+}
+
+void MainWindow::endOpening(bool opened)
+{
+    if (!m_opening) {
+        return;
+    }
+    const QString done = m_opening->doneMessage;
+    m_opening.reset();
+    m_opened = opened;
+    QGuiApplication::restoreOverrideCursor();
+    showOpeningState();
+    if (opened) {
+        statusBar()->showMessage(done, kMessageTimeoutMs);
+    }
+    emit openingFinished(opened);
+}
+
+void MainWindow::showOpeningState()
+{
+    const bool opening = isOpening();
+    const bool cancelable = m_opening.has_value() && !m_opening->adopted;
+    centralWidget()->setEnabled(!opening);
+    m_timeline->setEnabled(!opening);
+    m_browser->setEnabled(!opening);
+    if (opening && m_openProgress->isHidden()) {
+        statusBar()->addPermanentWidget(m_openProgress);
+        statusBar()->addPermanentWidget(m_openCancel);
+        m_openProgress->show();
+    } else if (!opening) {
+        statusBar()->removeWidget(m_openProgress);
+        statusBar()->removeWidget(m_openCancel);
+    }
+    m_openCancel->setVisible(cancelable);
+    if (cancelable) {
+        m_openProgress->setRange(0, kOpenProgressSteps);
+        m_openProgress->setValue(0);
+        m_openPoll->start();
+    } else {
+        m_openProgress->setRange(0, 0);
+        m_openPoll->stop();
+    }
+    updateActions();
+}
+
+bool MainWindow::waitUntilOpened()
+{
+    if (isOpening()) {
+        QEventLoop loop;
+        connect(this, &MainWindow::openingFinished, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    return m_opened;
 }
 
 void MainWindow::openSample()
@@ -435,6 +583,7 @@ void MainWindow::openSample()
     if (!maybeSave()) {
         return;
     }
+    cancelOpening();
     QFile file(QStringLiteral(":/kalve137/samples/dodecahedron.k137"));
     core::Document document;
     try {

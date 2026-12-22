@@ -18,10 +18,12 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTest>
+#include <QToolButton>
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <system_error>
 
@@ -32,7 +34,24 @@ constexpr double kTolerance = 1e-3;
 constexpr QSize kStartupWindowSize{1000, 700};
 constexpr int kStartupOpenMs = 20000;
 
+constexpr int kLateResultMs = 200;
+
 using FilesTest = UiTest;
+
+std::filesystem::path sample()
+{
+    return std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137";
+}
+
+QToolButton* openCancel(app::MainWindow& window)
+{
+    for (QToolButton* button : window.findChildren<QToolButton*>()) {
+        if (button->toolTip().startsWith(QStringLiteral("Stop opening"))) {
+            return button;
+        }
+    }
+    return nullptr;
+}
 
 TEST_F(FilesTest, SavesReopensExportsAndImports)
 {
@@ -49,6 +68,7 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
 
     answerFile(design);
     ui->trigger("Open Design...");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ASSERT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
     ui->save("reopened");
@@ -203,6 +223,116 @@ TEST_F(FilesTest, OpenSampleOpensAnUntitledCopyOfTheDodecahedron)
     ui->trigger("Save");
     EXPECT_TRUE(std::filesystem::exists(copy));
     EXPECT_EQ(pendingAnswers(), 0U);
+}
+
+TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
+{
+    ui->window().openDesignAt(sample());
+    EXPECT_TRUE(ui->window().isOpening());
+    EXPECT_FALSE(ui->window().centralWidget()->isEnabled());
+    EXPECT_FALSE(ui->action("Save")->isEnabled());
+    ASSERT_NE(openCancel(ui->window()), nullptr);
+    EXPECT_FALSE(openCancel(ui->window())->isHidden());
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Opening dodecahedron.k137..."));
+
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_FALSE(ui->window().isOpening());
+    EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
+    EXPECT_TRUE(ui->action("Save")->isEnabled());
+    EXPECT_TRUE(openCancel(ui->window())->isHidden());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Opened dodecahedron.k137"));
+}
+
+TEST_F(FilesTest, CancelingAnOpenKeepsTheCurrentDesign)
+{
+    block(*ui);
+    ui->window().openDesignAt(sample());
+    openCancel(ui->window())->click();
+
+    EXPECT_FALSE(ui->window().isOpening());
+    EXPECT_FALSE(ui->window().waitUntilOpened());
+    ui->settle(kLateResultMs);
+    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+    EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Opening canceled"));
+}
+
+TEST_F(FilesTest, ALaterOpenSupersedesTheRunningOne)
+{
+    block(*ui);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui->trigger("New Design");
+
+    int finished = 0;
+    QObject::connect(&ui->window(), &app::MainWindow::openingFinished, [&finished] { ++finished; });
+    ui->window().openDesignAt(sample());
+    ui->window().openDesignAt(design);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle(kLateResultMs);
+
+    EXPECT_EQ(finished, 1);
+    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_NE(ui->state()["title"].get<std::string>().find("part"), std::string::npos) << ui->state()["title"];
+}
+
+TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
+{
+    block(*ui);
+    const std::filesystem::path broken = scratch() / "broken.k137";
+    std::ofstream(broken) << "not a design";
+    allowProblem("Open Failed");
+
+    QString title;
+    answerDialog([&title](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        title = box->windowTitle();
+        EXPECT_FALSE(box->text().isEmpty());
+        box->close();
+    });
+    ui->window().openDesignAt(broken);
+    EXPECT_FALSE(ui->window().waitUntilOpened());
+    ui->settle();
+
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_EQ(title, QStringLiteral("Open Failed"));
+    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_TRUE(ui->state()["dirty"]);
+    EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
+}
+
+TEST_F(FilesTest, RecoveringRemovesTheAutosaveOnceTheDesignIsBack)
+{
+    block(*ui);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+
+    const std::filesystem::path folder =
+        std::filesystem::path(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).toStdU16String()) /
+        "recovery";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path recovery = folder / "manual-recovery.k137";
+    std::filesystem::copy_file(design, recovery);
+
+    answerDialog([](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        box->defaultButton()->click();
+    });
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_FALSE(std::filesystem::exists(recovery));
+    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_TRUE(ui->state()["dirty"]);
 }
 
 TEST_F(FilesTest, ADesignFromTheCommandLineOpensAfterTheWindowHasDrawn)

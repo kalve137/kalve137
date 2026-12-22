@@ -253,6 +253,7 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     QElapsedTimer timer;
     timer.start();
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     const double loadMs = elapsedMs(timer);
     const auto* session = window.findChild<DesignSession*>();

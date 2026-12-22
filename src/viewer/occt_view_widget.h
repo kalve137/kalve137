@@ -22,6 +22,7 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ViewController.hxx>
+#include <Bnd_Box.hxx>
 #include <V3d_View.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
@@ -57,6 +58,7 @@ public:
 
     void fitAll();
     void fitAround(double halfSize);
+    void fitBox(const Bnd_Box& box);
     void homeView();
     void standardView(StandardView view);
     void setPerspective(bool perspective);

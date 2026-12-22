@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "app/session/design_load.h"
 #include "core/document.h"
 #include "core/naming.h"
 #include "core/recompute.h"
@@ -47,6 +48,7 @@ public:
 
     void reset(core::Document document, std::filesystem::path path);
     void recover(core::Document document, std::filesystem::path path);
+    void adopt(LoadedDesign& design, bool dirty);
     const std::filesystem::path& path() const { return m_path; }
     bool isDirty() const { return m_dirty; }
     void markSaved(std::filesystem::path path);
@@ -70,6 +72,7 @@ signals:
 
 private:
     void rebuild();
+    void publish();
     void jump();
 
     core::Document m_document;

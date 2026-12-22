@@ -48,12 +48,16 @@ CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* v
     connect(m_viewport, &render::Viewport::resized, this, &CameraCommands::syncViewport);
 }
 
-void CameraCommands::home(Move move)
+void CameraCommands::home(Move move, const Bnd_Box& bounds)
 {
     if (m_viewport == nullptr) {
-        const auto homeAndFit = [this] {
+        const auto homeAndFit = [this, bounds] {
             m_view->homeView();
-            fitOldView();
+            if (bounds.IsVoid()) {
+                fitOldView();
+            } else {
+                m_view->fitBox(bounds);
+            }
         };
         if (move == Move::Animate) {
             m_view->animateCamera(homeAndFit);
