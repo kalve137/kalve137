@@ -62,6 +62,7 @@ private:
     gp_Pnt arcPoint(double degrees) const;
     QPointF screenAxis() const;
     std::optional<QPointF> screenDirection() const;
+    bool headOn() const;
     double valueAt(QPointF pos) const;
     void paint(QPainter& painter) const;
     void refresh();

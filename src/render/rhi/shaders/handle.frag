@@ -9,6 +9,7 @@ layout(location = 2) flat in vec4 outlineColor;
 layout(location = 3) flat in vec4 glowColor;
 layout(location = 4) flat in vec4 shape;
 layout(location = 5) flat in vec2 widths;
+layout(location = 6) flat in float glyph;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -43,12 +44,18 @@ vec4 over(vec4 top, vec4 below)
 
 void main()
 {
-    float shaft = shape.x;
-    float head = shape.z;
-    float reach = shaft + head / 3.0;
-    float body = box(local, vec2(reach * 0.5, 0.0), vec2(reach * 0.5, shape.y * 0.5));
-    float tip = triangle(local, vec2(shaft, -shape.w * 0.5), vec2(shaft + head, 0.0), vec2(shaft, shape.w * 0.5));
-    float d = min(body, tip);
+    float d = 0.0;
+    if (glyph > 0.5) {
+        float radius = length(local);
+        d = min(abs(radius - shape.x) - shape.y * 0.5, radius - shape.z);
+    } else {
+        float shaft = shape.x;
+        float head = shape.z;
+        float reach = shaft + head / 3.0;
+        float body = box(local, vec2(reach * 0.5, 0.0), vec2(reach * 0.5, shape.y * 0.5));
+        float tip = triangle(local, vec2(shaft, -shape.w * 0.5), vec2(shaft + head, 0.0), vec2(shaft, shape.w * 0.5));
+        d = min(body, tip);
+    }
     float glowCover = glowColor.a * clamp(0.5 + widths.y * 0.5 - abs(d), 0.0, 1.0);
     float fillCover = fillColor.a * clamp(0.5 - d, 0.0, 1.0);
     float outlineCover = outlineColor.a * clamp(0.5 + widths.x * 0.5 - abs(d), 0.0, 1.0);

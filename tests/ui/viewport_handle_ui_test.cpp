@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "pair_shots.h"
 #include "scenario.h"
 #include "viewport_ui_support.h"
 
@@ -26,8 +27,10 @@
 #include <cstdio>
 #include <format>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace kalve137::uitest {
 namespace {
@@ -315,6 +318,83 @@ TEST_F(HandlePairTest, HoversTheArrowInBothThemes)
         ui->move(middleOf(arrowOf(*ui, ui->viewport()->handles().front())));
         EXPECT_TRUE(ui->viewport()->handles().front().hovered) << name;
         ui->save(name + " arrow hovered");
+    }
+}
+
+constexpr double kNearlyHeadOn = 4.0;
+constexpr double kHeadOnReach = 300.0;
+constexpr int kGlyphCrop = 12;
+constexpr int kGlyphTolerance = 30;
+constexpr std::size_t kGlyphDrift = 4;
+constexpr double kRingGrab = 12.0;
+
+QImage cropAround(const QImage& image, QPointF at, double ratio)
+{
+    const QPoint center = (at * ratio).toPoint();
+    const int reach = static_cast<int>(std::lround(kGlyphCrop * ratio));
+    return image.copy(center.x() - reach, center.y() - reach, (2 * reach) + 1, (2 * reach) + 1);
+}
+
+std::size_t changedGlyphPixels(const QImage& a, const QImage& b, QRgb fill)
+{
+    std::size_t changed = 0;
+    for (int y = 0; y < std::min(a.height(), b.height()); ++y) {
+        for (int x = 0; x < std::min(a.width(), b.width()); ++x) {
+            const bool inA = gapOf(a.pixel(x, y), fill) <= kGlyphTolerance;
+            const bool inB = gapOf(b.pixel(x, y), fill) <= kGlyphTolerance;
+            changed += inA != inB ? 1 : 0;
+        }
+    }
+    return changed;
+}
+
+TEST_F(HandlePairTest, HoldsARingWhenTheExtrudeArrowPointsAtTheCamera)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    startExtrude(*ui);
+    ASSERT_EQ(canvas->handles().size(), 1U);
+    const camera::Vec3 anchor = canvas->handles().front().anchor;
+    const gp_Pnt tip(anchor.x, anchor.y, anchor.z);
+    const double ratio = canvas->viewport().pixelRatio;
+    const QRgb fill = app::theme::palette().viewport.handle.rgb();
+    std::vector<QImage> glyphs;
+    for (const double azimuth : {0.0, 120.0, 240.0}) {
+        const std::string label = std::format("{} degrees around", azimuth);
+        const double tilt = kNearlyHeadOn * std::numbers::pi / 180.0;
+        const double turn = azimuth * std::numbers::pi / 180.0;
+        camera::Camera camera = canvas->camera();
+        ASSERT_TRUE(camera.setEyeAndCenter(offset(anchor, kHeadOnReach * std::sin(tilt) * std::cos(turn),
+                                                  kHeadOnReach * std::sin(tilt) * std::sin(turn),
+                                                  kHeadOnReach * std::cos(tilt)),
+                                           anchor));
+        ASSERT_TRUE(camera.setUp({0.0, 1.0, 0.0}));
+        canvas->setCamera(camera);
+        ui->settle();
+        ASSERT_EQ(canvas->handles().size(), 1U) << label;
+        EXPECT_TRUE(canvas->handles().front().headOn) << label;
+        const QImage shot = ui->canvasImage();
+        ui->save("head-on " + std::to_string(static_cast<int>(azimuth)));
+        const QPointF at = ui->at(tip);
+        const QImage glyph = cropAround(shot, at, ratio);
+        const QRgb center = glyph.pixel(glyph.width() / 2, glyph.height() / 2);
+        EXPECT_LE(gapOf(center, fill), kGlyphTolerance) << label << ": center dot " << hex(center);
+        if (!glyphs.empty()) {
+            const std::size_t changed = changedGlyphPixels(glyphs.front(), glyph, fill);
+            std::printf("%s: %zu of %d glyph pixels change\n", label.c_str(), changed, glyph.width() * glyph.height());
+            EXPECT_LE(changed, kGlyphDrift) << label << ": glyph holds still while the view turns";
+        }
+        glyphs.push_back(glyph);
+        for (const QPointF side : {QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0), QPointF(0, -1)}) {
+            const QPointF grab = at + side * kRingGrab;
+            ui->press(grab);
+            const std::vector<render::HandleItem> pressed = canvas->handles();
+            ui->release(grab);
+            ASSERT_EQ(pressed.size(), 1U) << label;
+            EXPECT_TRUE(pressed.front().dragged) << label << ": grabs the glyph from every side";
+        }
     }
 }
 
