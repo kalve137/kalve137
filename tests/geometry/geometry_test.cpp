@@ -10,6 +10,9 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
 #include <DESTEP_Parameters.hxx>
@@ -140,6 +143,35 @@ TEST(Modeling, ShellNamesTheRoundAnOpenFaceRunsInto)
         SUCCEED();
     } catch (const std::runtime_error& error) {
         EXPECT_NE(std::string(error.what()).find("runs smoothly into a round"), std::string::npos) << error.what();
+    }
+}
+
+TEST(Modeling, PressPullMovesFlatFreeformFaces)
+{
+    const TopoDS_Shape box = BRepBuilderAPI_NurbsConvert(makeBox(40.0, 20.0, 10.0)).Shape();
+    for (const double z : {10.0, 0.0}) {
+        const std::optional<TopoDS_Face> face = findFace(box, gp_Pnt(20.0, 10.0, z), 1e-3);
+        ASSERT_TRUE(face);
+        ASSERT_NE(BRepAdaptor_Surface(*face).GetType(), GeomAbs_Plane);
+        for (const double distance : {5.0, -5.0}) {
+            const TopoDS_Shape moved = offsetFaces(box, {*face}, distance);
+            EXPECT_NEAR(volume(moved), 40.0 * 20.0 * (10.0 + distance), 1e-3) << z << " " << distance;
+            EXPECT_TRUE(BRepCheck_Analyzer(moved).IsValid()) << z << " " << distance;
+        }
+    }
+}
+
+TEST(Modeling, PressPullRefusesCurvedFreeformFaces)
+{
+    const TopoDS_Shape pin = BRepBuilderAPI_NurbsConvert(makeCylinder(gp_Pnt(0.0, 0.0, 0.0), 5.0, 10.0)).Shape();
+    const std::optional<TopoDS_Face> side = findFace(pin, gp_Pnt(5.0, 0.0, 5.0), 1e-3);
+    ASSERT_TRUE(side);
+    ASSERT_EQ(BRepAdaptor_Surface(*side).GetType(), GeomAbs_BSplineSurface);
+    try {
+        offsetFaces(pin, {*side}, 2.0);
+        ADD_FAILURE() << "a curved face moved";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "Press Pull moves flat faces only");
     }
 }
 
