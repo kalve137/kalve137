@@ -40,6 +40,7 @@ struct Highlight {
     std::set<PickedItem> selected;
     std::set<PickedItem> hoveredOutline;
     std::set<PickedItem> selectedOutline;
+    std::set<PickedItem> selectedDrawn;
     std::set<std::pair<int, int>> tinted;
 
     bool operator==(const Highlight&) const = default;

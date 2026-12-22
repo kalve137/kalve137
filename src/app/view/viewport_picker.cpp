@@ -580,6 +580,15 @@ void ViewportPicker::setPanelPicks(PanelPicks picks)
     }
 }
 
+void ViewportPicker::setDrawnPicks(std::set<render::PickedItem> items)
+{
+    if (items == m_drawnPicks) {
+        return;
+    }
+    m_drawnPicks = std::move(items);
+    showHighlight();
+}
+
 bool ViewportPicker::mapPanelPicks()
 {
     std::vector<const core::Body*> shown;
@@ -610,6 +619,7 @@ void ViewportPicker::showHighlight()
     }
     highlight.selected.insert(m_panelItems.selected.begin(), m_panelItems.selected.end());
     highlight.selectedOutline.insert(m_panelItems.selectedOutline.begin(), m_panelItems.selectedOutline.end());
+    highlight.selectedDrawn = m_drawnPicks;
     m_view->setHighlight(std::move(highlight));
     showMarks();
 }

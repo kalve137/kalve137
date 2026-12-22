@@ -796,6 +796,7 @@ void FeaturePanel::updatePreview()
     refreshItems(resolved.items);
     showPreview(document, model);
     showPicks(resolved, highlightedBodies(model, feature.id));
+    showMovedFaces(resolved, model);
     m_scene.setPreviewBodies(previewBodies(model));
     m_scene.show(document, model, m_session);
 

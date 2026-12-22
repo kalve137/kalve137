@@ -53,6 +53,7 @@ constexpr double kSide = 40.0;
 constexpr double kSideHeight = 50.0;
 constexpr double kLabelClearance = 100.0;
 constexpr std::size_t kFaceSamples = 30;
+constexpr double kPlaneTolerance = 1e-3;
 constexpr float kGhostOpacity = 1.0F - static_cast<float>(viewer::style::kTintHalf);
 
 QRgb medianAt(const QImage& image, QPointF at)
@@ -261,7 +262,7 @@ TEST_F(PreviewPairTest, AnInwardPressPullKeepsTheWholePickedFaceInFrontOfTheBody
         const QPointF handle = ui->at(gp_Pnt(0, picked - distance, kSideHeight / 2));
         std::size_t sampled = 0;
         int faintest = std::numeric_limits<int>::max();
-        for (const QPointF at : sideGrid(*ui, picked)) {
+        for (const QPointF at : sideGrid(*ui, picked - distance)) {
             const QPointF fromHandle = at - handle;
             if (std::hypot(fromHandle.x(), fromHandle.y()) < kLabelClearance) {
                 continue;
@@ -276,6 +277,64 @@ TEST_F(PreviewPairTest, AnInwardPressPullKeepsTheWholePickedFaceInFrontOfTheBody
     }
     ui->pressButton("Cancel");
     ASSERT_FALSE(ui->state()["featurePanel"]);
+}
+
+TEST_F(PreviewPairTest, PressPullHighlightsTheMovedFaceAndNotTheOriginalSpot)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(-kSide / 2, -kSide / 2, 0), gp_Pnt(kSide / 2, kSide / 2, 0));
+    extrude(*ui, QString::number(kSideHeight));
+    homeView(*ui);
+    const double picked = -kSide / 2;
+    ui->trigger("Press Pull");
+    ui->click(gp_Pnt(0, picked, kSideHeight / 2));
+    ASSERT_TRUE(ui->state()["featurePanel"]);
+    for (const double distance : {10.0, -16.0}) {
+        ui->fill("Distance", QString::number(distance), false);
+        ui->move(kAwayFromBlock);
+        const QImage shot = ui->canvasImage();
+        ui->save("press pull moved " + std::to_string(static_cast<int>(distance)));
+        const render::Highlight shown = canvas->chunks().highlight();
+        EXPECT_TRUE(std::ranges::any_of(
+            shown.selectedDrawn, [](const render::PickedItem& item) { return item.kind == render::PickKind::Face; }))
+            << distance << ": the moved face carries the pick";
+        const render::DrawList list = canvas->chunks().draw(render::Frame{});
+        EXPECT_TRUE(list.highlight.overlayFaces.empty()) << distance << ": nothing gold stays at the original spot";
+        const double origin = canvas->scene().origin[1];
+        EXPECT_FALSE(list.highlight.selectedFaces.empty()) << distance;
+        EXPECT_TRUE(std::ranges::all_of(list.highlight.selectedFaces,
+                                        [&](const render::Position& at) {
+                                            return std::abs(at[1] + origin - (picked - distance)) <= kPlaneTolerance;
+                                        }))
+            << distance << ": hidden selection shows only the moved face";
+        canvas->setHighlight({});
+        ui->frame();
+        const QImage bare = ui->canvasImage();
+        canvas->setHighlight(shown);
+        ui->frame();
+
+        const QPointF handle = ui->at(gp_Pnt(0, picked - distance, kSideHeight / 2));
+        std::size_t sampled = 0;
+        int faintest = std::numeric_limits<int>::max();
+        for (const QPointF at : sideGrid(*ui, picked - distance)) {
+            const QPointF fromHandle = at - handle;
+            if (std::hypot(fromHandle.x(), fromHandle.y()) < kLabelClearance) {
+                continue;
+            }
+            ++sampled;
+            const int gap = gapOf(medianAt(shot, at), medianAt(bare, at));
+            faintest = std::min(faintest, gap);
+            EXPECT_GE(gap, kGhostLift) << distance << ": moved face tints " << at.x() << ", " << at.y();
+        }
+        std::printf("moved %g: %zu samples, faintest tint %d\n", distance, sampled, faintest);
+        EXPECT_GE(sampled, kFaceSamples) << distance;
+    }
+    ui->pressButton("Cancel");
+    ASSERT_FALSE(ui->state()["featurePanel"]);
+    EXPECT_TRUE(canvas->chunks().highlight().selectedDrawn.empty()) << "cancel drops the moved pick";
 }
 
 TEST_F(PreviewPairTest, AFilletPreviewKeepsItsEdgeInViewAndCancelKeepsTheCommittedMesh)
