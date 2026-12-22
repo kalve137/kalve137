@@ -75,8 +75,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: C:\vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-v2
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-v2-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-v2-
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
 
       - name: Count vcpkg binary cache after restore
         id: vcpkg-cache-count-before
@@ -127,10 +129,7 @@ jobs:
         id: vcpkg-cache-save
         if: steps.build.outcome == 'success'
         env:
-          CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-          CACHE_PRIMARY_KEY: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
           COUNT_BEFORE: ${{ steps.vcpkg-cache-count-before.outputs.count }}
-          RUN_ID: ${{ github.run_id }}
         run: pwsh ./scripts/ci-vcpkg-cache.ps1 save-plan -Path C:\vcpkg-cache
 
       - name: Save vcpkg binary cache
@@ -138,7 +137,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: C:\vcpkg-cache
-          key: ${{ steps.vcpkg-cache-save.outputs.key }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Install software OpenGL
         run: |
@@ -222,8 +221,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: /home/runner/vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2-
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
 
       - name: Count vcpkg binary cache after restore
         id: vcpkg-cache-count-before
@@ -270,10 +271,7 @@ jobs:
         id: vcpkg-cache-save
         if: steps.build.outcome == 'success'
         env:
-          CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-          CACHE_PRIMARY_KEY: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
           COUNT_BEFORE: ${{ steps.vcpkg-cache-count-before.outputs.count }}
-          RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci-vcpkg-cache.sh save-plan -Path /home/runner/vcpkg-cache
 
       - name: Save vcpkg binary cache
@@ -281,7 +279,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: /home/runner/vcpkg-cache
-          key: ${{ steps.vcpkg-cache-save.outputs.key }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Test without window
         id: test
@@ -344,8 +342,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: /Users/runner/vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}-v2-
+            vcpkg-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_COMMIT }}-
 
       - name: Count vcpkg binary cache after restore
         id: vcpkg-cache-count-before
@@ -392,10 +392,7 @@ jobs:
         id: vcpkg-cache-save
         if: steps.build.outcome == 'success'
         env:
-          CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-          CACHE_PRIMARY_KEY: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
           COUNT_BEFORE: ${{ steps.vcpkg-cache-count-before.outputs.count }}
-          RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci-vcpkg-cache.sh save-plan -Path /Users/runner/vcpkg-cache
 
       - name: Save vcpkg binary cache
@@ -403,7 +400,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: /Users/runner/vcpkg-cache
-          key: ${{ steps.vcpkg-cache-save.outputs.key }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
       - name: Test without window
         id: test
