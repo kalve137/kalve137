@@ -244,6 +244,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     }
 
     m_preferences = Preferences::load();
+    m_savedPreferences = m_preferences;
     applyPreferences();
 
     restoreSession();

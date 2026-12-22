@@ -176,6 +176,7 @@ private:
     void showPreferences();
     void showParameters();
     void showGridSettings();
+    void savePreferences();
     void applyPreferences();
     void fitMinimumToScreen();
     void applyViewportTheme();
@@ -188,6 +189,7 @@ private:
     static constexpr int kOpenPollMs = 50;
 
     Preferences m_preferences;
+    Preferences m_savedPreferences;
     DesignSession* m_session = nullptr;
     Autosave* m_autosave = nullptr;
     viewer::OcctViewWidget* m_view = nullptr;

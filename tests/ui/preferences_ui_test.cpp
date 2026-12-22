@@ -45,9 +45,25 @@ TEST_F(PreferencesTest, EveryMouseSchemeSurvivesASaveAndLoad)
           NavigationPreset::MiddleOrbitsShiftPans, NavigationPreset::RightOrbitsCtrlPans}) {
         app::Preferences preferences;
         preferences.navigation.preset = preset;
-        preferences.save();
+        preferences.save(app::Preferences::load());
         EXPECT_EQ(app::Preferences::load().navigation.preset, preset);
     }
+}
+
+TEST_F(PreferencesTest, TwoInstancesKeepEachOthersChanges)
+{
+    const app::Preferences stored = app::Preferences::load();
+    app::Preferences first = stored;
+    app::Preferences second = stored;
+    first.navigation.constrainedOrbit = !stored.navigation.constrainedOrbit;
+    first.save(stored);
+    second.showGrid = !stored.showGrid;
+    second.save(stored);
+
+    const app::Preferences merged = app::Preferences::load();
+    EXPECT_EQ(merged.navigation.constrainedOrbit, first.navigation.constrainedOrbit)
+        << "a save keeps a key another instance changed";
+    EXPECT_EQ(merged.showGrid, second.showGrid);
 }
 
 QWidget* openMarkingMenu()
@@ -77,7 +93,7 @@ protected:
         PreferencesTest::SetUp();
         app::Preferences preferences = app::Preferences::load();
         preferences.navigation.preset = NavigationPreset::RightOrbitsCtrlPans;
-        preferences.save();
+        preferences.save(app::Preferences::load());
         ui = std::make_unique<UiDriver>();
         ui->settle();
         m_center = ui->centerOf(&ui->view());
@@ -170,7 +186,7 @@ TEST_F(PreferencesTest, LightThemeShowsABodyASketchAndADialog)
 {
     app::Preferences preferences = app::Preferences::load();
     preferences.colorScheme = app::theme::Scheme::Light;
-    preferences.save();
+    preferences.save(app::Preferences::load());
     ui = std::make_unique<UiDriver>();
     ui->trigger("Open Sample");
     const std::filesystem::path folder = ui->save("light body").parent_path();

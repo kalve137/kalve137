@@ -185,7 +185,7 @@ TEST_F(ViewCubeTest, FacetsLabelsAndHoverReadInLight)
 {
     app::Preferences preferences = app::Preferences::load();
     preferences.colorScheme = app::theme::Scheme::Light;
-    preferences.save();
+    preferences.save(app::Preferences::load());
     ui = std::make_unique<UiDriver>();
     expectReadableCube(*ui, app::theme::kLightPalette, "light");
 }

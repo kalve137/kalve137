@@ -245,7 +245,7 @@ void MainWindow::createActions()
     connect(m_viewControls, &ViewControls::lookAtRequested, this, &MainWindow::lookAtSketch);
     connect(m_viewControls, &ViewControls::gridSettingsRequested, this, &MainWindow::showGridSettings);
     connect(m_viewControls, &ViewControls::preferencesEdited, this, [this] {
-        m_preferences.save();
+        savePreferences();
         applyPreferences();
     });
 
@@ -619,7 +619,7 @@ void MainWindow::createOverlays()
     overlay->pin(m_paletteFrame, Qt::AlignTop | Qt::AlignRight, kFeaturePanelMargin);
     connect(m_sketchPalette, &SketchPalette::edited, this, [this] {
         m_sketchPalette->apply(m_preferences);
-        m_preferences.save();
+        savePreferences();
         applyPreferences();
     });
     connect(m_sketchPalette, &SketchPalette::lookAtRequested, this, &MainWindow::lookAtSketch);
@@ -807,7 +807,7 @@ void MainWindow::showPreferences()
         return;
     }
     m_preferences = dialog.preferences();
-    m_preferences.save();
+    savePreferences();
     applyPreferences();
 }
 
@@ -828,7 +828,7 @@ void MainWindow::showGridSettings()
         return;
     }
     m_preferences = dialog.preferences();
-    m_preferences.save();
+    savePreferences();
     applyPreferences();
 }
 
@@ -931,6 +931,12 @@ void MainWindow::syncViewportGrid()
                 .axisZ = snapshotColor(colors.viewport.axisZ),
             },
     });
+}
+
+void MainWindow::savePreferences()
+{
+    m_preferences.save(m_savedPreferences);
+    m_savedPreferences = m_preferences;
 }
 
 void MainWindow::applyPreferences()

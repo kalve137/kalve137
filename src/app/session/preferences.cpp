@@ -131,41 +131,50 @@ Preferences Preferences::load()
     return p;
 }
 
-void Preferences::save() const
+void Preferences::save(const Preferences& before) const
 {
     QSettings settings;
+    settings.sync();
     settings.beginGroup("preferences");
-    settings.setValue("reopenLastProject", reopenLastProject);
-    settings.setValue("appearance/theme", QString::fromLatin1(keyOf(colorScheme)));
+    const auto write = [&settings](const char* key, const auto& value, const auto& old) {
+        if (value != old) {
+            settings.setValue(key, value);
+        }
+    };
+    const auto writeEnum = [&write](const char* key, auto value, auto old) {
+        write(key, QString::fromLatin1(keyOf(value)), QString::fromLatin1(keyOf(old)));
+    };
+    write("reopenLastProject", reopenLastProject, before.reopenLastProject);
+    writeEnum("appearance/theme", colorScheme, before.colorScheme);
 
     settings.remove("navigation/preset");
-    settings.setValue("navigation/mouseScheme", QString::fromLatin1(keyOf(navigation.preset)));
-    settings.setValue("navigation/reverseZoom", navigation.reverseZoom);
-    settings.setValue("navigation/zoomToCursor", navigation.zoomToCursor);
-    settings.setValue("navigation/orbitAroundCursor", navigation.orbitAroundCursor);
-    settings.setValue("navigation/constrainedOrbit", navigation.constrainedOrbit);
-    settings.setValue("navigation/animateTransitions", navigation.animateTransitions);
+    writeEnum("navigation/mouseScheme", navigation.preset, before.navigation.preset);
+    write("navigation/reverseZoom", navigation.reverseZoom, before.navigation.reverseZoom);
+    write("navigation/zoomToCursor", navigation.zoomToCursor, before.navigation.zoomToCursor);
+    write("navigation/orbitAroundCursor", navigation.orbitAroundCursor, before.navigation.orbitAroundCursor);
+    write("navigation/constrainedOrbit", navigation.constrainedOrbit, before.navigation.constrainedOrbit);
+    write("navigation/animateTransitions", navigation.animateTransitions, before.navigation.animateTransitions);
 
-    settings.setValue("display/visualStyle", QString::fromLatin1(keyOf(visualStyle)));
-    settings.setValue("display/perspective", perspective);
-    settings.setValue("display/showGrid", showGrid);
+    writeEnum("display/visualStyle", visualStyle, before.visualStyle);
+    write("display/perspective", perspective, before.perspective);
+    write("display/showGrid", showGrid, before.showGrid);
 
-    settings.setValue("sketch/lookAt", lookAtSketch);
-    settings.setValue("sketch/profiles", sketchProfiles);
-    settings.setValue("sketch/points", sketchPoints);
-    settings.setValue("sketch/dimensions", sketchDimensions);
-    settings.setValue("sketch/constraintGlyphs", constraintGlyphs);
-    settings.setValue("sketch/construction", sketchConstruction);
-    settings.setValue("sketch/gridLabels", sketchGridLabels);
-    settings.setValue("sketch/gridSnap", sketchGridSnap);
+    write("sketch/lookAt", lookAtSketch, before.lookAtSketch);
+    write("sketch/profiles", sketchProfiles, before.sketchProfiles);
+    write("sketch/points", sketchPoints, before.sketchPoints);
+    write("sketch/dimensions", sketchDimensions, before.sketchDimensions);
+    write("sketch/constraintGlyphs", constraintGlyphs, before.constraintGlyphs);
+    write("sketch/construction", sketchConstruction, before.sketchConstruction);
+    write("sketch/gridLabels", sketchGridLabels, before.sketchGridLabels);
+    write("sketch/gridSnap", sketchGridSnap, before.sketchGridSnap);
 
-    settings.setValue("grid/adaptive", gridAdaptive);
-    settings.setValue("grid/spacing", gridSpacing);
-    settings.setValue("grid/incrementalMove", incrementalMove);
-    settings.setValue("grid/moveIncrement", moveIncrement);
-    settings.setValue("grid/angleIncrement", angleIncrement);
+    write("grid/adaptive", gridAdaptive, before.gridAdaptive);
+    write("grid/spacing", gridSpacing, before.gridSpacing);
+    write("grid/incrementalMove", incrementalMove, before.incrementalMove);
+    write("grid/moveIncrement", moveIncrement, before.moveIncrement);
+    write("grid/angleIncrement", angleIncrement, before.angleIncrement);
 
-    settings.setValue("diagnostics/logLevels", logLevels);
+    write("diagnostics/logLevels", logLevels, before.logLevels);
 }
 
 QString displayName(NavigationPreset preset)

@@ -307,7 +307,7 @@ TEST_F(HandlePairTest, HoversTheArrowInBothThemes)
         const std::string name = scheme == app::theme::Scheme::Dark ? "dark" : "light";
         app::Preferences preferences = app::Preferences::load();
         preferences.colorScheme = scheme;
-        preferences.save();
+        preferences.save(app::Preferences::load());
         ui = std::make_unique<UiDriver>();
         startExtrude(*ui);
         ASSERT_EQ(ui->viewport()->handles().size(), 1U) << name;
