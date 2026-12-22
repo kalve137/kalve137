@@ -126,17 +126,23 @@ function(kalve137_install_notices target)
     endwhile()
 endfunction()
 
-function(kalve137_archive_symbols target version hash)
+function(kalve137_archive_symbols target version)
     if(NOT MSVC)
         return()
     endif()
 
-    set(release $<CONFIG:RelWithDebInfo>)
-    set(folder "${CMAKE_BINARY_DIR}/symbols/${version}-${hash}")
+    find_package(Git QUIET)
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E $<IF:${release},make_directory,true> "${folder}"
-        COMMAND ${CMAKE_COMMAND} -E $<IF:${release},copy_if_different,true>
-            $<TARGET_FILE:${target}> $<TARGET_PDB_FILE:${target}> "${folder}"
+        COMMAND ${CMAKE_COMMAND}
+            -DCONFIG=$<CONFIG>
+            -DGIT=${GIT_EXECUTABLE}
+            -DSOURCE=${PROJECT_SOURCE_DIR}
+            -DROOT=${CMAKE_BINARY_DIR}/symbols
+            -DVERSION=${version}
+            -DEXE=$<TARGET_FILE:${target}>
+            -DPDB=$<TARGET_PDB_FILE:${target}>
+            -DKEEP=10
+            -P ${PROJECT_SOURCE_DIR}/cmake/archive_symbols.cmake
         VERBATIM
     )
 endfunction()
