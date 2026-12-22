@@ -389,11 +389,10 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (resolved.faces.empty()) {
                     return;
                 }
-                const TopoDS_Face& face = resolved.faces.back();
-                const gp_Pnt point = geometry::facePoint(face);
-                if (const auto outward = geometry::faceNormal(face, point)) {
+                if (const auto rim = geometry::rimInward(resolved.faces.back())) {
                     m_handle->setAllowNegative(false);
-                    m_handle->show(point, f.inside ? outward->Reversed() : *outward, f.thickness, 1.0);
+                    m_handle->show(rim->Location(), f.inside ? rim->Direction() : rim->Direction().Reversed(),
+                                   f.thickness, 1.0);
                     shown = true;
                 }
             },

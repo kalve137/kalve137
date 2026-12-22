@@ -79,12 +79,13 @@ bool RhiBackend::createShared()
     m_uniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_originUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_gridUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
+    m_outlineUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_corners.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(kCorners)));
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_layoutTexture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
-    if (!m_uniforms->create() || !m_originUniforms->create() || !m_gridUniforms->create() || !m_corners->create() ||
-        !m_sampler->create() || !m_layoutTexture->create()) {
+    if (!m_uniforms->create() || !m_originUniforms->create() || !m_gridUniforms->create() ||
+        !m_outlineUniforms->create() || !m_corners->create() || !m_sampler->create() || !m_layoutTexture->create()) {
         return false;
     }
     m_cornersUploaded = false;
@@ -454,6 +455,9 @@ void RhiBackend::writeUniforms(const DrawList& list, QRhiResourceUpdateBatch* up
     Uniforms sketch = uniforms;
     sketch.overlayBias = {};
     updates->updateDynamicBuffer(m_sketchUniforms.get(), 0, sizeof(Uniforms), &sketch);
+    Uniforms outline = uniforms;
+    outline.overlayBias = {kOutlineBiasSlope, static_cast<float>(kOutlineBiasUnits) * kWindowDepthUnit, 0.0F, 0.0F};
+    updates->updateDynamicBuffer(m_outlineUniforms.get(), 0, sizeof(Uniforms), &outline);
     Uniforms origin = uniforms;
     origin.viewProjection = uniforms.wideViewProjection;
     origin.overlayBias = {};
@@ -762,8 +766,8 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
     drawTriangles(buffer, m_overlayHoverFill.get(), m_overlayHoverBindings.get(), m_highlight.overlayHoverFaces,
                   viewport, kHoverStep);
     drawLines(buffer, m_overlayLines.get(), m_overlayLineBindings.get(), m_highlight.overlayEdges, viewport);
-    drawOutlines(buffer, viewport);
     drawGrid(buffer, viewport);
+    drawOutlines(buffer, viewport);
     drawFill(buffer, m_sketchProfiles.get(), m_sketches.profileBindings.get(), m_sketches.profiles, viewport);
     drawTransparent(buffer, viewport);
     drawDatums(buffer, viewport);
