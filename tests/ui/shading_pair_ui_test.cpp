@@ -181,6 +181,7 @@ TEST_F(ShadingPairTest, EveryVisibleFaceMatchesTheOldView)
              [](app::MainWindow& window) {
                  window.openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" /
                                      "dodecahedron.k137");
+                 window.waitUntilOpened();
              }},
         {.name = "cylinder",
          .load =

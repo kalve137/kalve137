@@ -338,13 +338,15 @@ void MainWindow::createMenus()
     fileMenu->addSeparator();
     fileMenu->addAction(tr("&New Design"), QKeySequence::New, this, &MainWindow::newDesign);
     fileMenu->addAction(tr("&Open Design..."), QKeySequence::Open, this, &MainWindow::openDesign);
-    fileMenu->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
-    fileMenu->addAction(tr("Save &As..."), QKeySequence::SaveAs, this, &MainWindow::saveAs);
-    fileMenu->addAction(tr("&Version History..."), this, &MainWindow::showVersionHistory);
+    m_designActions = {
+        fileMenu->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save),
+        fileMenu->addAction(tr("Save &As..."), QKeySequence::SaveAs, this, &MainWindow::saveAs),
+        fileMenu->addAction(tr("&Version History..."), this, &MainWindow::showVersionHistory),
+    };
     fileMenu->addSeparator();
-    fileMenu->addAction(tr("&Import STEP..."), this, &MainWindow::importStep);
-    fileMenu->addAction(tr("Export S&TEP..."), this, &MainWindow::exportStep);
-    fileMenu->addAction(tr("Export ST&L..."), this, &MainWindow::exportStl);
+    m_designActions.push_back(fileMenu->addAction(tr("&Import STEP..."), this, &MainWindow::importStep));
+    m_designActions.push_back(fileMenu->addAction(tr("Export S&TEP..."), this, &MainWindow::exportStep));
+    m_designActions.push_back(fileMenu->addAction(tr("Export ST&L..."), this, &MainWindow::exportStl));
     fileMenu->addSeparator();
     fileMenu->addAction(tr("E&xit"), this, &QWidget::close);
 
@@ -358,7 +360,7 @@ void MainWindow::createMenus()
     editMenu->addAction(m_breakLink);
     editMenu->addAction(m_pickAgain);
     editMenu->addSeparator();
-    editMenu->addAction(tr("P&arameters..."), this, &MainWindow::showParameters);
+    m_designActions.push_back(editMenu->addAction(tr("P&arameters..."), this, &MainWindow::showParameters));
     editMenu->addAction(tr("&Preferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this,
                         &MainWindow::showPreferences);
 
@@ -387,7 +389,8 @@ void MainWindow::createMenus()
 
     QMenu* inspectMenu = menuBar()->addMenu(tr("&Inspect"));
     inspectMenu->addAction(m_measure);
-    inspectMenu->addAction(tr("&Properties..."), this, [this] { showProperties(this, m_session->model()); });
+    m_designActions.push_back(
+        inspectMenu->addAction(tr("&Properties..."), this, [this] { showProperties(this, m_session->model()); }));
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     m_viewControls->addToMenu(viewMenu);
@@ -628,24 +631,28 @@ void MainWindow::updateActions()
 {
     const bool sketching = m_sketchEditor->isActive();
     const bool inFeature = m_featurePanel->isActive();
-    m_undo->setEnabled(m_session->canUndo());
-    m_redo->setEnabled(m_session->canRedo());
+    const bool ready = !isOpening();
+    m_undo->setEnabled(ready && m_session->canUndo());
+    m_redo->setEnabled(ready && m_session->canRedo());
     m_undo->setText(m_session->canUndo() ? tr("Undo %1").arg(m_session->undoLabel()) : tr("Undo"));
     m_redo->setText(m_session->canRedo() ? tr("Redo %1").arg(m_session->redoLabel()) : tr("Redo"));
-    m_createSketch->setEnabled(!sketching && !inFeature);
-    m_extrude->setEnabled(!inFeature);
-    m_revolve->setEnabled(!inFeature);
-    m_fillet->setEnabled(!sketching && !inFeature);
-    m_chamfer->setEnabled(!sketching && !inFeature);
+    m_createSketch->setEnabled(ready && !sketching && !inFeature);
+    m_extrude->setEnabled(ready && !inFeature);
+    m_revolve->setEnabled(ready && !inFeature);
+    m_fillet->setEnabled(ready && !sketching && !inFeature);
+    m_chamfer->setEnabled(ready && !sketching && !inFeature);
     for (QAction* action : {m_shell, m_pressPull, m_hole, m_appearance, m_pattern, m_offsetPlane, m_planeAtAngle,
                             m_midplane, m_axis, m_point}) {
-        action->setEnabled(!sketching && !inFeature);
+        action->setEnabled(ready && !sketching && !inFeature);
     }
-    m_move->setEnabled(!inFeature);
+    m_move->setEnabled(ready && !inFeature);
     m_move->setShortcut(sketching ? QKeySequence() : QKeySequence(Qt::Key_M));
     m_move->setToolTip(sketching ? tr("Move: moves selected sketch geometry by typed offsets")
                                  : tr("Move (M): moves, turns or copies bodies"));
-    m_measure->setEnabled(!sketching && !inFeature);
+    m_measure->setEnabled(ready && !sketching && !inFeature);
+    for (QAction* action : m_designActions) {
+        action->setEnabled(ready);
+    }
     m_sketchTools->setEnabled(sketching);
     m_construction->setEnabled(sketching);
     m_delete->setEnabled(sketching);
@@ -767,6 +774,7 @@ bool MainWindow::event(QEvent* event)
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (maybeSave()) {
+        cancelOpening();
         m_autosave->discard();
         if (!isMinimized()) {
             QSettings().setValue(kWindowGeometryKey, saveGeometry());

@@ -530,6 +530,7 @@ TEST_F(ViewportTest, HoverAndClicksSelectThroughTheIdPass)
     auto* picker = ui->window().findChild<app::ViewportPicker*>();
     ASSERT_NE(picker, nullptr);
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     waitForCamera(*ui->window().cameraCommands());
     QSignalSpy hovers(picker, &app::PickSource::hoverChanged);
@@ -661,6 +662,7 @@ TEST_F(ViewportTest, BoxSelectsWithTheOldViewsRule)
     auto* picker = ui->window().findChild<app::ViewportPicker*>();
     ASSERT_NE(picker, nullptr);
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     waitForCamera(*ui->window().cameraCommands());
     auto* band = canvas->findChild<app::BandOverlay*>();

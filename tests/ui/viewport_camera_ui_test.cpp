@@ -62,6 +62,7 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
     }
     app::CameraCommands& commands = *ui->window().cameraCommands();
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     waitForCamera(commands);
     expectFollowed(*ui, "open");
@@ -145,6 +146,7 @@ TEST_F(ViewportTest, OrbitsAroundTheDepthUnderTheCursor)
     }
     app::CameraCommands& commands = *ui->window().cameraCommands();
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     waitForCamera(commands);
     const camera::Navigation saved = commands.navigation();

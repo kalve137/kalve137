@@ -124,6 +124,7 @@ inline constexpr int kRowIconSize = 16;
 inline constexpr int kWidthNarrow = 320;
 inline constexpr int kWidthRegular = 480;
 inline constexpr int kWidthWide = 640;
+inline constexpr int kWidthStatusProgress = kWidthNarrow / 2;
 
 QSize onScreen(const QWidget& window, QSize wanted);
 

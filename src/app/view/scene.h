@@ -18,6 +18,7 @@
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
 
+#include <chrono>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -66,6 +67,7 @@ public:
     void setDrawsBodies(bool draws);
     bool setBodiesVisible(const std::vector<core::BodyKey>& keys, bool visible);
     std::size_t displayedBodies() const { return m_bodies.size(); }
+    bool isShowingBodies() const { return m_nextPending < m_pending.size(); }
     void setPickMode(PickMode mode);
     PickMode pickMode() const { return m_mode; }
     core::FeatureId editingSketch() const { return m_editingSketch; }
@@ -95,6 +97,7 @@ public:
 signals:
     void pickModeChanged();
     void rebuilt();
+    void bodiesShown();
 
 private:
     struct BodyObject {
@@ -114,6 +117,10 @@ private:
     void dropErased();
     void displayBody(const BodyObject& body);
     std::size_t showBodies();
+    Pick bodyPick(const core::Body& body) const;
+    void showPendingBodies();
+    void continueBodies();
+    void dropPending();
     void showSketches();
     void showHighlights();
     void showOrigin();
@@ -150,6 +157,11 @@ private:
     std::vector<Handle(AIS_InteractiveObject)> m_objects;
     std::vector<BodyObject> m_bodies;
     std::vector<BodyObject> m_erased;
+    std::vector<std::size_t> m_pending;
+    std::size_t m_nextPending = 0;
+    bool m_stepping = false;
+    bool m_stepQueued = false;
+    std::chrono::steady_clock::time_point m_lastStepRedraw;
     std::vector<TopAbs_ShapeEnum> m_bodySelection;
     std::map<const AIS_InteractiveObject*, Pick> m_picks;
     std::vector<Pick> m_preselection;

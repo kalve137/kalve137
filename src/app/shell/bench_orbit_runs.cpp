@@ -298,6 +298,7 @@ int runBenchChange(const StartupOptions& options, const std::filesystem::path& d
         return 1;
     }
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     auto* session = window.findChild<DesignSession*>();
     render::Viewport& view = *window.viewport();
@@ -466,6 +467,7 @@ int runBenchHover(const StartupOptions& options, const std::filesystem::path& de
         return 1;
     }
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     render::Viewport& view = *window.viewport();
     if (!view.benchFrame()) {

@@ -15,6 +15,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -72,7 +73,7 @@ struct Model {
 
 class FaceLookup;
 
-Model recompute(const Document& document, FaceLookup* lookup = nullptr);
+Model recompute(const Document& document, FaceLookup* lookup = nullptr, const std::function<bool()>& stopped = {});
 
 Model extend(const Model& base, const Feature& feature);
 

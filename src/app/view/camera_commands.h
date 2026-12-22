@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QPoint>
 
+#include <Bnd_Box.hxx>
 #include <gp_Ax3.hxx>
 
 #include <functional>
@@ -40,7 +41,7 @@ public:
     CameraCommands(viewer::OcctViewWidget& view, render::Viewport* viewport, std::function<bool()> sceneIsEmpty,
                    QObject* parent);
 
-    void home(Move move);
+    void home(Move move, const Bnd_Box& bounds = {});
     void standardView(camera::StandardView view);
     void fit(Move move);
     void lookAt(const gp_Ax3& plane);

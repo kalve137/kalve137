@@ -198,6 +198,16 @@ TEST(Recompute, RollbackHidesLaterFeatures)
     EXPECT_EQ(model.status.at(doc.features()[3].id).health, FeatureHealth::RolledBack);
 }
 
+TEST(Recompute, StopsBeforeTheNextFeatureWhenAsked)
+{
+    const Document doc = blockWithHole();
+    int asked = 0;
+    const Model model = recompute(doc, nullptr, [&asked] { return ++asked > 2; });
+    EXPECT_EQ(asked, 3);
+    EXPECT_EQ(model.status.size(), 2U);
+    EXPECT_NEAR(totalVolume(model), 8000.0, 1e-3);
+}
+
 TEST(Recompute, SuppressedFeatureIsSkipped)
 {
     Document doc = blockWithHole();

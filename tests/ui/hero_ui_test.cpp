@@ -43,6 +43,7 @@ TEST_F(HeroTest, TurnsTheDodecahedronAllTheWayRound)
     ui->window().resize(kWindowWidth, kWindowHeight);
     ui->settle();
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
 

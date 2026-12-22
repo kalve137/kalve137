@@ -166,6 +166,26 @@ void DesignSession::recover(core::Document document, std::filesystem::path path)
     emit fileStateChanged();
 }
 
+void DesignSession::adopt(LoadedDesign& design, bool dirty)
+{
+    m_document = std::move(design.document);
+    m_path = std::move(design.path);
+    K137_INFO(App, "Design replaced by {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
+              m_document.features().size());
+    m_undo.clear();
+    m_dirty = dirty;
+    m_visibility.clear();
+    m_hiddenBodies.clear();
+    jump();
+    m_faces = std::move(design.faces);
+    m_snapshots = std::move(design.snapshots);
+    m_model = std::move(design.model);
+    m_recomputeMs = design.recomputeMs;
+    publish();
+    emit fileStateChanged();
+    emit visibilityChanged();
+}
+
 void DesignSession::markSaved(std::filesystem::path path)
 {
     m_path = std::move(path);
@@ -266,6 +286,11 @@ void DesignSession::rebuild()
     timer.start();
     m_model = core::recompute(m_document, &m_faces);
     m_recomputeMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    publish();
+}
+
+void DesignSession::publish()
+{
     for (const core::Feature& feature : m_document.features()) {
         const core::FeatureStatus& status = m_model.status.at(feature.id);
         if (status.health == core::FeatureHealth::Failed) {
