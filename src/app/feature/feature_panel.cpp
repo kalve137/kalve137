@@ -62,6 +62,14 @@ QString feature_panel_detail::titleOf(const core::FeatureData& data)
 
 using feature_panel_detail::titleOf;
 
+QString FeaturePanel::title() const
+{
+    if (!m_data) {
+        return {};
+    }
+    return m_editing != 0 ? tr("Edit %1").arg(titleOf(*m_data)) : titleOf(*m_data);
+}
+
 namespace {
 
 constexpr double kMinDistance = 0.001;

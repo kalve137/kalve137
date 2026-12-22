@@ -52,6 +52,7 @@ class CommandSearch;
 class DesignLoader;
 class DesignSession;
 class FeaturePanel;
+class FindingCapture;
 class MeasurePanel;
 class ViewportPicker;
 class ParametersDialog;
@@ -63,6 +64,7 @@ class TimelineWidget;
 class ViewControls;
 class ViewProjection;
 class LoadProgress;
+struct FindingState;
 struct ImportedStep;
 struct LoadedDesign;
 
@@ -83,6 +85,7 @@ public:
     CameraCommands* cameraCommands() const { return m_cameraCommands; }
     PickSource* picks() const { return m_picks; }
     Scene* scene() const { return m_scene.get(); }
+    FindingCapture* findingCapture() const { return m_findingCapture; }
     void beginSketch(core::FeatureId id);
 
 signals:
@@ -165,6 +168,9 @@ private:
     void createHelpMenu();
     void offerCrashReport();
     void showProblemReport(std::optional<diagnostics::Crash> crash = std::nullopt);
+    void createFindingCapture(ViewKind view);
+    FindingState findingState(ViewKind view) const;
+    QString activeCommand() const;
 
     void showAbout();
     void showPreferences();
@@ -208,6 +214,7 @@ private:
     QLabel* m_hint = nullptr;
     QMenu* m_recentMenu = nullptr;
 
+    FindingCapture* m_findingCapture = nullptr;
     DesignLoader* m_loader = nullptr;
     std::optional<Opening> m_opening;
     std::uint64_t m_openings = 0;

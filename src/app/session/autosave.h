@@ -39,6 +39,7 @@ public:
     ~Autosave() override;
 
     void discard();
+    std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
     static std::optional<Recovery> findRecovery();
     static void remove(const Recovery& recovery);
@@ -52,7 +53,7 @@ private:
     std::filesystem::path m_file;
     std::unique_ptr<QLockFile> m_lock;
     core::ShapeStore m_shapes;
-    std::future<void> m_writing;
+    std::shared_future<void> m_writing;
 };
 
 } // namespace kalve137::app

@@ -126,6 +126,18 @@ void Autosave::write()
     });
 }
 
+std::shared_future<void> Autosave::writeCopy(const std::filesystem::path& file)
+{
+    m_writing = std::async(std::launch::async, [previous = m_writing, document = m_session.document(), file] {
+        if (previous.valid()) {
+            previous.wait();
+        }
+        core::ShapeStore shapes(core::shapeFolder(file));
+        core::saveDesign(document, file, shapes);
+    });
+    return m_writing;
+}
+
 std::optional<Recovery> Autosave::findRecovery()
 {
     std::optional<Recovery> newest;

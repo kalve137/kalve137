@@ -4,6 +4,12 @@
 add_library(kalve137_app STATIC
     diagnostics/diagnostics.cpp
     diagnostics/diagnostics.h
+    diagnostics/finding.cpp
+    diagnostics/finding.h
+    diagnostics/finding_box.cpp
+    diagnostics/finding_box.h
+    diagnostics/finding_capture.cpp
+    diagnostics/finding_capture.h
     diagnostics/problem_report.cpp
     diagnostics/problem_report.h
     diagnostics/report_dialog.cpp
