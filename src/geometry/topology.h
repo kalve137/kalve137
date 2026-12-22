@@ -28,6 +28,7 @@ std::vector<TopoDS_Edge> tangentChain(const TopoDS_Shape& shape, const TopoDS_Ed
 std::optional<gp_Ax1> lineAlong(const TopoDS_Edge& edge);
 std::optional<gp_Ax1> circleAxis(const TopoDS_Edge& edge);
 std::optional<gp_Ax1> revolutionAxis(const TopoDS_Face& face);
+std::optional<gp_Ax1> rimInward(const TopoDS_Face& face);
 std::optional<TopoDS_Face> flatFaceAlong(const TopoDS_Shape& shape, const TopoDS_Edge& edge);
 
 std::vector<gp_Pnt> samplePoints(const TopoDS_Shape& shape);

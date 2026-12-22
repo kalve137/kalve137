@@ -16,6 +16,7 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
@@ -23,10 +24,12 @@
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
@@ -58,6 +61,7 @@ constexpr int kPointSteps = 8;
 constexpr double kViewClearance = 1e-3;
 constexpr double kStepPerClearance = 0.01;
 constexpr double kMarginPerDeflection = 2.0;
+constexpr double kRimProbeShare = 0.01;
 
 std::optional<gp_Vec> tangentAt(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex)
 {
@@ -330,6 +334,52 @@ std::optional<gp_Ax1> revolutionAxis(const TopoDS_Face& face)
     default:
         return std::nullopt;
     }
+}
+
+std::optional<gp_Ax1> rimInward(const TopoDS_Face& face)
+{
+    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+    if (outer.IsNull()) {
+        return std::nullopt;
+    }
+    std::optional<TopoDS_Edge> longest;
+    double longestLength = 0.0;
+    for (TopExp_Explorer explorer(outer, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(explorer.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        if (const double length = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)); length > longestLength) {
+            longest = edge;
+            longestLength = length;
+        }
+    }
+    if (!longest || longestLength < kMatchTolerance) {
+        return std::nullopt;
+    }
+    const BRepAdaptor_Curve curve(*longest);
+    const double middle = (curve.FirstParameter() + curve.LastParameter()) / 2.0;
+    gp_Pnt point;
+    gp_Vec tangent;
+    curve.D1(middle, point, tangent);
+    const std::optional<gp_Dir> normal = normalAt(face, BRepAdaptor_Curve2d(*longest, face).Value(middle));
+    if (!normal) {
+        return std::nullopt;
+    }
+    const gp_Vec across = gp_Vec(*normal).Crossed(tangent);
+    if (across.Magnitude() < 1e-12) {
+        return std::nullopt;
+    }
+    const gp_Dir inward(across);
+    const double step = longestLength * kRimProbeShare;
+    for (const gp_Dir& candidate : {inward, inward.Reversed()}) {
+        const BRepClass_FaceClassifier classifier(face, point.Translated(gp_Vec(candidate) * step),
+                                                  Precision::Confusion());
+        if (classifier.State() == TopAbs_IN) {
+            return gp_Ax1(point, candidate);
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<TopoDS_Face> flatFaceAlong(const TopoDS_Shape& shape, const TopoDS_Edge& edge)

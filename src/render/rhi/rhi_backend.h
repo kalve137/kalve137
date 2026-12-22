@@ -272,6 +272,7 @@ private:
     Owned<QRhiBuffer> m_uniforms;
     Owned<QRhiBuffer> m_originUniforms;
     Owned<QRhiBuffer> m_gridUniforms;
+    Owned<QRhiBuffer> m_outlineUniforms;
     Owned<QRhiBuffer> m_sketchUniforms;
     Owned<QRhiBuffer> m_corners;
     Owned<QRhiSampler> m_sampler;
