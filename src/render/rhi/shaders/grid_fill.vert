@@ -28,6 +28,7 @@ layout(std140, binding = 0) uniform Frame {
     vec4 overlayBias;
     vec4 overlayScale;
     vec4 overlayPlane;
+    vec4 grid;
 };
 
 vec3 toLinear(vec3 encoded)
@@ -46,5 +47,9 @@ void main()
     gl_Position = wideViewProjection * vec4(position, 1.0);
     if (overlayScale.z > 0.5) {
         gl_Position.z = body.z / body.w * gl_Position.w;
+    }
+    if (grid.x > 0.5) {
+        depthAndW = vec2(1.0, 1.0);
+        gl_Position.z = gl_Position.w;
     }
 }

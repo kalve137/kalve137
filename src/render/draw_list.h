@@ -150,6 +150,7 @@ struct GridDraw {
     std::span<const OverlayLine> lines;
     Normal shift{};
     std::array<float, 4> plane{};
+    bool behind = false;
 
     bool empty() const { return wash.empty() && lines.empty(); }
 };

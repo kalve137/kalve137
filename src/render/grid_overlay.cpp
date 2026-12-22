@@ -89,6 +89,7 @@ GridDraw GridOverlay::draw(const camera::Camera& camera, const camera::Viewport&
     shown.setAspect(viewport.aspect());
     const camera::Vec3& normal = m_settings.plane.normal;
     const double away = camera::dot(normal, shown.direction()) < 0.0 ? -1.0 : 1.0;
+    grid.behind = away > 0.0;
     const camera::Vec3 shift = normal * (away * kGridDepthPixels * shown.worldPerPixel(viewport));
     grid.shift = {static_cast<float>(shift.x), static_cast<float>(shift.y), static_cast<float>(shift.z)};
     const camera::Vec3 through = m_settings.plane.origin - camera::Vec3{m_origin[0], m_origin[1], m_origin[2]} + shift;

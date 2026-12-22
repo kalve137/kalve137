@@ -21,10 +21,16 @@ using namespace cpu_backend_detail;
 void CpuBackend::projectGrid(const DrawList& list)
 {
     const GridDraw& grid = list.grid;
+    const std::size_t first = m_vertices.size();
     addFills(list, grid.wash, Pass::GridFill, kGridWashBiasSlope, kGridWashBiasUnits);
     const std::optional<std::array<double, 3>> onPlane = planeDepth(list.frame.exactViewProjection, grid.plane);
     for (const OverlayLine& line : grid.lines) {
         addGridLine(list, line, onPlane);
+    }
+    if (grid.behind) {
+        for (std::size_t i = first; i < m_vertices.size(); ++i) {
+            m_vertices[i].z = 1.0F;
+        }
     }
 }
 
