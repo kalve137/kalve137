@@ -36,6 +36,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Geom2d_Curve.hxx>
+#include <GeomLib_IsPlanarSurface.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
 #include <Precision.hxx>
@@ -131,6 +132,38 @@ std::optional<std::pair<gp_Pnt, double>> roundCenter(const BRepAdaptor_Surface& 
         return std::pair{torus.Location().Translated(radial * torus.MajorRadius()), torus.MinorRadius()};
     }
     return std::nullopt;
+}
+
+std::optional<gp_Dir> flatNormal(const TopoDS_Face& face)
+{
+    const BRepAdaptor_Surface surface(face);
+    gp_Dir normal;
+    if (surface.GetType() == GeomAbs_Plane) {
+        normal = surface.Plane().Axis().Direction();
+    } else {
+        const double tolerance = std::max(BRep_Tool::Tolerance(face), kOffsetTolerance);
+        const GeomLib_IsPlanarSurface planar(BRep_Tool::Surface(face), tolerance);
+        if (!planar.IsPlanar()) {
+            return std::nullopt;
+        }
+        gp_Pnt point;
+        gp_Vec du;
+        gp_Vec dv;
+        surface.D1((surface.FirstUParameter() + surface.LastUParameter()) / 2.0,
+                   (surface.FirstVParameter() + surface.LastVParameter()) / 2.0, point, du, dv);
+        const gp_Vec natural = du.Crossed(dv);
+        if (natural.Magnitude() < Precision::Confusion()) {
+            return std::nullopt;
+        }
+        normal = planar.Plan().Axis().Direction();
+        if (natural.Dot(gp_Vec(normal)) < 0.0) {
+            normal.Reverse();
+        }
+    }
+    if (face.Orientation() == TopAbs_REVERSED) {
+        normal.Reverse();
+    }
+    return normal;
 }
 
 bool hasEveryWall(const TopoDS_Shape& source, const TopoDS_Shape& result, const std::vector<TopoDS_Face>& openFaces,
@@ -620,16 +653,12 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Fac
     std::vector<TopoDS_Shape> prisms;
     BRepTools_History moved;
     for (const TopoDS_Face& face : faces) {
-        const BRepAdaptor_Surface surface(face);
-        if (surface.GetType() != GeomAbs_Plane) {
+        const std::optional<gp_Dir> normal = flatNormal(face);
+        if (!normal) {
             fail("Press Pull moves flat faces only");
         }
-        gp_Dir normal = surface.Plane().Axis().Direction();
-        if (face.Orientation() == TopAbs_REVERSED) {
-            normal.Reverse();
-        }
         prisms.push_back(guarded("Press Pull failed", [&] {
-            BRepPrimAPI_MakePrism prism(face, gp_Vec(normal) * distance, true);
+            BRepPrimAPI_MakePrism prism(face, gp_Vec(*normal) * distance, true);
             if (!prism.IsDone()) {
                 fail("Press Pull failed");
             }
