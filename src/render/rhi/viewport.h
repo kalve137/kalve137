@@ -86,6 +86,8 @@ public:
     const std::vector<MarkerItem>& markers() const { return m_markers; }
     void setVertexMarks(std::vector<MarkerItem> marks);
     const std::vector<MarkerItem>& vertexMarks() const { return m_vertexMarks; }
+    void setOrbitPivot(std::optional<camera::Vec3> pivot);
+    const std::optional<camera::Vec3>& orbitPivot() const { return m_orbitPivot; }
     MarkerDraw markerDraw() const;
     std::optional<camera::Box> fitBounds(double emptyHalfSize) const;
     void setScene(snapshot::Scene scene);
@@ -218,6 +220,7 @@ private:
     std::uint64_t m_datumRevision = 0;
     std::vector<MarkerItem> m_markers;
     std::vector<MarkerItem> m_vertexMarks;
+    std::optional<camera::Vec3> m_orbitPivot;
     std::vector<Marker> m_markerGeometry;
     std::uint64_t m_markerRevision = 0;
     Annotations m_annotations;

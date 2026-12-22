@@ -64,6 +64,7 @@ signals:
     void menuRequested(QPoint globalPosition);
 
 private:
+    void level();
     void change(Move move, const std::function<void(camera::Camera&)>& edit);
     void fitTo(camera::Camera& camera);
     void fitOldView();

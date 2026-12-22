@@ -179,12 +179,38 @@ bool CameraCommands::isPerspective() const
 
 void CameraCommands::setNavigation(const camera::Navigation& navigation)
 {
+    const bool levels = navigation.constrainedOrbit && !m_navigationSettings.constrainedOrbit;
     m_navigationSettings = navigation;
     m_view->setNavigation(navigation);
     m_animateTransitions = navigation.animateTransitions;
     if (m_navigation != nullptr) {
         m_navigation->setNavigation(navigation);
     }
+    if (levels) {
+        level();
+    }
+}
+
+void CameraCommands::level()
+{
+    if (m_viewport == nullptr) {
+        if (m_view->isReady()) {
+            m_view->animateCamera([this] { m_view->levelView(); });
+        }
+        return;
+    }
+    if (!isReady()) {
+        return;
+    }
+    camera::Camera leveled = isAnimating() ? m_transition.end() : m_camera;
+    if (!camera::level(leveled, leveled.center())) {
+        return;
+    }
+    change(Move::Animate, [&leveled](camera::Camera& camera) {
+        const double aspect = camera.aspect();
+        camera = leveled;
+        camera.setAspect(aspect);
+    });
 }
 
 bool CameraCommands::isAnimating() const

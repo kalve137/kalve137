@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ui_test.h"
+#include "viewport_ui_support.h"
 
+#include "app/shell/main_window.h"
+#include "app/view/camera_commands.h"
 #include "camera/navigator.h"
 #include "camera/views.h"
 #include "viewer/occt_view_widget.h"
@@ -15,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +32,9 @@ using CameraTest = UiTest;
 constexpr double kPositionTolerance = 1e-6;
 constexpr double kDirectionTolerance = 1e-9;
 constexpr int kWheelStep = 120;
+constexpr double kPi = std::numbers::pi;
+constexpr double kRollDegrees = 30.0;
+constexpr double kLevelDegrees = 0.1;
 
 class OldViewScene : public camera::NavigationScene {
 public:
@@ -140,8 +148,22 @@ void expectClose(const camera::Camera& ours, const camera::Camera& theirs, const
     EXPECT_EQ(ours.isOrthographic(), theirs.isOrthographic()) << where;
 }
 
+camera::Camera rolled(camera::Camera camera, double degrees)
+{
+    camera.transform(camera::Motion::rotationAbout(camera.center(), camera.direction(), degrees * kPi / 180.0));
+    return camera;
+}
+
+double rollDegrees(const camera::Camera& camera)
+{
+    const camera::Vec3 z{0.0, 0.0, 1.0};
+    const camera::Vec3 level = camera::normalized(z - camera.direction() * camera::dot(z, camera.direction()));
+    return camera::angle(camera.up(), level) * 180.0 / kPi;
+}
+
 void expectSameMoves(UiDriver& ui, const camera::Navigation& navigation, bool perspective,
-                     const std::vector<Step>& steps, const std::string& name)
+                     const std::vector<Step>& steps, const std::string& name, double roll = 0.0,
+                     const std::function<void(const camera::Camera&, const std::string&)>& check = {})
 {
     viewer::OcctViewWidget& view = ui.view();
     view.setNavigation(navigation);
@@ -152,6 +174,10 @@ void expectSameMoves(UiDriver& ui, const camera::Navigation& navigation, bool pe
 
     const std::optional<camera::Viewport> viewport = view.viewport();
     ASSERT_TRUE(viewport) << name;
+    if (roll != 0.0) {
+        view.setSyncedCamera(rolled(view.currentCamera(), roll), *viewport);
+        ui.frame();
+    }
     camera::Camera ours = view.currentCamera();
     camera::Navigator navigator;
     navigator.setNavigation(navigation);
@@ -167,6 +193,10 @@ void expectSameMoves(UiDriver& ui, const camera::Navigation& navigation, bool pe
         send(view, step, pos);
         ui.frame();
         expectClose(ours, view.currentCamera(), name + " step " + std::to_string(i));
+        if (check && step.kind == Step::Kind::Move) {
+            check(ours, name + " step " + std::to_string(i));
+            check(view.currentCamera(), name + " old view step " + std::to_string(i));
+        }
     }
     const camera::Camera end = view.currentCamera();
     const double moved = camera::distance(end.eye(), start.eye()) / start.scale() +
@@ -182,36 +212,99 @@ camera::Navigation preset(camera::NavigationPreset value)
     return navigation;
 }
 
+camera::Navigation freeOrbit()
+{
+    camera::Navigation navigation;
+    navigation.constrainedOrbit = false;
+    navigation.orbitAroundCursor = false;
+    return navigation;
+}
+
 TEST_F(CameraTest, NavigatorMovesLikeTheOldViewForEachGesture)
 {
     ui->trigger("Open Sample");
     ui->settle();
     for (const bool perspective : {false, true}) {
         const std::string projection = perspective ? " perspective" : " orthographic";
-        const camera::Navigation plain;
+        const camera::Navigation plain = freeOrbit();
         expectSameMoves(*ui, plain, perspective, drag(Qt::MiddleButton, Qt::NoModifier), "orbit" + projection);
         expectSameMoves(*ui, plain, perspective, drag(Qt::MiddleButton, Qt::ControlModifier), "pan" + projection);
         expectSameMoves(*ui, plain, perspective, drag(Qt::MiddleButton, Qt::ShiftModifier), "drag zoom" + projection);
         expectSameMoves(*ui, plain, perspective, wheel(), "wheel zoom to cursor" + projection);
 
-        camera::Navigation reverse;
+        camera::Navigation reverse = freeOrbit();
         reverse.reverseZoom = true;
         expectSameMoves(*ui, reverse, perspective, wheel(), "reverse zoom" + projection);
 
-        camera::Navigation centered;
+        camera::Navigation centered = freeOrbit();
         centered.zoomToCursor = false;
         expectSameMoves(*ui, centered, perspective, wheel(), "wheel zoom at the middle" + projection);
 
-        camera::Navigation constrained;
+        camera::Navigation constrained = freeOrbit();
         constrained.constrainedOrbit = true;
         expectSameMoves(*ui, constrained, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
                         "constrained orbit" + projection);
 
-        camera::Navigation aroundCursor;
+        camera::Navigation aroundCursor = freeOrbit();
         aroundCursor.orbitAroundCursor = true;
         expectSameMoves(*ui, aroundCursor, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
                         "orbit around the cursor" + projection);
+
+        expectSameMoves(*ui, camera::Navigation{}, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
+                        "default orbit" + projection);
     }
+}
+
+TEST_F(CameraTest, ConstrainedOrbitLevelsARolledViewLikeTheOldView)
+{
+    ui->trigger("Open Sample");
+    ui->settle();
+    const auto level = [](const camera::Camera& camera, const std::string& where) {
+        EXPECT_LT(rollDegrees(camera), kLevelDegrees) << where;
+    };
+    for (const bool perspective : {false, true}) {
+        const std::string projection = perspective ? " perspective" : " orthographic";
+        camera::Navigation constrained = freeOrbit();
+        constrained.constrainedOrbit = true;
+        expectSameMoves(*ui, constrained, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
+                        "rolled constrained orbit" + projection, kRollDegrees, level);
+        expectSameMoves(*ui, camera::Navigation{}, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
+                        "rolled default orbit" + projection, kRollDegrees, level);
+    }
+}
+
+TEST_F(CameraTest, TurningConstrainedOrbitOnLevelsTheView)
+{
+    ui->trigger("Open Sample");
+    ui->settle();
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    viewer::OcctViewWidget& view = ui->view();
+    const camera::Navigation saved = commands.navigation();
+    const auto current = [&] { return ui->viewport() != nullptr ? commands.camera() : view.currentCamera(); };
+    commands.setNavigation(freeOrbit());
+    if (ui->viewport() != nullptr) {
+        commands.navigate([](camera::Camera& camera, const camera::Viewport&) {
+            camera = rolled(camera, kRollDegrees);
+            return true;
+        });
+    } else {
+        const std::optional<camera::Viewport> viewport = view.viewport();
+        ASSERT_TRUE(viewport);
+        view.setSyncedCamera(rolled(view.currentCamera(), kRollDegrees), *viewport);
+    }
+    ui->settle();
+    ASSERT_GT(rollDegrees(current()), kRollDegrees - 1.0);
+    const camera::Vec3 center = current().center();
+
+    camera::Navigation constrained = freeOrbit();
+    constrained.constrainedOrbit = true;
+    commands.setNavigation(constrained);
+    waitForCamera(commands);
+    ui->settle();
+    EXPECT_LT(rollDegrees(current()), kLevelDegrees);
+    EXPECT_LT(camera::distance(current().center(), center), kPositionTolerance * camera::length(center) + 1e-9)
+        << "leveling turns about the view center";
+    commands.setNavigation(saved);
 }
 
 TEST_F(CameraTest, NavigatorFollowsEachPresetLikeTheOldView)

@@ -80,6 +80,7 @@ public:
     void lookAt(const gp_Ax3& plane);
     bool facesStandardView() const;
     void turnView(ViewTurn way);
+    void levelView();
     void animateCamera(const std::function<void()>& change);
     void saveView();
     bool hasSavedView() const { return !m_savedView.IsNull(); }
@@ -156,6 +157,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void handleOrbitRotation(const Handle(V3d_View)& view, const gp_Pnt& pivot, bool lockZUp) override;
 
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 

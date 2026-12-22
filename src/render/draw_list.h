@@ -181,7 +181,7 @@ struct DatumDraw {
     bool empty() const { return fills.empty() && lines.empty() && originFills.empty() && originLines.empty(); }
 };
 
-enum class MarkerShape : std::uint8_t { Ball, Ring, Plus, RingPlus, Star };
+enum class MarkerShape : std::uint8_t { Ball, Ring, Plus, RingPlus, Star, Pivot };
 enum class MarkerScale : std::uint8_t { Small, Medium, Large };
 inline constexpr std::uint8_t kMarkerTopmost = 1;
 inline constexpr std::uint8_t kMarkerPickable = 2;

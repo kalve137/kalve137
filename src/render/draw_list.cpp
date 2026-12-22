@@ -72,7 +72,9 @@ MarkerSizes sizesOf(MarkerScale scale)
 
 Marker placeMarker(const MarkerItem& item, const snapshot::Point& origin)
 {
-    const MarkerSizes sizes = sizesOf(item.scale);
+    const bool pivot = item.shape == MarkerShape::Pivot;
+    const MarkerSizes sizes =
+        pivot ? MarkerSizes{.ring = kPivotDot, .cross = kPivotDot, .dot = 0.0} : sizesOf(item.scale);
     Marker marker;
     marker.position = relativePosition({item.anchor.x, item.anchor.y, item.anchor.z}, origin);
     marker.color = vertexColor(item.color);
@@ -82,7 +84,8 @@ Marker placeMarker(const MarkerItem& item, const snapshot::Point& origin)
     marker.ring = static_cast<float>(sizes.ring);
     marker.cross = static_cast<float>(sizes.cross);
     marker.dot = static_cast<float>(sizes.dot);
-    marker.style = {static_cast<std::uint8_t>(item.shape), item.flags, 0, 0};
+    marker.style = {static_cast<std::uint8_t>(item.shape), item.flags, pivot ? toByte(kPivotRimShade) : std::uint8_t{0},
+                    0};
     return marker;
 }
 

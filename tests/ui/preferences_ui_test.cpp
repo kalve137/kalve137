@@ -114,7 +114,7 @@ TEST_F(RightOrbitTest, MiddleClickOpensTheMarkingMenu)
 TEST_F(RightOrbitTest, RightDragOrbitsWithoutAMenu)
 {
     const std::array<QPointF, 3> before = viewMarks(*ui);
-    ui->drag(m_center, m_center + QPointF(80, 30), Qt::RightButton);
+    ui->drag(m_center, m_center + QPointF(240, 30), Qt::RightButton);
     EXPECT_EQ(openMarkingMenu(), nullptr);
     const std::array<QPointF, 3> after = viewMarks(*ui);
     const QPointF axisBefore = before[1] - before[0];

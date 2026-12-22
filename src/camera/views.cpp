@@ -12,6 +12,8 @@ namespace kalve137::camera {
 namespace {
 
 constexpr double kMinAxisAlignment = 0.9999;
+constexpr double kMinLevelReach = 1e-9;
+constexpr double kMinLevelTurn = 1e-12;
 constexpr Vec3 kX{1.0, 0.0, 0.0};
 constexpr Vec3 kY{0.0, 1.0, 0.0};
 constexpr Vec3 kZ{0.0, 0.0, 1.0};
@@ -122,6 +124,24 @@ void turn(Camera& camera, ViewTurn way)
     const Vec3 center = camera.center();
     camera.setEyeAndCenter(center - newDirection * camera.distance(), center);
     camera.setUp(newUp);
+}
+
+bool level(Camera& camera, const Vec3& pivot)
+{
+    const Vec3 direction = camera.direction();
+    const Vec3 flat = kZ - direction * dot(kZ, direction);
+    if (!isFinite(pivot) || length(flat) < kMinLevelReach) {
+        return false;
+    }
+    const Vec3 target = normalized(flat);
+    const Vec3 up = camera.orthogonalizedUp();
+    const double radians = std::atan2(dot(cross(up, target), direction), dot(up, target));
+    if (std::abs(radians) < kMinLevelTurn) {
+        return false;
+    }
+    camera.transform(Motion::rotationAbout(pivot, direction, radians));
+    camera.setUp(target);
+    return true;
 }
 
 bool fit(Camera& camera, const std::optional<Box>& bounds)

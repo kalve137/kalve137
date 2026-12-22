@@ -12,7 +12,9 @@
 #include "camera/camera.h"
 #include "camera/navigation.h"
 #include "pick/scene_rays.h"
+#include "render/draw_list.h"
 #include "render/rhi/viewport.h"
+#include "render/style.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
@@ -24,6 +26,7 @@
 
 #include <gp_Pnt.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -189,6 +192,52 @@ TEST_F(ViewportTest, OrbitsAroundTheDepthUnderTheCursor)
     const QPointF middle(canvas->width() / 2.0, canvas->height() / 2.0);
     EXPECT_TRUE(orbitFrom(middle + QPointF(12.0, 8.0))) << "part lies under the cursor";
     EXPECT_FALSE(orbitFrom(QPointF(4.0, 4.0))) << "empty space orbits around the gravity point";
+    commands.setNavigation(saved);
+}
+
+TEST_F(ViewportTest, ShowsTheGoldPivotDotOnlyDuringTheOrbitDrag)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle();
+    waitForCamera(commands);
+    const GridHidden gridOff(*canvas);
+    const camera::Navigation saved = commands.navigation();
+    camera::Navigation aroundCursor = saved;
+    aroundCursor.preset = camera::NavigationPreset::MiddleOrbitsCtrlPans;
+    aroundCursor.orbitAroundCursor = true;
+    commands.setNavigation(aroundCursor);
+
+    constexpr int kReach = 8;
+    const render::Encoded encoded = render::encodedOf(render::kSelectedGold);
+    const QColor gold = QColor::fromRgbF(encoded[0], encoded[1], encoded[2]);
+    const auto goldNear = [&](QPointF at) {
+        const QImage image = grabbed(*canvas);
+        const double ratio = canvas->viewport().pixelRatio;
+        const int x = static_cast<int>(std::lround(at.x() * ratio));
+        const int y = static_cast<int>(std::lround(at.y() * ratio));
+        int count = 0;
+        for (int row = std::max(0, y - kReach); row <= std::min(image.height() - 1, y + kReach); ++row) {
+            for (int column = std::max(0, x - kReach); column <= std::min(image.width() - 1, x + kReach); ++column) {
+                count += sameColor(image.pixelColor(column, row), gold) ? 1 : 0;
+            }
+        }
+        return count;
+    };
+
+    const QPointF from = QPointF(canvas->width() / 2.0, canvas->height() / 2.0) + QPointF(12.0, 8.0);
+    ASSERT_EQ(goldNear(from), 0) << "no gold under the press before the drag";
+    sendMouse(*canvas, QEvent::MouseButtonPress, from, Qt::MiddleButton, Qt::MiddleButton);
+    sendMouse(*canvas, QEvent::MouseMove, from + QPointF(30.0, -12.0), Qt::NoButton, Qt::MiddleButton);
+    EXPECT_GT(goldNear(from), 4) << "the pivot dot shows on the pivot mid drag";
+    ui->save("orbit-pivot-dot");
+    sendMouse(*canvas, QEvent::MouseButtonRelease, from + QPointF(30.0, -12.0), Qt::MiddleButton, Qt::NoButton);
+    EXPECT_EQ(goldNear(from), 0) << "the pivot dot is gone after the drag";
     commands.setNavigation(saved);
 }
 
