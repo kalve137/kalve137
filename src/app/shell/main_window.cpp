@@ -55,6 +55,7 @@
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
@@ -156,6 +157,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     connect(m_loader, &DesignLoader::loaded, this, &MainWindow::adoptOpened);
     connect(m_loader, &DesignLoader::failed, this, &MainWindow::failOpening);
     new ModalScrim(this);
+    layout()->setSizeConstraint(QLayout::SetNoConstraint);
 
     if (!restoreGeometry(QSettings().value(kWindowGeometryKey).toByteArray()) ||
         QGuiApplication::screenAt(geometry().center()) == nullptr) {

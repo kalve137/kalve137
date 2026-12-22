@@ -53,6 +53,7 @@
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
@@ -66,6 +67,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <functional>
@@ -768,7 +770,19 @@ bool MainWindow::event(QEvent* event)
         applyViewportTheme();
         m_cameraCommands->syncViewport();
     }
-    return QMainWindow::event(event);
+    const bool handled = QMainWindow::event(event);
+    if (event->type() == QEvent::LayoutRequest) {
+        fitMinimumToScreen();
+    } else if (event->type() == QEvent::Show && windowHandle() != nullptr) {
+        connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::fitMinimumToScreen, Qt::UniqueConnection);
+        fitMinimumToScreen();
+    }
+    return handled;
+}
+
+void MainWindow::fitMinimumToScreen()
+{
+    setMinimumSize(theme::onScreen(*this, layout()->totalMinimumSize()));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)

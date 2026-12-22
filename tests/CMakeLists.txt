@@ -224,6 +224,7 @@ set(viewport_tests
     ExtrudeGhostTest.*
     VertexMarkTest.*
     ScreenTest.LongSelectionKeepsPanelButtonsInView
+    ScreenTest.HalfScreenWindowStaysWithinTheScreenHeight
     FilesTest.SavesReopensExportsAndImports
     FilesTest.OpenSampleOpensAnUntitledCopyOfTheDodecahedron
     FindingTest.CaptureWritesEveryNamedFile

@@ -9,6 +9,7 @@
 #include "viewer/occt_view_widget.h"
 
 #include <QAbstractButton>
+#include <QDockWidget>
 #include <QGuiApplication>
 #include <QPointF>
 #include <QScreen>
@@ -18,6 +19,7 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 
 namespace kalve137::uitest {
@@ -162,6 +164,29 @@ TEST_F(ScreenTest, LongSelectionKeepsPanelButtonsInView)
     EXPECT_TRUE(inWindow(*ui, *ui->canvas()).contains(inWindow(*ui, *ok)));
     ui->save("fillet-nine-edges");
     ui->key(Qt::Key_Escape);
+}
+
+TEST_F(ScreenTest, HalfScreenWindowStaysWithinTheScreenHeight)
+{
+    app::MainWindow& window = ui->window();
+    const QSize room = window.screen()->availableGeometry().size();
+    window.openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(window.waitUntilOpened());
+    window.resize(room.width() / 2, room.height());
+    ui->settle(50);
+
+    auto* browser = window.findChild<QDockWidget*>("browserDock");
+    ASSERT_NE(browser, nullptr);
+    browser->widget()->setMinimumHeight(2 * room.height());
+    ui->settle(50);
+    EXPECT_LE(window.minimumHeight(), room.height());
+    window.resize(room.width() / 2, room.height());
+    ui->settle(50);
+    EXPECT_LE(window.height(), room.height());
+
+    browser->widget()->setMinimumHeight(0);
+    ui->settle(50);
+    EXPECT_LT(window.minimumHeight(), kFloor.height()) << "The minimum stopped following the panels";
 }
 
 } // namespace
