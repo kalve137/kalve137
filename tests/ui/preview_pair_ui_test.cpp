@@ -9,12 +9,15 @@
 #include "app/shell/main_window.h"
 #include "app/shell/startup_options.h"
 #include "app/theme/theme.h"
+#include "app/view/camera_commands.h"
 #include "app/view/pick.h"
 #include "app/view/scene.h"
 #include "app/view/viewport_picker.h"
+#include "camera/camera.h"
 #include "render/chunk_set.h"
 #include "render/rhi/viewport.h"
 #include "snapshot/body.h"
+#include "viewer/occt_view_widget.h"
 #include "viewer/style.h"
 
 #include <QImage>
@@ -33,6 +36,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -55,6 +59,8 @@ constexpr double kLabelClearance = 100.0;
 constexpr std::size_t kFaceSamples = 30;
 constexpr double kPlaneTolerance = 1e-3;
 constexpr float kGhostOpacity = 1.0F - static_cast<float>(viewer::style::kTintHalf);
+constexpr double kSideDegrees = 80.0;
+constexpr double kSideDistance = 300.0;
 
 QRgb medianAt(const QImage& image, QPointF at)
 {
@@ -174,6 +180,7 @@ TEST_F(PreviewPairTest, TheExtrudeGhostMatchesTheOldViewInBothThemes)
     ASSERT_EQ(canvas->scene().bodies.size(), 1U);
     const std::shared_ptr<const snapshot::Body> ghost = canvas->scene().bodies.front();
     EXPECT_TRUE(ghost->ghost);
+    EXPECT_TRUE(ghost->underProfiles) << "a new body's ghost leaves its profile untinted";
     EXPECT_TRUE(canvas->pickScene().bodies.empty()) << "picks pass through the ghost";
     EXPECT_FLOAT_EQ(ghost->opacity, kGhostOpacity);
     const std::optional<Samples> fresh = samplesOf(*ui, *ghost->mesh);
@@ -212,7 +219,33 @@ TEST_F(PreviewPairTest, TheExtrudeGhostMatchesTheOldViewInBothThemes)
         EXPECT_LE(canvasGap, kPairTolerance) << theme << ": canvas beside the ghost";
         EXPECT_LE(canvasGhostGap, kPairTolerance) << theme << ": ghost over the canvas";
         EXPECT_GE(gapOf(overCanvas, bare), kGhostLift) << theme << ": ghost shows over the canvas";
-        EXPECT_GE(gapOf(overProfile, bareProfile), kGhostLift) << theme << ": ghost tints the profile";
+        EXPECT_LE(gapOf(overProfile, bareProfile), kPairTolerance) << theme << ": base fill keeps the profile's color";
+    }
+
+    const snapshot::Mesh& mesh = *ghost->mesh;
+    const double height = (mesh.low[2] + mesh.high[2]) / 2.0;
+    ui->window().cameraCommands()->navigate([&](camera::Camera& camera, const camera::Viewport&) {
+        const double angle = kSideDegrees * std::numbers::pi / 180.0;
+        return camera.setEyeAndCenter(
+                   {0.0, -kSideDistance * std::sin(angle), height + (kSideDistance * std::cos(angle))},
+                   {0.0, 0.0, height}) &&
+               camera.setUp({0.0, 0.0, 1.0});
+    });
+    old.window().oldView()->setSyncedCamera(canvas->camera(), canvas->viewport());
+    const gp_Pnt wall((3.0 * mesh.low[0] + mesh.high[0]) / 4.0, mesh.low[1], height);
+    for (const auto& [scheme, theme] :
+         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+        app::theme::setScheme(scheme);
+        for (UiDriver* driver : {ui.get(), &old}) {
+            driver->frame();
+        }
+        ui->save(std::string("extrude walls ") + theme);
+        old.save(std::string("extrude walls ") + theme + " old view");
+        const QRgb seen = medianAt(ui->canvasImage(), ui->at(wall));
+        const QRgb before = medianAt(old.canvasImage(), ui->at(wall));
+        std::printf("%s ghost wall over the canvas: viewport %s, old view %s, gap %d\n", theme, hex(seen).c_str(),
+                    hex(before).c_str(), gapOf(seen, before));
+        EXPECT_LE(gapOf(seen, before), kPairTolerance) << theme << ": ghost wall over the canvas";
     }
 
     for (UiDriver* driver : {ui.get(), &old}) {

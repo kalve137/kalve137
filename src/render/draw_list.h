@@ -87,6 +87,7 @@ struct Chunk {
     std::uint64_t paletteRevision = 0;
     bool closed = false;
     float opacity = 1.0F;
+    bool underProfiles = false;
     std::span<const Vertex> vertices;
     std::span<const std::uint32_t> indices;
     std::span<const Entry> palette;

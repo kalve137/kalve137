@@ -28,6 +28,7 @@ inline constexpr quint32 kSegmentPackedOffset = offsetof(Segment, packed);
 inline constexpr int kEntryBytes = sizeof(Entry);
 inline constexpr int kCulled = 1;
 inline constexpr int kBiased = 2;
+inline constexpr int kUnderProfiles = 4;
 
 inline constexpr std::array<float, 2 * static_cast<std::size_t>(kEdgeCorners)> kCorners{0.0F, -1.0F, 0.0F, 1.0F,
                                                                                         1.0F, -1.0F, 1.0F, 1.0F};

@@ -170,6 +170,8 @@ TEST_F(ExtrudeGhostTest, ACutShowsItsToolInThePreviewCutColor)
         });
         ASSERT_NE(tool, canvas->scene().bodies.end()) << theme;
         EXPECT_TRUE((*tool)->ghost) << theme;
+        EXPECT_TRUE(std::ranges::none_of(canvas->scene().bodies, [](const auto& body) { return body->underProfiles; }))
+            << theme << ": a cut tints its profile";
         EXPECT_FLOAT_EQ((*tool)->opacity, kGhostOpacity) << theme;
         EXPECT_TRUE(allEdges(canvas->previewEdges(), rgbOf(palette.viewport.bodyEdge))) << theme;
         EXPECT_EQ(canvas->pickScene().bodies.size(), 1U) << theme << ": picks pass through the tool";

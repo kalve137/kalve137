@@ -100,6 +100,7 @@ private:
         BodyRange range;
         float opacity = 1.0F;
         bool cull = false;
+        bool underProfiles = false;
     };
     struct IdCall {
         const Gpu* gpu = nullptr;
@@ -214,12 +215,13 @@ private:
         bool scissor = false;
         int targets = 1;
         bool clamp = false;
+        bool marksStencil = false;
     };
 
     bool createShared();
     Owned<QRhiShaderResourceBindings> bindingsFor(QRhiTexture* palette) const;
     Owned<QRhiShaderResourceBindings> bindingsWith(QRhiTexture* palette, QRhiBuffer* uniforms) const;
-    Owned<QRhiGraphicsPipeline> facePipeline(QRhiRenderPassDescriptor* pass, int samples, bool cull, bool biased,
+    Owned<QRhiGraphicsPipeline> facePipeline(QRhiRenderPassDescriptor* pass, int samples, int variant,
                                              bool transparent) const;
     bool createTransparentPipelines(QRhiRenderPassDescriptor* pass, int samples);
     void prepareTransparent(const DrawList& list, const std::vector<const Gpu*>& placed);
@@ -281,7 +283,7 @@ private:
     Owned<QRhiShaderResourceBindings> m_transparentLayout;
     Owned<QRhiShaderResourceBindings> m_transparentEdgeLayout;
     std::array<Owned<QRhiGraphicsPipeline>, 4> m_faces;
-    std::array<Owned<QRhiGraphicsPipeline>, 4> m_transparentFaces;
+    std::array<Owned<QRhiGraphicsPipeline>, 8> m_transparentFaces;
     Owned<QRhiGraphicsPipeline> m_edges;
     Owned<QRhiGraphicsPipeline> m_transparentEdges;
     Owned<QRhiGraphicsPipeline> m_halo;
