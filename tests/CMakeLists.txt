@@ -93,7 +93,7 @@ target_link_libraries(kalve137_tests PRIVATE
     nlohmann_json::nlohmann_json
     Qt6::GuiPrivate
 )
-qt_add_shaders(kalve137_tests "kalve137_test_shaders"
+kalve137_add_shaders(kalve137_tests kalve137_test_shaders
     PREFIX "/shaders"
     BASE render/shaders
     GLSL "100 es,120,150"
