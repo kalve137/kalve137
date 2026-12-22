@@ -294,12 +294,12 @@ bool paintsNear(UiDriver& ui, const gp_Pnt& world, const QColor& color)
 
 bool drawsStroke(UiDriver& ui, const gp_Pnt& from, const gp_Pnt& to)
 {
-    const auto near = [](const snapshot::Point& p, const gp_Pnt& q) {
+    const auto meets = [](const snapshot::Point& p, const gp_Pnt& q) {
         return std::hypot(p[0] - q.X(), p[1] - q.Y(), p[2] - q.Z()) < kStrokeSlack;
     };
     return std::ranges::any_of(ui.viewport()->activeSketch().strokes, [&](const render::SketchStroke& stroke) {
-        return stroke.points.size() == 2 && ((near(stroke.points.front(), from) && near(stroke.points.back(), to)) ||
-                                             (near(stroke.points.front(), to) && near(stroke.points.back(), from)));
+        return stroke.points.size() == 2 && ((meets(stroke.points.front(), from) && meets(stroke.points.back(), to)) ||
+                                             (meets(stroke.points.front(), to) && meets(stroke.points.back(), from)));
     });
 }
 

@@ -171,6 +171,22 @@ add_executable(kalve137_uitests
     viewer/camera_sync_test.cpp
 )
 set_target_properties(kalve137_uitests PROPERTIES AUTOUIC OFF)
+target_precompile_headers(kalve137_uitests PRIVATE
+    <gtest/gtest.h>
+    <QApplication>
+    <QImage>
+    <QTest>
+    <QWidget>
+    <algorithm>
+    <filesystem>
+    <format>
+    <string>
+    <vector>
+    <app/session/design_session.h>
+    <app/shell/main_window.h>
+    <render/rhi/viewport.h>
+    <viewer/occt_view_widget.h>
+)
 target_compile_definitions(kalve137_uitests PRIVATE KALVE137_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(kalve137_uitests PRIVATE
     kalve137_app
