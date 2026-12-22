@@ -13,6 +13,7 @@ layout(location = 5) in vec4 style;
 layout(location = 0) out vec4 linearColor;
 layout(location = 1) out vec2 local;
 layout(location = 2) flat out vec4 shape;
+layout(location = 3) flat out float rimShade;
 
 layout(std140, binding = 0) uniform Frame {
     mat4 viewProjection;
@@ -53,6 +54,7 @@ void main()
     float flags = floor(style.y * 255.0 + 0.5);
     linearColor = vec4(toLinear(color.rgb), color.a);
     shape = vec4(kind, ring, cross, dot_);
+    rimShade = style.z;
     vec4 clip = viewProjection * vec4(anchor, 1.0);
     if (clip.w <= 0.0) {
         gl_Position = outside;

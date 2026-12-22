@@ -122,12 +122,12 @@ std::optional<camera::Pixel> ViewportNavigation::pixelAt(QPointF position) const
 
 void ViewportNavigation::flush()
 {
-    if (!m_navigator.hasPending()) {
-        return;
+    if (m_navigator.hasPending()) {
+        m_commands->navigate([this](camera::Camera& camera, const camera::Viewport& viewport) {
+            return m_navigator.flush(camera, viewport, m_scene);
+        });
     }
-    m_commands->navigate([this](camera::Camera& camera, const camera::Viewport& viewport) {
-        return m_navigator.flush(camera, viewport, m_scene);
-    });
+    m_view->setOrbitPivot(m_navigator.orbitPivot());
 }
 
 } // namespace kalve137::app

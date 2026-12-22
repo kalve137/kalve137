@@ -339,6 +339,16 @@ void Viewport::setVertexMarks(std::vector<MarkerItem> marks)
     update();
 }
 
+void Viewport::setOrbitPivot(std::optional<camera::Vec3> pivot)
+{
+    if (pivot == m_orbitPivot) {
+        return;
+    }
+    m_orbitPivot = pivot;
+    refreshMarkers();
+    update();
+}
+
 MarkerDraw Viewport::markerDraw() const
 {
     return {.revision = m_markerRevision, .markers = m_markerGeometry};
@@ -527,6 +537,15 @@ void Viewport::refreshMarkers()
         for (const MarkerItem& item : *items) {
             markers.push_back(placeMarker(item, m_scene.origin));
         }
+    }
+    if (m_orbitPivot) {
+        markers.push_back(placeMarker({.anchor = *m_orbitPivot,
+                                       .shape = MarkerShape::Pivot,
+                                       .scale = MarkerScale::Medium,
+                                       .color = kPivotColor,
+                                       .flags = kMarkerTopmost,
+                                       .pick = 0},
+                                      m_scene.origin));
     }
     if (markers != m_markerGeometry) {
         m_markerGeometry = std::move(markers);

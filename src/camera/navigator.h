@@ -32,6 +32,7 @@ public:
 
     bool hasPending() const;
     bool isGestureActive() const { return m_gesture.has_value(); }
+    const std::optional<Vec3>& orbitPivot() const { return m_orbitPivot; }
 
     bool flush(Camera& camera, const Viewport& viewport, const NavigationScene& scene);
 
@@ -75,6 +76,7 @@ private:
 
     std::optional<Vec3> m_panAnchor;
     Vec3 m_pivot;
+    std::optional<Vec3> m_orbitPivot;
     Camera m_orbitStart;
     Point m_orbitFrom;
 };

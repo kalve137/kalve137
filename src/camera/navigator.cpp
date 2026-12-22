@@ -4,6 +4,8 @@
 
 #include "camera/navigator.h"
 
+#include "camera/views.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -115,8 +117,11 @@ void Navigator::buttons(const Pixel& pixel, unsigned buttons, unsigned modifiers
     m_gesture = gestureFor(m_navigation.preset, buttons, modifiers);
     if (m_gesture == Gesture::Orbit) {
         m_startOrbit = true;
-    } else if (m_gesture == Gesture::Pan) {
-        m_startPan = true;
+    } else {
+        m_orbitPivot.reset();
+        if (m_gesture == Gesture::Pan) {
+            m_startPan = true;
+        }
     }
 }
 
@@ -191,6 +196,7 @@ void Navigator::reset()
     m_modifiers = NoModifier;
     m_startOrbit = false;
     m_startPan = false;
+    m_orbitPivot.reset();
 }
 
 bool Navigator::hasPending() const
@@ -243,7 +249,11 @@ bool Navigator::flush(Camera& camera, const Viewport& viewport, const Navigation
             pivot = scene.pick(camera, viewport, from, true);
         }
         m_pivot = pivot ? *pivot : scene.gravityPoint(camera, viewport);
+        m_orbitPivot = m_pivot;
         m_orbitStart = camera;
+        if (m_navigation.constrainedOrbit) {
+            level(m_orbitStart, m_pivot);
+        }
         m_orbitFrom = input.orbitFrom;
     }
     if (input.orbitRotate) {

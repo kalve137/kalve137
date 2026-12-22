@@ -196,6 +196,7 @@ set(ui_serial
 )
 set(viewport_tests
     HarnessTest.RendersTheWindowOffScreen
+    CameraTest.TurningConstrainedOrbitOnLevelsTheView
     ViewportTest.*
     ShadingPairTest.*
     EdgePairTest.*

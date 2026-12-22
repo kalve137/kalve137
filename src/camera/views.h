@@ -20,6 +20,7 @@ void lookAt(Camera& camera, const Vec3& normal, const Vec3& yDirection);
 
 bool facesStandardView(const Camera& camera);
 void turn(Camera& camera, ViewTurn way);
+bool level(Camera& camera, const Vec3& pivot);
 
 bool fit(Camera& camera, const std::optional<Box>& bounds);
 bool fitAround(Camera& camera, double halfSize);

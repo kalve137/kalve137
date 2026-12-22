@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <optional>
 
 using namespace kalve137::camera;
@@ -35,6 +36,14 @@ public:
 };
 
 constexpr Viewport kViewport{800, 600, 1.0};
+constexpr double kPi = std::numbers::pi;
+
+double rollDegrees(const Camera& camera)
+{
+    const Vec3 z{0.0, 0.0, 1.0};
+    const Vec3 level = normalized(z - camera.direction() * dot(z, camera.direction()));
+    return angle(camera.up(), level) * 180.0 / kPi;
+}
 
 Camera started(Projection projection)
 {
@@ -145,4 +154,38 @@ TEST(Navigator, OrbitTurnsAroundTheGravityPointAndPanShifts)
     EXPECT_TRUE(navigator.isGestureActive());
     navigator.reset();
     EXPECT_FALSE(navigator.isGestureActive());
+}
+
+TEST(Navigator, DefaultsToConstrainedOrbitAroundTheCursor)
+{
+    const Navigation defaults;
+    EXPECT_TRUE(defaults.constrainedOrbit);
+    EXPECT_TRUE(defaults.orbitAroundCursor);
+}
+
+TEST(Navigator, ConstrainedOrbitLevelsARolledView)
+{
+    constexpr double kRollDegrees = 30.0;
+    constexpr double kLevelDegrees = 0.1;
+    for (const Projection projection : {Projection::Orthographic, Projection::Perspective}) {
+        Navigator navigator;
+        Navigation navigation;
+        navigation.constrainedOrbit = true;
+        navigation.orbitAroundCursor = true;
+        navigator.setNavigation(navigation);
+        Camera camera = started(projection);
+        camera.transform(Motion::rotationAbout(camera.center(), camera.direction(), kRollDegrees * kPi / 180.0));
+        ASSERT_GT(rollDegrees(camera), kRollDegrees - 1.0);
+        const WallScene scene;
+        const Pixel press{500, 250};
+        const std::optional<Vec3> pivot = scene.pick(camera, kViewport, press, true);
+        ASSERT_TRUE(pivot);
+        navigator.buttons(press, MiddleButton, NoModifier);
+        navigator.move({520, 240}, MiddleButton, NoModifier);
+        ASSERT_TRUE(navigator.flush(camera, kViewport, scene));
+        EXPECT_LT(rollDegrees(camera), kLevelDegrees);
+        const ScreenPoint after = camera.project(*pivot, kViewport);
+        EXPECT_NEAR(after.x, press.x, 1.0) << "pivot stays put on screen";
+        EXPECT_NEAR(after.y, press.y, 1.0) << "pivot stays put on screen";
+    }
 }
