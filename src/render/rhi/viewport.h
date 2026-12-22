@@ -177,6 +177,7 @@ private:
 
     void updateChunks();
     const ChunkSet& pickChunks() const { return m_pickScene ? m_pickChunks : m_chunks; }
+    void refreshBounds();
     void refreshDatums();
     void refreshMarkers();
     void refreshPreview();

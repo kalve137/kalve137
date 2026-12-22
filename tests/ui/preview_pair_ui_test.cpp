@@ -12,6 +12,7 @@
 #include "app/view/pick.h"
 #include "app/view/scene.h"
 #include "app/view/viewport_picker.h"
+#include "render/chunk_set.h"
 #include "render/rhi/viewport.h"
 #include "snapshot/body.h"
 #include "viewer/style.h"
@@ -20,6 +21,7 @@
 #include <QPoint>
 #include <QPointF>
 #include <QRectF>
+#include <QString>
 
 #include <gp_Pnt.hxx>
 
@@ -47,6 +49,10 @@ constexpr double kCanvasGap = 40.0;
 constexpr double kEdgeClearance = 6.0;
 constexpr int kSearchSteps = 10;
 constexpr QPointF kAwayFromBlock{6.0, 6.0};
+constexpr double kSide = 40.0;
+constexpr double kSideHeight = 50.0;
+constexpr double kLabelClearance = 100.0;
+constexpr std::size_t kFaceSamples = 30;
 constexpr float kGhostOpacity = 1.0F - static_cast<float>(viewer::style::kTintHalf);
 
 QRgb medianAt(const QImage& image, QPointF at)
@@ -212,6 +218,64 @@ TEST_F(PreviewPairTest, TheExtrudeGhostMatchesTheOldViewInBothThemes)
         ASSERT_FALSE(driver->state()["featurePanel"]);
     }
     EXPECT_TRUE(canvas->scene().bodies.empty()) << "cancel restores the committed scene";
+}
+
+std::vector<QPointF> sideGrid(const UiDriver& driver, double y)
+{
+    std::vector<QPointF> points;
+    for (int i = 1; i < kSearchSteps; ++i) {
+        for (int j = 1; j < kSearchSteps; ++j) {
+            const double u = static_cast<double>(i) / kSearchSteps;
+            const double v = static_cast<double>(j) / kSearchSteps;
+            points.push_back(driver.at(gp_Pnt(-kSide / 2 + (u * kSide), y, v * kSideHeight)));
+        }
+    }
+    return points;
+}
+
+TEST_F(PreviewPairTest, AnInwardPressPullKeepsTheWholePickedFaceInFrontOfTheBody)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(-kSide / 2, -kSide / 2, 0), gp_Pnt(kSide / 2, kSide / 2, 0));
+    extrude(*ui, QString::number(kSideHeight));
+    homeView(*ui);
+    const double picked = -kSide / 2;
+    ui->trigger("Press Pull");
+    ui->click(gp_Pnt(0, picked, kSideHeight / 2));
+    ASSERT_TRUE(ui->state()["featurePanel"]);
+    for (const double distance : {-2.0, -16.0, -29.0}) {
+        ui->fill("Distance", QString::number(distance), false);
+        ui->move(kAwayFromBlock);
+        const QImage shot = ui->canvasImage();
+        ui->save("press pull " + std::to_string(static_cast<int>(distance)));
+        const render::Highlight shown = canvas->chunks().highlight();
+        canvas->setHighlight({});
+        ui->frame();
+        const QImage bare = ui->canvasImage();
+        canvas->setHighlight(shown);
+        ui->frame();
+
+        const QPointF handle = ui->at(gp_Pnt(0, picked - distance, kSideHeight / 2));
+        std::size_t sampled = 0;
+        int faintest = std::numeric_limits<int>::max();
+        for (const QPointF at : sideGrid(*ui, picked)) {
+            const QPointF fromHandle = at - handle;
+            if (std::hypot(fromHandle.x(), fromHandle.y()) < kLabelClearance) {
+                continue;
+            }
+            ++sampled;
+            const int gap = gapOf(medianAt(shot, at), medianAt(bare, at));
+            faintest = std::min(faintest, gap);
+            EXPECT_GE(gap, kGhostLift) << distance << ": picked face tints " << at.x() << ", " << at.y();
+        }
+        std::printf("pull %g: %zu samples, faintest tint %d\n", distance, sampled, faintest);
+        EXPECT_GE(sampled, kFaceSamples) << distance;
+    }
+    ui->pressButton("Cancel");
+    ASSERT_FALSE(ui->state()["featurePanel"]);
 }
 
 TEST_F(PreviewPairTest, AFilletPreviewKeepsItsEdgeInViewAndCancelKeepsTheCommittedMesh)
