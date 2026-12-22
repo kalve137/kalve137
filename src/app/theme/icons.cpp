@@ -38,6 +38,9 @@ public:
     {
         const QColor color = colorFor(mode, state);
         const QSize pixels = size * scale;
+        if (pixels.isEmpty()) {
+            return {};
+        }
         const QString key = QStringLiteral("kalve137:%1:%2:%3x%4")
                                 .arg(m_path)
                                 .arg(color.rgba())

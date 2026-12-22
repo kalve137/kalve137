@@ -5,12 +5,14 @@
 #include "ui_test.h"
 
 #include "app/shell/main_window.h"
+#include "app/theme/icons.h"
 #include "app/theme/theme.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QAbstractButton>
 #include <QDockWidget>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPointF>
 #include <QScreen>
 #include <QScrollArea>
@@ -30,6 +32,20 @@ constexpr int kVisibleItems = 5;
 constexpr double kBoxPadding = 20.0;
 constexpr int kZoomOutNotches = -4;
 
+std::string screenConditions()
+{
+    const QScreen* screen = QGuiApplication::primaryScreen();
+    const QSize whole = screen->size();
+    const QSize room = screen->availableGeometry().size();
+    return QStringLiteral("Screen %1x%2, available %3x%4, scale %5")
+        .arg(whole.width())
+        .arg(whole.height())
+        .arg(room.width())
+        .arg(room.height())
+        .arg(screen->devicePixelRatio())
+        .toStdString();
+}
+
 class ScreenTest : public UiTest {
 protected:
     void SetUp() override
@@ -38,6 +54,9 @@ protected:
         ui->window().resize(kFloor);
         ui->settle(50);
     }
+
+private:
+    testing::ScopedTrace m_conditions{__FILE__, __LINE__, screenConditions()};
 };
 
 QToolBar* bar(UiDriver& ui, const char* name)
@@ -164,6 +183,15 @@ TEST_F(ScreenTest, LongSelectionKeepsPanelButtonsInView)
     EXPECT_TRUE(inWindow(*ui, *ui->canvas()).contains(inWindow(*ui, *ok)));
     ui->save("fillet-nine-edges");
     ui->key(Qt::Key_Escape);
+}
+
+TEST_F(ScreenTest, IconWithoutRoomIsEmpty)
+{
+    const QIcon icon = app::icons::tinted("show_grid");
+    EXPECT_TRUE(icon.pixmap(QSize(-1, 24), 1.0).isNull());
+    EXPECT_TRUE(icon.pixmap(QSize(0, 24), 1.0).isNull());
+    EXPECT_TRUE(icon.pixmap(QSize(1, 1), 0.25).isNull()) << "Scaled size rounds to zero";
+    EXPECT_FALSE(icon.pixmap(QSize(24, 24), 1.0).isNull());
 }
 
 TEST_F(ScreenTest, HalfScreenWindowStaysWithinTheScreenHeight)
