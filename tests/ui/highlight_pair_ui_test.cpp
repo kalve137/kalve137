@@ -425,6 +425,7 @@ TEST_F(HighlightPairTest, HoverAndSelectionFollowTheNewRules)
     if (const std::optional<std::string> missing = viewportMissing()) {
         GTEST_SKIP() << *missing;
     }
+    slowBecause("it screenshots both views for every hover and selection state in both themes");
     const std::filesystem::path folder = shotFolder();
     std::filesystem::create_directories(folder);
     std::ofstream table(folder / "highlight-pairs.tsv");

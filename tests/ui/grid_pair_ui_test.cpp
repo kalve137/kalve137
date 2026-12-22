@@ -58,8 +58,17 @@ constexpr double kSmallBody = 5.0;
 constexpr QSize kRimCrop{64, 48};
 constexpr int kRimZoom = 8;
 constexpr double kRimLeakShare = 0.25;
+constexpr std::array kProjections{camera::Projection::Perspective, camera::Projection::Orthographic};
+constexpr std::array kElevations{40.0, 12.0, -12.0, -40.0};
+constexpr std::array kBelowElevations{-12.0, -40.0};
+constexpr std::array kAzimuths{-60.0, 30.0, 150.0};
 
 using Aim = std::function<void(app::MainWindow&)>;
+
+bool sampled(std::size_t view)
+{
+    return fullChecks() || view % kAzimuths.size() == 0;
+}
 
 void showGrid(app::MainWindow& window)
 {
@@ -266,9 +275,15 @@ TEST_F(GridPairTest, ABodyOnTheGridPlaneHidesTheGridFromAboveAndBelow)
                             camera::Vec3{kBlockWidth / 2.0, -kBlockDepth / 2.0, 0.0},
                             camera::Vec3{kBlockWidth / 2.0, kBlockDepth / 2.0, 0.0},
                             camera::Vec3{-kBlockWidth / 2.0, kBlockDepth / 2.0, 0.0}};
-    for (const camera::Projection projection : {camera::Projection::Perspective, camera::Projection::Orthographic}) {
-        for (const double elevation : {40.0, 12.0, -12.0, -40.0}) {
-            for (const double degrees : {-60.0, 30.0, 150.0}) {
+    for (std::size_t p = 0; p < kProjections.size(); ++p) {
+        const camera::Projection projection = kProjections.at(p);
+        for (std::size_t e = 0; e < kElevations.size(); ++e) {
+            const double elevation = kElevations.at(e);
+            for (std::size_t d = 0; d < kAzimuths.size(); ++d) {
+                if (!sampled(p + e + d)) {
+                    continue;
+                }
+                const double degrees = kAzimuths.at(d);
                 const std::string stem = std::format(
                     "{} {} {}", projection == camera::Projection::Perspective ? "perspective" : "orthographic",
                     elevation, degrees);
@@ -300,9 +315,15 @@ TEST_F(GridPairTest, ABodyAboveTheGridPlaneHidesTheGridFromBelow)
     std::ofstream table(m_folder / "grid-below-body.tsv");
     table << "view\tnew changes on the body\n";
     const camera::Vec3 center{0.0, 0.0, kBlockHeight / 2.0};
-    for (const camera::Projection projection : {camera::Projection::Perspective, camera::Projection::Orthographic}) {
-        for (const double elevation : {-12.0, -40.0}) {
-            for (const double degrees : {-60.0, 30.0, 150.0}) {
+    for (std::size_t p = 0; p < kProjections.size(); ++p) {
+        const camera::Projection projection = kProjections.at(p);
+        for (std::size_t e = 0; e < kBelowElevations.size(); ++e) {
+            const double elevation = kBelowElevations.at(e);
+            for (std::size_t d = 0; d < kAzimuths.size(); ++d) {
+                if (!sampled(p + e + d)) {
+                    continue;
+                }
+                const double degrees = kAzimuths.at(d);
                 const std::string stem = std::format(
                     "below {} {} {}", projection == camera::Projection::Perspective ? "perspective" : "orthographic",
                     elevation, degrees);

@@ -186,7 +186,7 @@ std::uintmax_t folderSize(const std::filesystem::path& folder)
     return size;
 }
 
-TEST_F(ShapeStoreTest, DISABLED_LargeImportSave)
+TEST_F(ShapeStoreTest, LargeImportSave)
 {
     char* value = nullptr;
 #ifdef _WIN32

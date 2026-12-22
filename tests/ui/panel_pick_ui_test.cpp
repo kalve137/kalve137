@@ -140,6 +140,7 @@ TEST_F(PanelPickPairTest, ShowsPickedEdgesFacesAndBodiesWhereTheOldViewDoes)
     if (ui->viewport() == nullptr) {
         GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
     }
+    slowBecause("it drives four feature panels on both views");
     UiDriver old(app::StartupOptions{.view = app::ViewKind::Old, .graphicsApi = std::nullopt});
     const bool oldColors = drawsReferenceColors(old.view());
     auto* picker = ui->window().findChild<app::ViewportPicker*>();

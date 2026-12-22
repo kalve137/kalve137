@@ -158,6 +158,20 @@ jobs:
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: python scripts/ci-test-report.py "Windows tests without a window" build/windows-release/test-results.xml
 
+      - name: Test full checks
+        id: full-checks
+        timeout-minutes: 30
+        env:
+          KALVE137_FULL_CHECKS: 1
+        run: |
+          . ./scripts/dev-shell.ps1
+          ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS -L ui -R "HitsThroughTheCameraMatchTheView|EdgesMatchTheOldViewInNumbers|PlanePicksLandOnThePlane|HidesTheGridFromAboveAndBelow|HidesTheGridFromBelow" --timeout 900 --output-junit full-checks.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Summarize full checks
+        if: ${{ !cancelled() && steps.full-checks.outcome != 'skipped' }}
+        run: python scripts/ci-test-report.py "Windows full checks" build/windows-release/full-checks.xml
+
       - name: Package
         timeout-minutes: 10
         run: python scripts/ci-no-cmake-warnings.py pwsh ./scripts/package.ps1 -SkipBuild -OpenGlDir $env:SOFTWARE_GL_DIR

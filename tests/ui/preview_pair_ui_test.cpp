@@ -164,6 +164,7 @@ TEST_F(PreviewPairTest, TheExtrudeGhostMatchesTheOldViewInBothThemes)
     if (!drawsReferenceColors(old.view())) {
         GTEST_SKIP() << "Old view's colors need OpenGL 3.2";
     }
+    slowBecause("it sketches and extrudes on both views and compares both themes");
     for (UiDriver* driver : {ui.get(), &old}) {
         sketchRectangle(*driver, core::OriginPlane::XY, gp_Pnt(-20, -10, 0), gp_Pnt(20, 10, 0));
         driver->trigger("Extrude");

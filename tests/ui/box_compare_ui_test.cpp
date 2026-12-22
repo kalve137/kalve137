@@ -272,7 +272,7 @@ struct Band {
     QPointF to;
 };
 
-TEST_F(BoxCompareTest, DISABLED_ViewportMatchesTheOldViewsBoxSelection)
+TEST_F(BoxCompareTest, ViewportMatchesTheOldViewsBoxSelection)
 {
     const QString list = qEnvironmentVariable("KALVE137_BOX_COMPARE_DESIGNS");
     if (list.isEmpty()) {
