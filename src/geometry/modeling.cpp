@@ -30,6 +30,7 @@
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffset_Error.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
@@ -600,12 +601,15 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
             openArea += area(face);
         }
         const double wallLimit = (area(shape) - openArea) * thickness * kShellWallSlack;
+        BRepOffset_Error error = BRepOffset_NoError;
         const auto thicken = [&](bool intersection) -> std::optional<TopoDS_Shape> {
             try {
                 BRepOffsetAPI_MakeThickSolid op;
                 op.MakeThickSolidByJoin(shape, faces, offset, kOffsetTolerance, BRepOffset_Skin, intersection, false,
                                         GeomAbs_Intersection);
                 if (!op.IsDone()) {
+                    error = op.MakeOffset().Error();
+                    K137_DEBUG(Geometry, "Shell attempt failed with offset error {}", static_cast<int>(error));
                     return std::nullopt;
                 }
                 Handle(BRepTools_History) steps = new BRepTools_History;
@@ -633,6 +637,10 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
         std::optional<TopoDS_Shape> result = thicken(false);
         if (!result) {
             result = thicken(true);
+        }
+        if (!result && error == BRepOffset_NotConnectedShell) {
+            fail("Shell failed, the open faces split the remaining walls into separate pieces. Open the faces of the "
+                 "cut off part too");
         }
         if (!result) {
             fail(failed);

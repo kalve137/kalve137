@@ -146,6 +146,37 @@ TEST(Modeling, ShellNamesTheRoundAnOpenFaceRunsInto)
     }
 }
 
+TEST(Modeling, ShellNamesWallsAnOpenFaceCutsOff)
+{
+    for (const double depth : {10.0, 2.0}) {
+        gp_Trsf at;
+        at.SetTranslation(gp_Vec(15.0, 10.0, 80.0 - depth));
+        const TopoDS_Shape pocketed =
+            cut(makeBox(60.0, 40.0, 80.0), makeBox(30.0, 20.0, depth).Moved(TopLoc_Location(at)));
+        const std::optional<TopoDS_Face> top = findFace(pocketed, gp_Pnt(5.0, 5.0, 80.0), 1e-3);
+        ASSERT_TRUE(top);
+        for (const bool inside : {true, false}) {
+            try {
+                shell(pocketed, {*top}, 2.0, inside);
+                ADD_FAILURE() << depth << " " << inside;
+            } catch (const std::runtime_error& error) {
+                EXPECT_NE(std::string(error.what()).find("separate pieces"), std::string::npos)
+                    << depth << " " << inside << " " << error.what();
+            }
+        }
+
+        std::vector<TopoDS_Face> open{*top};
+        for (const gp_Pnt& point : {gp_Pnt(30.0, 20.0, 80.0 - depth), gp_Pnt(15.0, 20.0, 80.0 - depth / 2.0),
+                                    gp_Pnt(45.0, 20.0, 80.0 - depth / 2.0), gp_Pnt(30.0, 10.0, 80.0 - depth / 2.0),
+                                    gp_Pnt(30.0, 30.0, 80.0 - depth / 2.0)}) {
+            const std::optional<TopoDS_Face> face = findFace(pocketed, point, 1e-3);
+            ASSERT_TRUE(face);
+            open.push_back(*face);
+        }
+        EXPECT_NEAR(volume(shell(pocketed, open, 2.0, true)), 60.0 * 40.0 * 80.0 - 56.0 * 36.0 * 78.0, 1e-3) << depth;
+    }
+}
+
 TEST(Modeling, PressPullMovesFlatFreeformFaces)
 {
     const TopoDS_Shape box = BRepBuilderAPI_NurbsConvert(makeBox(40.0, 20.0, 10.0)).Shape();
