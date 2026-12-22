@@ -51,6 +51,7 @@ struct Uniforms {
     std::array<float, 4> overlayBias{};
     std::array<float, 4> overlayScale{};
     std::array<float, 4> overlayPlane{};
+    std::array<float, 4> grid{};
 };
 
 inline constexpr quint32 kPositionStride = sizeof(Position);

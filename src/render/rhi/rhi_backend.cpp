@@ -78,19 +78,20 @@ bool RhiBackend::createShared()
     }
     m_uniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_originUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
+    m_gridUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_corners.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(kCorners)));
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_layoutTexture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
-    if (!m_uniforms->create() || !m_originUniforms->create() || !m_corners->create() || !m_sampler->create() ||
-        !m_layoutTexture->create()) {
+    if (!m_uniforms->create() || !m_originUniforms->create() || !m_gridUniforms->create() || !m_corners->create() ||
+        !m_sampler->create() || !m_layoutTexture->create()) {
         return false;
     }
     m_cornersUploaded = false;
     Owned<QRhiShaderResourceBindings> layout = bindingsFor(m_layoutTexture.get());
     m_idLayout = idBindingsFor(m_layoutTexture.get(), m_uniforms.get());
-    m_grid.washBindings = bindingsFor(m_layoutTexture.get());
-    m_grid.lineBindings = bindingsFor(m_layoutTexture.get());
+    m_grid.washBindings = bindingsWith(m_layoutTexture.get(), m_gridUniforms.get());
+    m_grid.lineBindings = bindingsWith(m_layoutTexture.get(), m_gridUniforms.get());
     m_haloBindings = bindingsFor(m_layoutTexture.get());
     m_maskBindings = bindingsFor(m_layoutTexture.get());
     m_goldBindings = bindingsFor(m_layoutTexture.get());
@@ -447,6 +448,9 @@ void RhiBackend::writeUniforms(const DrawList& list, QRhiResourceUpdateBatch* up
                                  static_cast<float>((*onPlane)[2]), 1.0F};
     }
     updates->updateDynamicBuffer(m_uniforms.get(), 0, sizeof(Uniforms), &uniforms);
+    Uniforms grid = uniforms;
+    grid.grid.at(0) = list.grid.behind ? 1.0F : 0.0F;
+    updates->updateDynamicBuffer(m_gridUniforms.get(), 0, sizeof(Uniforms), &grid);
     Uniforms sketch = uniforms;
     sketch.overlayBias = {};
     updates->updateDynamicBuffer(m_sketchUniforms.get(), 0, sizeof(Uniforms), &sketch);

@@ -290,6 +290,33 @@ TEST_F(GridPairTest, ABodyOnTheGridPlaneHidesTheGridFromAboveAndBelow)
     }
 }
 
+TEST_F(GridPairTest, ABodyAboveTheGridPlaneHidesTheGridFromBelow)
+{
+    if (const std::optional<std::string> missing = viewportMissing()) {
+        GTEST_SKIP() << *missing;
+    }
+    ASSERT_TRUE(start()) << kViewportDidNotStart;
+    load(blockDocument());
+    std::ofstream table(m_folder / "grid-below-body.tsv");
+    table << "view\tnew changes on the body\n";
+    const camera::Vec3 center{0.0, 0.0, kBlockHeight / 2.0};
+    for (const camera::Projection projection : {camera::Projection::Perspective, camera::Projection::Orthographic}) {
+        for (const double elevation : {-12.0, -40.0}) {
+            for (const double degrees : {-60.0, 30.0, 150.0}) {
+                const std::string stem = std::format(
+                    "below {} {} {}", projection == camera::Projection::Perspective ? "perspective" : "orthographic",
+                    elevation, degrees);
+                const Shots shots = shoot(orbit(center, degrees, elevation, 90.0, projection), stem);
+                const QImage plain = withoutGrid(*m_new);
+                ASSERT_EQ(plain.size(), shots.fresh.size()) << stem;
+                const std::size_t inside = changesInside(plain, shots.fresh, shots.background.rgb(), {});
+                table << stem << '\t' << inside << '\n';
+                EXPECT_EQ(inside, 0U) << stem << ": grid draws over the body's walls";
+            }
+        }
+    }
+}
+
 TEST_F(GridPairTest, TheRimOfABodyOnTheGridLeaksOnlyAFewPixels)
 {
     if (const std::optional<std::string> missing = viewportMissing()) {

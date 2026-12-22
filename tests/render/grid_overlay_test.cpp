@@ -326,7 +326,13 @@ TEST(GridOverlay, ABodyStandingOnTheGridHidesTheGridFromAbove)
     expectGridOnlyAround({.bodies = {box}, .origin = {}, .hidden = {}}, {0.0, 0.0, 5.0}, {60.0, 20.0, 4.0}, "box");
 }
 
-TEST(GridOverlay, AGridOutsideTheBodyRangeDrawsInFrontOrBehind)
+TEST(GridOverlay, ABodyStandingOnTheGridHidesTheGridFromBelow)
+{
+    const auto box = test::shared(test::bodyOf(test::edgedBox({-10.0, -10.0, 0.0}, {10.0, 10.0, 20.0})));
+    expectGridOnlyAround({.bodies = {box}, .origin = {}, .hidden = {}}, {0.0, 0.0, 5.0}, {-4.0, -20.0, -60.0}, "box");
+}
+
+TEST(GridOverlay, AGridOutsideTheBodyRangeStaysBehindTheBodyFromBothSides)
 {
     const auto box = test::shared(test::bodyOf(test::edgedBox({-10.0, -10.0, 50.0}, {10.0, 10.0, 60.0})));
     const snapshot::Scene scene{.bodies = {box}, .origin = {}, .hidden = {}};
@@ -338,7 +344,7 @@ TEST(GridOverlay, AGridOutsideTheBodyRangeDrawsInFrontOrBehind)
 
         const Drawn below = drawBoth(scene, lookingAt({0.0, 0.0, 55.0}, 20.0, -50.0, 60.0), projection);
         const Changes front = changesOf(below, backgroundPixel());
-        EXPECT_GT(front.onBodies, 200U) << "grid before the near end draws over the body";
+        EXPECT_EQ(front.onBodies + front.onSilhouettes, 0U) << "from below the body draws over the grid";
     }
 }
 
