@@ -29,6 +29,7 @@
 #include <QColor>
 #include <QImage>
 #include <QMouseEvent>
+#include <QScreen>
 #include <QSignalSpy>
 
 #include <algorithm>
@@ -311,6 +312,59 @@ TEST_F(ViewportTest, PicksOnDemandAndOnlyWhenStale)
         << "hidden body picks nothing";
     EXPECT_EQ(canvas->idPasses(), passes + 4);
     EXPECT_FALSE(canvas->pickAt(QPointF(2.0, 2.0), everything));
+}
+
+bool nearColor(const QImage& image, QPointF at, const snapshot::Color& color)
+{
+    const QColor wanted = QColor::fromRgbF(color.red, color.green, color.blue);
+    const int x = static_cast<int>(std::floor(at.x()));
+    const int y = static_cast<int>(std::floor(at.y()));
+    for (int row = y - 1; row <= y + 1; ++row) {
+        for (int column = x - 1; column <= x + 1; ++column) {
+            const QColor seen = image.pixelColor(column, row);
+            if (std::max({std::abs(seen.red() - wanted.red()), std::abs(seen.green() - wanted.green()),
+                          std::abs(seen.blue() - wanted.blue())}) <= kBackendTolerance) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+TEST_F(ViewportTest, DrawsAndPicksAtTheScaleTheTestSets)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const double scale = qEnvironmentVariable("QT_SCALE_FACTOR", QStringLiteral("1")).toDouble();
+    EXPECT_DOUBLE_EQ(canvas->screen()->logicalDotsPerInch(), 96.0) << "text sizes never follow the display";
+    const GridHidden gridOff(*canvas);
+    const auto mesh = render::test::edgedBox({-10.0, -10.0, -10.0}, {10.0, 10.0, 10.0});
+    canvas->setScene({.bodies = {render::test::shared(render::test::bodyOf(mesh))}, .origin = {}, .hidden = {}});
+    canvas->setCamera(obliqueAt({}, 60.0));
+    const QImage image = grabbed(*canvas);
+    ASSERT_FALSE(image.isNull());
+    ASSERT_DOUBLE_EQ(canvas->viewport().pixelRatio, scale) << "the ratio comes from the test, never the display";
+    EXPECT_NEAR(image.width(), canvas->width() * scale, 1.0);
+
+    const render::ViewportStyle& style = canvas->viewportStyle();
+    const QPointF topCenter = logicalPixelOf(*canvas, {0.0, 0.0, 10.0});
+    const QPointF onEdge = logicalPixelOf(*canvas, {10.0, 0.0, 10.0});
+    EXPECT_FALSE(sameColor(image.pixelColor((topCenter * scale).toPoint()),
+                           QColor::fromRgbF(style.background.red, style.background.green, style.background.blue)))
+        << "body pixel";
+    EXPECT_FALSE(nearColor(image, topCenter * scale, style.bodyEdge)) << "no edge at the face center";
+    EXPECT_TRUE(nearColor(image, onEdge * scale, style.bodyEdge)) << "edge pixel";
+
+    const render::PickKinds facesAndEdges{.faces = true, .edges = true, .points = false};
+    const std::optional<render::IdPick> face = canvas->pickAt(topCenter, facesAndEdges);
+    ASSERT_TRUE(face);
+    EXPECT_EQ(face->item.kind, render::PickKind::Face);
+    EXPECT_EQ(face->item.index, 5U);
+    const std::optional<render::IdPick> edge = canvas->pickAt(toward(onEdge, topCenter, 1.0), facesAndEdges);
+    ASSERT_TRUE(edge);
+    EXPECT_EQ(edge->item.kind, render::PickKind::Edge);
 }
 
 TEST_F(ViewportTest, SketchMarksKeepTheIdPassAndSketchEditsRedrawIt)
