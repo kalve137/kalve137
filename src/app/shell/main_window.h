@@ -177,6 +177,7 @@ private:
     void showParameters();
     void showGridSettings();
     void applyPreferences();
+    void fitMinimumToScreen();
     void applyViewportTheme();
     void applyViewportStyle();
     void syncViewportGrid();
