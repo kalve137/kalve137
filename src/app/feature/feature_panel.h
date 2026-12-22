@@ -63,6 +63,7 @@ public:
     void edit(core::FeatureId id);
 
     bool isActive() const { return m_data.has_value(); }
+    QString title() const;
     void refreshPreview();
     void accept();
     void cancel();

@@ -67,5 +67,18 @@ TEST(StartupOptions, TheApiVariableGoesThroughTheFlagParser)
     EXPECT_FALSE(parseStartupVariables({}, QStringLiteral("opengl")).error.isEmpty());
 }
 
+TEST(StartupOptions, CaptureIsOffUntilTheFlagOrTheVariableTurnsItOn)
+{
+    EXPECT_FALSE(parseStartup({kProgram, QStringLiteral("design.k137")}, {}).options.capture);
+    const ParsedStartup parsed =
+        parseStartup({kProgram, QStringLiteral("--capture"), QStringLiteral("design.k137")}, {});
+    EXPECT_TRUE(parsed.error.isEmpty()) << parsed.error.toStdString();
+    EXPECT_TRUE(parsed.options.capture);
+    EXPECT_EQ(parsed.arguments, QStringList({kProgram, QStringLiteral("design.k137")}));
+    EXPECT_TRUE(captureFromVariable(QStringLiteral("1")));
+    EXPECT_FALSE(captureFromVariable({}));
+    EXPECT_FALSE(captureFromVariable(QStringLiteral("0")));
+}
+
 } // namespace
 } // namespace kalve137::app

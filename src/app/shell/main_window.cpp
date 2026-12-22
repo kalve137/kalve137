@@ -237,6 +237,10 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         }
     });
 
+    if (options.capture) {
+        createFindingCapture(options.view);
+    }
+
     m_preferences = Preferences::load();
     applyPreferences();
 

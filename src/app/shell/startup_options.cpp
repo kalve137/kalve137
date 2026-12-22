@@ -32,6 +32,11 @@ ParsedStartup parseStartup(QStringList arguments, const QString& viewVariable)
     bool apiGiven = false;
     for (qsizetype i = 0; i < arguments.size();) {
         const QString& argument = arguments.at(i);
+        if (argument == QLatin1String(kCaptureFlag)) {
+            parsed.options.capture = true;
+            arguments.remove(i);
+            continue;
+        }
         const bool isView = argument == QLatin1String(kViewFlag);
         const bool isApi = argument == QLatin1String(kGraphicsApiFlag);
         if (!isView && !isApi) {
@@ -80,10 +85,17 @@ ParsedStartup parseStartupVariables(const QString& viewVariable, const QString& 
     return parseStartup(std::move(arguments), viewVariable);
 }
 
+bool captureFromVariable(const QString& captureVariable)
+{
+    return captureVariable == QLatin1String("1");
+}
+
 StartupOptions startupFromEnvironment()
 {
-    return parseStartupVariables(qEnvironmentVariable(kViewVariable), qEnvironmentVariable(kGraphicsApiVariable))
-        .options;
+    StartupOptions options =
+        parseStartupVariables(qEnvironmentVariable(kViewVariable), qEnvironmentVariable(kGraphicsApiVariable)).options;
+    options.capture = captureFromVariable(qEnvironmentVariable(kCaptureVariable));
+    return options;
 }
 
 } // namespace kalve137::app

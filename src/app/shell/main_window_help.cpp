@@ -3,22 +3,31 @@
 
 #include "app/shell/main_window.h"
 
+#include "app/diagnostics/finding.h"
+#include "app/diagnostics/finding_capture.h"
 #include "app/diagnostics/report_dialog.h"
+#include "app/feature/feature_panel.h"
+#include "app/feature/measure_panel.h"
 #include "app/session/design_session.h"
 #include "app/session/paths.h"
 #include "app/shell/shortcuts_dialog.h"
+#include "app/theme/theme.h"
 
 #include "log/log.h"
 #include "platform/platform.h"
+#include "render/rhi/viewport.h"
+#include "viewer/occt_view_widget.h"
 
 #include <QAction>
 #include <QDesktopServices>
 #include <QKeySequence>
+#include <QLabel>
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QUrl>
 
 #include <stdexcept>
@@ -108,6 +117,46 @@ void MainWindow::offerCrashReport()
 void MainWindow::showProblemReport(std::optional<diagnostics::Crash> crash)
 {
     app::showProblemReport(this, std::move(crash), m_session->path());
+}
+
+void MainWindow::createFindingCapture(ViewKind view)
+{
+    m_findingCapture = new FindingCapture(*this, *m_autosave, [this, view] { return findingState(view); }, this);
+    connect(m_findingCapture, &FindingCapture::saved, this, [this](const QString& folder) {
+        statusBar()->showMessage(tr("Finding saved to %1").arg(folder), kMessageTimeoutMs);
+    });
+    connect(m_findingCapture, &FindingCapture::failed, this, [this](const QString& message) {
+        QMessageBox::warning(this, tr("Capture Finding"), tr("The finding was not saved completely:\n%1").arg(message));
+    });
+}
+
+FindingState MainWindow::findingState(ViewKind view) const
+{
+    FindingState state;
+    state.view = view == ViewKind::New ? QStringLiteral("new") : QStringLiteral("old");
+    state.command = activeCommand();
+    state.selection = m_selectionStatus->text();
+    state.theme = theme::isDark() ? QStringLiteral("dark") : QStringLiteral("light");
+    state.camera = m_viewport != nullptr ? m_viewport->camera() : m_view->currentCamera();
+    return state;
+}
+
+QString MainWindow::activeCommand() const
+{
+    if (m_featurePanel->isActive()) {
+        return m_featurePanel->title();
+    }
+    if (m_measurePanel->isActive()) {
+        return commandName(m_measure->text());
+    }
+    if (m_sketchEditor->isActive()) {
+        const auto tool = m_toolActions.find(m_sketchEditor->tool());
+        return tool != m_toolActions.end() ? tr("Sketch, %1").arg(commandName(tool->second->text())) : tr("Sketch");
+    }
+    if (m_pickingPlane) {
+        return commandName(m_createSketch->text());
+    }
+    return {};
 }
 
 } // namespace kalve137::app

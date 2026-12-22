@@ -12,6 +12,7 @@ add_executable(kalve137_tests
     app/batch_import_test.cpp
     app/body_opacity_test.cpp
     app/design_session_test.cpp
+    app/finding_test.cpp
     app/panel_picks_test.cpp
     app/startup_options_test.cpp
     app/theme_test.cpp
@@ -121,6 +122,7 @@ add_executable(kalve137_uitests
     ui/extrude_ghost_ui_test.cpp
     ui/feature_ui_test.cpp
     ui/files_ui_test.cpp
+    ui/finding_ui_test.cpp
     ui/grid_pair_ui_test.cpp
     ui/harness_test.cpp
     ui/edge_pair_ui_test.cpp
@@ -224,6 +226,7 @@ set(viewport_tests
     ScreenTest.LongSelectionKeepsPanelButtonsInView
     FilesTest.SavesReopensExportsAndImports
     FilesTest.OpenSampleOpensAnUntitledCopyOfTheDodecahedron
+    FindingTest.CaptureWritesEveryNamedFile
     MenuTest.TimelineSuppressesAndUnsuppresses
     MenuTest.TimelineFindsTheBodyInTheBrowser
     MenuTest.TimelineHoverHighlightsTheBody
