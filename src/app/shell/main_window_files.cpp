@@ -303,6 +303,7 @@ bool MainWindow::maybeSave()
     if (!m_session->isDirty()) {
         return true;
     }
+    cancelOpening();
     QMessageBox box(QMessageBox::Question, tr("Kalve 137"), tr("Save changes to %1?").arg(m_session->displayName()),
                     QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
     box.button(QMessageBox::Discard)->setText(tr("Don't Save"));

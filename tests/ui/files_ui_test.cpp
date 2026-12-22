@@ -4,6 +4,8 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/session/design_load.h"
+#include "app/session/design_loader.h"
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
 #include "app/shell/startup_options.h"
@@ -22,10 +24,14 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <system_error>
+#include <thread>
 
 namespace kalve137::uitest {
 namespace {
@@ -35,6 +41,8 @@ constexpr QSize kStartupWindowSize{1000, 700};
 constexpr int kStartupOpenMs = 20000;
 
 constexpr int kLateResultMs = 200;
+constexpr auto kHoldPoll = std::chrono::milliseconds(1);
+constexpr auto kOutliveWindow = std::chrono::milliseconds(500);
 
 using FilesTest = UiTest;
 
@@ -51,6 +59,50 @@ QToolButton* openCancel(app::MainWindow& window)
         }
     }
     return nullptr;
+}
+
+struct HeldOpen {
+    std::atomic<bool> running = false;
+    std::atomic<bool> release = false;
+    std::atomic<bool> returned = false;
+};
+
+std::shared_ptr<HeldOpen> openHeld(UiDriver& ui, const std::filesystem::path& design)
+{
+    auto held = std::make_shared<HeldOpen>();
+    QObject::connect(&ui.session(), &QObject::destroyed, [held] { held->release = true; });
+    ui.window().openDesignAt(design);
+    ui.window().findChild<app::DesignLoader*>()->start([held, design](app::LoadProgress& progress) {
+        std::unique_ptr<app::LoadedDesign> loaded = app::readDesign(design, progress);
+        app::prepareDesign(*loaded, progress);
+        held->running = true;
+        while (!held->release) {
+            std::this_thread::sleep_for(kHoldPoll);
+        }
+        std::this_thread::sleep_for(kOutliveWindow);
+        held->returned = true;
+        return loaded;
+    });
+    return held;
+}
+
+void answerOnceLoaded(const std::shared_ptr<HeldOpen>& held, QMessageBox::StandardButton button)
+{
+    answerDialog([held, button](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        held->release = true;
+        EXPECT_TRUE(QTest::qWaitFor([&held] { return held->returned.load(); }, kStartupOpenMs));
+        QTest::qWait(kLateResultMs);
+        box->button(button)->click();
+    });
+}
+
+std::filesystem::path copySample(const std::filesystem::path& folder)
+{
+    std::filesystem::path copy = folder / "opened.k137";
+    std::filesystem::copy_file(sample(), copy);
+    return copy;
 }
 
 TEST_F(FilesTest, SavesReopensExportsAndImports)
@@ -280,6 +332,77 @@ TEST_F(FilesTest, ALaterOpenSupersedesTheRunningOne)
     EXPECT_EQ(finished, 1);
     EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_NE(ui->state()["title"].get<std::string>().find("part"), std::string::npos) << ui->state()["title"];
+}
+
+TEST_F(FilesTest, ClosingDuringAnOpenDropsItsResult)
+{
+    const std::filesystem::path opened = copySample(scratch());
+    for (const bool resultArrives : {true, false}) {
+        SCOPED_TRACE(resultArrives ? "result arrives in the closed window" : "window goes while the worker runs");
+        if (ui == nullptr) {
+            ui = std::make_unique<UiDriver>();
+        }
+        const std::shared_ptr<HeldOpen> held = openHeld(*ui, opened);
+        ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+
+        EXPECT_TRUE(ui->window().close());
+        EXPECT_FALSE(held->returned) << "Closing waited for the load";
+        EXPECT_FALSE(ui->window().isVisible());
+        EXPECT_FALSE(ui->window().isOpening());
+
+        if (resultArrives) {
+            held->release = true;
+            EXPECT_TRUE(QTest::qWaitFor([&held] { return held->returned.load(); }, kStartupOpenMs));
+            QTest::qWait(kLateResultMs);
+            EXPECT_TRUE(ui->document().features().empty()) << ui->state().dump(2);
+        }
+        ui.reset();
+        EXPECT_TRUE(held->returned) << "The window went without joining the worker";
+    }
+}
+
+TEST_F(FilesTest, SavingOnCloseDuringAnOpenSavesTheCurrentDesign)
+{
+    block(*ui);
+    const std::filesystem::path kept = scratch() / "kept.k137";
+    const std::shared_ptr<HeldOpen> held = openHeld(*ui, copySample(scratch()));
+    ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+
+    answerOnceLoaded(held, QMessageBox::Save);
+    answerFile(kept);
+    EXPECT_TRUE(ui->window().close());
+    EXPECT_EQ(pendingAnswers(), 0U) << "Save never asked where to keep the unsaved design";
+    EXPECT_TRUE(std::filesystem::exists(kept));
+    EXPECT_EQ(ui->document().features().size(), 2U) << "The opened design replaced the unsaved one behind the prompt";
+}
+
+TEST_F(FilesTest, NewDuringAnOpenKeepsTheUnsavedDesign)
+{
+    block(*ui);
+    const std::filesystem::path kept = scratch() / "kept.k137";
+    const std::filesystem::path opened = copySample(scratch());
+
+    std::shared_ptr<HeldOpen> held = openHeld(*ui, opened);
+    ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+    answerOnceLoaded(held, QMessageBox::Cancel);
+    ui->trigger("New Design");
+    EXPECT_FALSE(ui->window().isOpening());
+    EXPECT_EQ(ui->document().features().size(), 2U) << "The opened design replaced the unsaved one behind the prompt";
+    EXPECT_TRUE(ui->state()["dirty"]);
+
+    held = openHeld(*ui, opened);
+    ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+    answerOnceLoaded(held, QMessageBox::Save);
+    answerFile(kept);
+    ui->trigger("New Design");
+    EXPECT_EQ(pendingAnswers(), 0U) << "Save never asked where to keep the unsaved design";
+    EXPECT_TRUE(ui->document().features().empty());
+
+    ASSERT_TRUE(std::filesystem::exists(kept));
+    ui->window().openDesignAt(kept);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
 }
 
 TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
