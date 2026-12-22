@@ -250,12 +250,14 @@ set(viewport_tests
 )
 list(JOIN ui_serial ":" ui_serial_filter)
 list(JOIN viewport_tests ":" viewport_filter)
-set(viewport_env "KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new")
+set(unscaled_env "QT_ENABLE_HIGHDPI_SCALING=0;QT_FONT_DPI=96")
+set(ui_env "${unscaled_env};QT_SCALE_FACTOR=1")
+set(viewport_env "${ui_env};KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new")
 gtest_discover_tests(kalve137_uitests
     TEST_FILTER -${ui_serial_filter}
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60
-    PROPERTIES LABELS ui
+    PROPERTIES LABELS ui ENVIRONMENT "${ui_env}"
 )
 gtest_discover_tests(kalve137_uitests
     TEST_PREFIX Viewport.
@@ -283,6 +285,8 @@ foreach(test IN LISTS ui_serial)
         )
         if(name MATCHES "^Viewport\\.")
             set_tests_properties(${name} PROPERTIES ENVIRONMENT "${viewport_env}")
+        else()
+            set_tests_properties(${name} PROPERTIES ENVIRONMENT "${ui_env}")
         endif()
         if(test IN_LIST ui_timed)
             set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE)
@@ -294,7 +298,13 @@ foreach(scale 125 150 175)
     math(EXPR part "${scale} % 100")
     add_test(NAME ScreenTest.AtScale${scale} COMMAND kalve137_uitests --gtest_filter=ScreenTest.*)
     set_tests_properties(ScreenTest.AtScale${scale} PROPERTIES
-        ENVIRONMENT "QT_SCALE_FACTOR=${whole}.${part};KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/scale-${scale}"
+        ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=${whole}.${part};KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/scale-${scale}"
         LABELS ui
     )
 endforeach()
+add_test(NAME Viewport.ViewportTest.AtScale150
+    COMMAND kalve137_uitests --gtest_filter=ViewportTest.DrawsAndPicksAtTheScaleTheTestSets)
+set_tests_properties(Viewport.ViewportTest.AtScale150 PROPERTIES
+    ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=1.5;KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new-scale-150"
+    LABELS ui
+)
