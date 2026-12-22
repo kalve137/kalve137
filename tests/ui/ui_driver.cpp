@@ -410,6 +410,7 @@ void answerDialog(DialogAnswer answer)
 
 void answerFile(const std::filesystem::path& path)
 {
+    allowProblem("QFileSystemWatcher: FindNextChangeNotification failed");
     answerDialog([path](QWidget& widget) {
         auto* dialog = qobject_cast<QFileDialog*>(&widget);
         if (dialog == nullptr) {

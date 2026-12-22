@@ -87,8 +87,10 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
 
     ui->trigger("New Design");
     answerFile(step);
+    answerDialog([](QWidget& widget) { EXPECT_EQ(widget.windowTitle(), QStringLiteral("Import STEP")); });
     ui->trigger("Import STEP...");
     ui->settle(500);
+    EXPECT_LE(pendingAnswers(), 1U);
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
     ui->save("imported");
