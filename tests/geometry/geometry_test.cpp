@@ -148,11 +148,13 @@ TEST(Modeling, ShellNamesTheRoundAnOpenFaceRunsInto)
 
 TEST(Modeling, ShellNamesWallsAnOpenFaceCutsOff)
 {
-    for (const double depth : {10.0, 2.0}) {
+    const auto pocketedBox = [](double depth) {
         gp_Trsf at;
         at.SetTranslation(gp_Vec(15.0, 10.0, 80.0 - depth));
-        const TopoDS_Shape pocketed =
-            cut(makeBox(60.0, 40.0, 80.0), makeBox(30.0, 20.0, depth).Moved(TopLoc_Location(at)));
+        return cut(makeBox(60.0, 40.0, 80.0), makeBox(30.0, 20.0, depth).Moved(TopLoc_Location(at)));
+    };
+    for (const double depth : {10.0, 2.0}) {
+        const TopoDS_Shape pocketed = pocketedBox(depth);
         const std::optional<TopoDS_Face> top = findFace(pocketed, gp_Pnt(5.0, 5.0, 80.0), 1e-3);
         ASSERT_TRUE(top);
         for (const bool inside : {true, false}) {
@@ -174,6 +176,19 @@ TEST(Modeling, ShellNamesWallsAnOpenFaceCutsOff)
             open.push_back(*face);
         }
         EXPECT_NEAR(volume(shell(pocketed, open, 2.0, true)), 60.0 * 40.0 * 80.0 - 56.0 * 36.0 * 78.0, 1e-3) << depth;
+    }
+
+    for (const double depth : {10.0, 1.0}) {
+        const TopoDS_Shape pocketed = pocketedBox(depth);
+        const std::optional<TopoDS_Face> floor = findFace(pocketed, gp_Pnt(30.0, 20.0, 80.0 - depth), 1e-3);
+        ASSERT_TRUE(floor);
+        try {
+            shell(pocketed, {*floor}, 2.0, true);
+            ADD_FAILURE() << depth;
+        } catch (const std::runtime_error& error) {
+            EXPECT_NE(std::string(error.what()).find("can't be hollowed through"), std::string::npos)
+                << depth << " " << error.what();
+        }
     }
 }
 

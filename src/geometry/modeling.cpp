@@ -558,15 +558,15 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
     if (thickness <= 0.0) {
         fail("Shell thickness must be positive");
     }
-    std::string message = "Shell failed, the walls may be thicker than the body allows";
+    std::optional<std::string> cause;
     if (const std::optional<double> round = inside ? smallestConvexRound(shape) : std::nullopt;
         round && thickness >= *round) {
-        message =
-            std::format("Shell failed, the walls must be thinner than the smallest outer round of {:g} mm", *round);
+        cause = std::format("Shell failed, the walls must be thinner than the smallest outer round of {:g} mm", *round);
     } else if (runsIntoRound(shape, openFaces)) {
-        message = "Shell failed where an open face runs smoothly into a round. Open another face or shell before the "
-                  "round";
+        cause = "Shell failed where an open face runs smoothly into a round. Open another face or shell before the "
+                "round";
     }
+    const std::string message = cause.value_or("Shell failed, the walls may be thicker than the body allows");
     const char* failed = message.c_str();
     const double offset = inside ? -thickness : thickness;
     return guarded(failed, [&] {
@@ -602,6 +602,7 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
         }
         const double wallLimit = (area(shape) - openArea) * thickness * kShellWallSlack;
         BRepOffset_Error error = BRepOffset_NoError;
+        bool unchanged = false;
         const auto thicken = [&](bool intersection) -> std::optional<TopoDS_Shape> {
             try {
                 BRepOffsetAPI_MakeThickSolid op;
@@ -622,6 +623,7 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
                     result = fix.Shape();
                 }
                 const double after = volume(result);
+                unchanged = unchanged || std::abs(after - before) <= 1e-6 * before;
                 const bool plausible = inside ? after > 1e-6 && after < before && after <= wallLimit : after > 1e-6;
                 if (!plausible || !BRepCheck_Analyzer(result).IsValid() ||
                     !hasEveryWall(shape, result, openFaces, thickness, inside)) {
@@ -641,6 +643,9 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
         if (!result && error == BRepOffset_NotConnectedShell) {
             fail("Shell failed, the open faces split the remaining walls into separate pieces. Open the faces of the "
                  "cut off part too");
+        }
+        if (!result && unchanged && !cause) {
+            fail("Shell failed, the body can't be hollowed through these open faces. Open a different face");
         }
         if (!result) {
             fail(failed);
