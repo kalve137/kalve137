@@ -15,13 +15,17 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp_Trsf.hxx>
 
 #include <nlohmann/json.hpp>
 
@@ -448,6 +452,35 @@ TEST(SketchOnFace, FollowsTheFaceWhenTheBaseGrows)
     EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 10.0 * 10.0 * 5.0, 1e-6);
 }
 
+TEST(SketchOnFace, SitsOnAFlatFreeformFace)
+{
+    Document doc;
+    doc.add(ImportFeature{
+        "freeform.step",
+        {{"Freeform", BRepBuilderAPI_NurbsConvert(geometry::makeBox(40.0, 20.0, 10.0)).Shape(), std::nullopt}}});
+    const Model imported = recompute(doc);
+    const Body& body = imported.bodies.front();
+    const gp_Pnt onTop(20, 10, 10);
+    const auto top = geometry::findFace(body.shape, onTop, 1e-6);
+    ASSERT_TRUE(top.has_value());
+    ASSERT_NE(BRepAdaptor_Surface(*top).GetType(), GeomAbs_Plane);
+    const std::optional<gp_Ax3> frame = geometry::planarFrame(*top);
+    ASSERT_TRUE(frame.has_value());
+
+    SketchFeature data = rectangle(5, 5, 15, 15);
+    data.plane = *frame;
+    data.planeName = "Face";
+    data.face = faceRef(body, *top, onTop);
+    const FeatureId sketch = doc.add(std::move(data));
+    extrudeLast(doc, {10, 10}, 5.0);
+    const Model model = recompute(doc);
+    EXPECT_EQ(model.status.at(sketch).health, FeatureHealth::Ok) << model.status.at(sketch).message;
+    EXPECT_NEAR(model.sketches.at(sketch).plane.Location().Z(), 10.0, 1e-6);
+    EXPECT_NEAR(model.sketches.at(sketch).plane.Direction().Z(), 1.0, 1e-9);
+    ASSERT_EQ(model.bodies.size(), 2u);
+    EXPECT_NEAR(topOf(model, 1), 15.0, 1e-6);
+}
+
 TEST(SketchOnFace, KeepsItsLastPlaceWhenTheFaceIsGone)
 {
     FaceSketchDesign design = sketchOnTopFace();
@@ -612,6 +645,26 @@ TEST(ExtrudeEnds, ToObjectStopsAtAPlaneOrAFlatFace)
     model = recompute(doc);
     ASSERT_EQ(model.status.at(toFace).health, FeatureHealth::Ok) << model.status.at(toFace).message;
     EXPECT_NEAR(geometry::volume(model.bodies.at(2).shape), 100.0 * 10.0, 1e-3);
+
+    gp_Trsf beside;
+    beside.SetTranslation(gp_Vec(90.0, 0.0, 0.0));
+    const TopoDS_Shape freeform =
+        BRepBuilderAPI_NurbsConvert(geometry::makeBox(10.0, 10.0, 20.0)).Shape().Moved(TopLoc_Location(beside));
+    doc.add(ImportFeature{"freeform.step", {{"Freeform", freeform, std::nullopt}}});
+    model = recompute(doc);
+    const gp_Pnt onFreeform(95, 5, 20);
+    const auto freeformTop = geometry::findFace(model.bodies.at(3).shape, onFreeform, 1e-6);
+    ASSERT_TRUE(freeformTop.has_value());
+    ASSERT_NE(BRepAdaptor_Surface(*freeformTop).GetType(), GeomAbs_Plane);
+    const TopoRef freeformRef = faceRef(model.bodies.at(3), *freeformTop, onFreeform);
+    doc.add(rectangle(110, 0, 120, 10));
+    const FeatureId toFreeform = extrudeWith(doc, {115, 5}, [&](ExtrudeFeature& data) {
+        data.end = ExtrudeEnd::ToObject;
+        data.toFace = freeformRef;
+    });
+    model = recompute(doc);
+    ASSERT_EQ(model.status.at(toFreeform).health, FeatureHealth::Ok) << model.status.at(toFreeform).message;
+    EXPECT_NEAR(geometry::volume(model.bodies.at(4).shape), 100.0 * 20.0, 1e-3);
 
     ShapeStore shapes;
     const std::string text = toJson(doc, shapes);
