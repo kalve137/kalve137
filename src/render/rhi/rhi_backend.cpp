@@ -234,8 +234,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
         return false;
     }
     for (int i = 0; i < static_cast<int>(m_faces.size()); ++i) {
-        m_faces.at(static_cast<std::size_t>(i)) =
-            facePipeline(pass, samples, (i & kCulled) != 0, (i & kBiased) != 0, false);
+        m_faces.at(static_cast<std::size_t>(i)) = facePipeline(pass, samples, i, false);
         if (m_faces.at(static_cast<std::size_t>(i)) == nullptr) {
             return false;
         }
@@ -276,8 +275,8 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_sketchCurves =
         pipelineFor({"datum_line.vert", "datum.frag", Input::DatumLines, Depth::Write, 0, 0.0F, Blend::Alpha}, pass,
                     samples, m_sketches.curveBindings.get());
-    m_sketchProfiles =
-        make({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha, false, 1, clamped});
+    m_sketchProfiles = make({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha,
+                             false, 1, clamped, true});
     m_activeFills = pipelineFor(
         {"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha, false, 1, clamped}, pass,
         samples, m_active.fillBindings.get());

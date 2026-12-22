@@ -130,16 +130,20 @@ void FeaturePanel::showPreview(const core::Document& document, const core::Model
     }
     snapshot::Scene scene = m_previewSnapshots.scene(model, visible);
     const std::set<core::BodyKey> ghosts = previewBodies(model);
+    const auto* extrude = std::get_if<core::ExtrudeFeature>(&*m_data);
+    const auto* revolve = std::get_if<core::RevolveFeature>(&*m_data);
+    const bool newBody = (extrude != nullptr && extrude->operation == core::Operation::NewBody) ||
+                         (revolve != nullptr && revolve->operation == core::Operation::NewBody);
     for (std::vector<std::shared_ptr<const snapshot::Body>>* bodies : {&scene.bodies, &scene.hidden}) {
         for (std::shared_ptr<const snapshot::Body>& body : *bodies) {
             if (ghosts.contains(core::BodyKey{.feature = body->feature, .part = body->part})) {
                 snapshot::Body ghost = *body;
                 ghost.ghost = true;
+                ghost.underProfiles = newBody;
                 body = std::make_shared<const snapshot::Body>(std::move(ghost));
             }
         }
     }
-    const auto* extrude = std::get_if<core::ExtrudeFeature>(&*m_data);
     const bool tooled = extrude != nullptr && model.tool.feature != 0 && !model.tool.shape.IsNull();
     if (tooled && extrude->operation == core::Operation::Cut) {
         scene.bodies.push_back(toolGhost(model.tool));

@@ -154,8 +154,7 @@ void ChunkSet::update(const snapshot::Scene& scene, const ViewportStyle& style)
         Data& chunk = *it->second;
         Slot& slot = chunk.members.at(it->first);
         const auto found = shown.find(it->first);
-        bool keep = found != shown.end() && found->second.body->mesh->closed == chunk.closed &&
-                    opacityOf(*found->second.body) == chunk.opacity;
+        bool keep = found != shown.end() && chunk.drawsLike(*found->second.body);
         if (keep && found->second.body->mesh != slot.mesh) {
             const snapshot::Mesh& mesh = *found->second.body->mesh;
             const std::uint32_t piece = std::get<2>(it->first);
@@ -216,6 +215,11 @@ void ChunkSet::update(const snapshot::Scene& scene, const ViewportStyle& style)
     buildHighlightGeometry(true);
 }
 
+bool ChunkSet::Data::drawsLike(const snapshot::Body& body) const
+{
+    return body.mesh->closed == closed && opacityOf(body) == opacity && body.underProfiles == underProfiles;
+}
+
 void ChunkSet::place(const Key& key, const Shown& shown)
 {
     const snapshot::Mesh& mesh = *shown.body->mesh;
@@ -224,10 +228,9 @@ void ChunkSet::place(const Key& key, const Shown& shown)
     const std::uint32_t entries = entriesOf(mesh, piece);
     const std::uint32_t edgeEntries = edgeEntriesOf(mesh, piece);
     const std::uint32_t pointEntries = pointEntriesOf(mesh, piece);
-    const float opacity = opacityOf(*shown.body);
     const auto fits = [&](const auto& chunk) {
-        return chunk->closed == mesh.closed && chunk->opacity == opacity &&
-               chunk->vertexCount + vertices <= m_vertexBudget && chunk->entryCount + entries <= kPaletteEntries &&
+        return chunk->drawsLike(*shown.body) && chunk->vertexCount + vertices <= m_vertexBudget &&
+               chunk->entryCount + entries <= kPaletteEntries &&
                chunk->edgeEntryCount + edgeEntries <= kPaletteEntries &&
                chunk->pointEntryCount + pointEntries <= kPaletteEntries;
     };
@@ -236,7 +239,8 @@ void ChunkSet::place(const Key& key, const Shown& shown)
         auto chunk = std::make_unique<Data>();
         chunk->id = m_nextId++;
         chunk->closed = mesh.closed;
-        chunk->opacity = opacity;
+        chunk->opacity = opacityOf(*shown.body);
+        chunk->underProfiles = shown.body->underProfiles;
         m_chunks.push_back(std::move(chunk));
         found = std::prev(m_chunks.end());
     }
@@ -859,6 +863,7 @@ Chunk ChunkSet::chunkOf(const Data& chunk) const
             .paletteRevision = chunk.paletteRevision,
             .closed = chunk.closed,
             .opacity = chunk.opacity,
+            .underProfiles = chunk.underProfiles,
             .vertices = chunk.vertices,
             .indices = chunk.indices,
             .palette = chunk.palette,

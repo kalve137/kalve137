@@ -101,6 +101,7 @@ private:
         std::uint64_t paletteRevision = 0;
         bool closed = false;
         float opacity = 1.0F;
+        bool underProfiles = false;
         std::map<Key, Slot> members;
         std::vector<BodyRange> ranges;
         std::vector<Vertex> vertices;
@@ -116,6 +117,8 @@ private:
         std::size_t pointEntryCount = 0;
         bool meshDirty = false;
         bool paletteDirty = false;
+
+        bool drawsLike(const snapshot::Body& body) const;
     };
     struct Shown {
         std::shared_ptr<const snapshot::Body> body;
