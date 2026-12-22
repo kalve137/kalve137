@@ -16,6 +16,8 @@ LISTED = 10
 SKIP_LINE = re.compile(r"[:)] Skipped$")
 LOCATION = re.compile(r"^\S.*[:(]\d+\)?:?$")
 TIMED_LINE = re.compile(r"^(?P<measured>.*\d+ ms), budget (?P<budget>\d+) ms$")
+SLOW_LINE = re.compile(r"^Slow because (?P<reason>.+)$")
+RUN_LINE = "[ RUN      ]"
 
 
 def escape(text):
@@ -59,6 +61,15 @@ def timed_lines(output):
             yield found["measured"], int(found["budget"])
 
 
+def slow_reason(output):
+    for line in output.splitlines():
+        found = SLOW_LINE.match(line.strip())
+        if found:
+            return found["reason"]
+    runs = output.count(RUN_LINE)
+    return f"it runs {runs} cases" if runs > 1 else ""
+
+
 def cases_in(paths):
     for path in paths:
         files = sorted(path.glob("*.xml")) if path.is_dir() else [path] if path.is_file() else []
@@ -91,9 +102,12 @@ skipped = []
 disabled = []
 times = []
 timed = []
+reasons = {}
 for case in cases_in(args.results):
     name = name_of(case)
-    timed += [(name, measured, budget) for measured, budget in timed_lines(case.findtext("system-out") or "")]
+    output = case.findtext("system-out") or ""
+    timed += [(name, measured, budget) for measured, budget in timed_lines(output)]
+    reasons[name] = slow_reason(output)
     status = case.get("status", "run")
     gtest = case.get("result") is not None
     failure = case.find("failure")
@@ -131,7 +145,7 @@ for note in notes:
     print(note)
 print(f"Slowest {len(slowest)} of {len(times)}:")
 for time, name in slowest:
-    print(f"{time:9.2f} s  {name}")
+    print(f"{time:9.2f} s  {name}" + (f"  slow because {reasons[name]}" if reasons[name] else ""))
 for name, measured, budget in timed:
     print(f"timed {name}: {measured}, budget {budget} ms")
 for label, entries in (("failed", failed), ("skipped", skipped), ("disabled", disabled), ("excluded", excluded)):
@@ -163,8 +177,8 @@ if summary_path:
         lines += ["Timed tests", "", "| Test | Measured | Budget |", "| --- | --- | ---: |"]
         lines += [f"| `{name}` | {cell(measured)} | {budget} ms |" for name, measured, budget in timed]
         lines.append("")
-    lines += [f"Slowest {len(slowest)} of {len(times)}", "", "| Seconds | Test |", "| ---: | --- |"]
-    lines += [f"| {time:.2f} | `{name}` |" for time, name in slowest]
+    lines += [f"Slowest {len(slowest)} of {len(times)}", "", "| Seconds | Test | Slow because |", "| ---: | --- | --- |"]
+    lines += [f"| {time:.2f} | `{name}` | {cell(reasons[name])} |" for time, name in slowest]
     lines.append("")
     with open(summary_path, "a", encoding="utf-8") as summary:
         summary.write("\n".join(lines) + "\n")

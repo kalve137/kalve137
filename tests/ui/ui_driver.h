@@ -58,6 +58,8 @@ std::size_t pendingAnswers();
 bool paintsAccent(QWidget& button);
 bool drawsReferenceColors(const viewer::OcctViewWidget& oldView);
 qint64 timeBudgetMs(qint64 baseMs);
+bool fullChecks();
+void slowBecause(const char* reason);
 
 class UiDriver {
 public:

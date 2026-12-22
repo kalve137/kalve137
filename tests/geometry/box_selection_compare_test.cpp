@@ -100,7 +100,7 @@ std::vector<TopoDS_Shape> copies(const std::vector<StepPart>& parts)
     return shapes;
 }
 
-TEST(BoxSelectionCompare, DISABLED_DisplayMeshKeepsTheVisibleCounts)
+TEST(BoxSelectionCompare, DisplayMeshKeepsTheVisibleCounts)
 {
     const std::string list = environment("KALVE137_BOX_COMPARE_STEPS");
     if (list.empty()) {

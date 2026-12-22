@@ -78,6 +78,7 @@ constexpr double kFarBody = 200.0;
 constexpr int kLineZoom = 6;
 constexpr int kLineCrop = 48;
 constexpr int kPickStep = 4;
+constexpr int kLandingStep = 12;
 constexpr double kPickScale = 70.0;
 constexpr int kPickSlack = 1;
 constexpr double kPickMissShare = 0.03;
@@ -452,6 +453,7 @@ TEST_F(PlanePairTest, PlaneAndAxisPicksFollowTheOldViewsRecord)
         GTEST_SKIP() << *missing;
     }
     ASSERT_TRUE(start()) << kViewportDidNotStart;
+    slowBecause("it hovers every fourth pixel on both views in two pick modes");
     core::Document document = blockDocument();
     document.add(offsetPlane(kHalfPlane));
     document.add(
@@ -473,6 +475,7 @@ TEST_F(PlanePairTest, APlaneBehindAHalfTransparentBodyPicksAsOnTheOldView)
         GTEST_SKIP() << *missing;
     }
     ASSERT_TRUE(start()) << kViewportDidNotStart;
+    slowBecause("it hovers every fourth pixel on both views");
     core::Document document = blockDocument();
     document.add(offsetPlane(-kBehindPlane));
     load(document, false);
@@ -502,6 +505,7 @@ TEST_F(PlanePairTest, PlanePicksLandOnThePlaneInFrontOfInsideAndBehindTheBody)
     auto* picker = m_new->findChild<app::ViewportPicker*>();
     ASSERT_NE(picker, nullptr);
     render::Viewport& canvas = *m_new->viewport();
+    const int step = fullChecks() ? kPickStep : kLandingStep;
     const std::vector<std::pair<std::string, std::optional<double>>> cases{
         {"in front", kPivotPlane}, {"inside", kHalfPlane}, {"behind", -kPivotPlane}, {"origin", std::nullopt}};
     for (const auto& [name, offset] : cases) {
@@ -515,8 +519,8 @@ TEST_F(PlanePairTest, PlanePicksLandOnThePlaneInFrontOfInsideAndBehindTheBody)
         const camera::Vec3 eye = canvas.camera().eye();
         const camera::Vec3 view = canvas.camera().direction();
         int landed = 0;
-        for (int y = kPickStep / 2; y < canvas.height(); y += kPickStep) {
-            for (int x = kPickStep / 2; x < canvas.width(); x += kPickStep) {
+        for (int y = step / 2; y < canvas.height(); y += step) {
+            for (int x = step / 2; x < canvas.width(); x += step) {
                 picker->hoverAt(QPointF(x, y));
                 const std::optional<app::Pick> pick = picker->hovered();
                 if (!pick ||

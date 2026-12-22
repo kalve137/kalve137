@@ -80,6 +80,14 @@ const std::array kStyles{Style{QStringLiteral("Shaded with Edges"), "edges", tru
                          Style{QStringLiteral("Wireframe"), "wireframe", false, false},
                          Style{QStringLiteral("Visible Edges Only"), "visible", false, true}};
 
+constexpr std::array kThemes{std::pair{app::theme::Scheme::Dark, "dark"},
+                             std::pair{app::theme::Scheme::Light, "light"}};
+
+bool sampled(std::size_t view)
+{
+    return fullChecks() || view % kThemes.size() == 0;
+}
+
 struct WorldLine {
     snapshot::Point a;
     snapshot::Point b;
@@ -416,6 +424,7 @@ TEST_F(EdgePairTest, EdgesMatchTheOldViewInNumbers)
     if (const std::optional<std::string> missing = viewportMissing()) {
         GTEST_SKIP() << *missing;
     }
+    slowBecause("it screenshots both views for six designs in every edge style");
     const std::filesystem::path folder = shotFolder();
     std::filesystem::create_directories(folder);
     std::ofstream lines(folder / "edge-lines.tsv");
@@ -469,7 +478,8 @@ TEST_F(EdgePairTest, EdgesMatchTheOldViewInNumbers)
                     {.name = "far edge", .line = {{0.0, kWallSide, 0.0}, {kWallSide, kWallSide, 0.0}}, .hidden = true}},
          .pairs = false},
     };
-    for (const Case& sample : cases) {
+    for (std::size_t c = 0; c < cases.size(); ++c) {
+        const Case& sample = cases.at(c);
         const std::unique_ptr<app::MainWindow> newWindow = showPairWindow(app::ViewKind::New);
         ASSERT_TRUE(newWindow->viewport() != nullptr && newWindow->viewport()->isReady()) << kViewportDidNotStart;
         const std::unique_ptr<app::MainWindow> oldWindow = showPairWindow(app::ViewKind::Old);
@@ -477,15 +487,19 @@ TEST_F(EdgePairTest, EdgesMatchTheOldViewInNumbers)
         for (app::MainWindow* window : {oldWindow.get(), newWindow.get()}) {
             sample.load(*window);
         }
-        for (const Style& style : kStyles) {
+        for (std::size_t s = 0; s < kStyles.size(); ++s) {
+            const Style& style = kStyles.at(s);
             if (!sample.pairs && !style.bodyEdge) {
                 continue;
             }
             for (app::MainWindow* window : {oldWindow.get(), newWindow.get()}) {
                 showOnlyBodies(*window, style.action);
             }
-            for (const auto& [scheme, theme] :
-                 {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+            for (std::size_t t = 0; t < kThemes.size(); ++t) {
+                if (!sampled(c + s + t)) {
+                    continue;
+                }
+                const auto& [scheme, theme] = kThemes.at(t);
                 app::theme::setScheme(scheme);
                 const Shots shots = grabPair(*oldWindow, *newWindow, sample.aim);
                 ASSERT_EQ(shots.old.size(), shots.fresh.size()) << sample.name;

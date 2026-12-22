@@ -546,6 +546,7 @@ TEST_F(SketchPairTest, PicksFollowTheOldViewAcrossAGridOfPixels)
         GTEST_SKIP() << *missing;
     }
     ASSERT_TRUE(start()) << kViewportDidNotStart;
+    slowBecause("it hovers every fourth pixel on both views in four pick modes");
     Design design = sketchedBlock();
     design.document.add(
         core::AxisFeature{core::AxisSource::TwoPoints, gp_Ax1(gp_Pnt(kFloorProfile.x, 0.0, 0.0), gp::DX()), "Points"});

@@ -495,6 +495,16 @@ qint64 timeBudgetMs(qint64 baseMs)
     return std::llround(static_cast<double>(baseMs) * scale);
 }
 
+bool fullChecks()
+{
+    return qEnvironmentVariable("KALVE137_FULL_CHECKS") == QLatin1String("1");
+}
+
+void slowBecause(const char* reason)
+{
+    std::printf("Slow because %s\n", reason);
+}
+
 UiDriver::UiDriver() : UiDriver(app::startupFromEnvironment()) {}
 
 UiDriver::UiDriver(const app::StartupOptions& options) : m_window(std::make_unique<app::MainWindow>(options))

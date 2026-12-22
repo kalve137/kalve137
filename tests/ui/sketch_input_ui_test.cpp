@@ -42,7 +42,14 @@ namespace {
 using SketchInputTest = UiTest;
 using Hit = app::SketchEditor::Hit;
 
-constexpr int kStride = 3;
+struct Lattice {
+    int rows;
+    int columns;
+    int shear;
+};
+
+constexpr Lattice kEveryThirdPixel{.rows = 3, .columns = 3, .shear = 0};
+constexpr Lattice kGoldenLattice{.rows = 1, .columns = 55, .shear = 21};
 constexpr double kMargin = 40.0;
 constexpr int kRescaleSettleMs = 300;
 constexpr double kEditorSlack = 2.0;
@@ -135,9 +142,11 @@ Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& n
     Counts counts;
     const bool oldView = ui.viewport() == nullptr;
     const QRectF box = sketchBox(ui, kMargin);
+    const Lattice lattice = fullChecks() ? kEveryThirdPixel : kGoldenLattice;
     int listed = 0;
-    for (int y = static_cast<int>(box.top()); y < static_cast<int>(box.bottom()); y += kStride) {
-        for (int x = static_cast<int>(box.left()); x < static_cast<int>(box.right()); x += kStride) {
+    for (int row = 0, y = static_cast<int>(box.top()); y < static_cast<int>(box.bottom()); ++row, y += lattice.rows) {
+        for (int x = static_cast<int>(box.left()) + ((row * lattice.shear) % lattice.columns);
+             x < static_cast<int>(box.right()); x += lattice.columns) {
             const QPointF pos(x, y);
             editor.setCameraInput(false);
             const Hit view = editor.hitAt(pos);

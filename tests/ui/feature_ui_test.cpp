@@ -182,6 +182,7 @@ TEST_F(FeatureTest, EscapeCancelsAFeatureWithoutChanges)
 
 TEST_F(FeatureTest, ClosesWithEveryCommandOpen)
 {
+    slowBecause("it starts a fresh window for each of 17 commands");
     for (const char* command :
          {"Extrude", "Revolve", "Fillet", "Chamfer", "Shell", "Press Pull", "Hole", "Move", "Appearance", "Pattern",
           "Offset Plane", "Plane at Angle", "Midplane", "Axis", "Point", "Measure", "Create Sketch"}) {
