@@ -237,7 +237,8 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
                               {1, 4, QRhiVertexInputAttribute::UNormByte4, offsetof(Handle, outline)},
                               {1, 5, QRhiVertexInputAttribute::UNormByte4, offsetof(Handle, glow)},
                               {1, 6, QRhiVertexInputAttribute::Float4, offsetof(Handle, arrow)},
-                              {1, 7, QRhiVertexInputAttribute::Float2, offsetof(Handle, stroke)}});
+                              {1, 7, QRhiVertexInputAttribute::Float2, offsetof(Handle, stroke)},
+                              {1, 8, QRhiVertexInputAttribute::Float, offsetof(Handle, ring)}});
         result->setTopology(QRhiGraphicsPipeline::TriangleStrip);
         break;
     case Input::OverlayFill:

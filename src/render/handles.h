@@ -24,6 +24,7 @@ struct HandleColors {
 struct HandleItem {
     camera::Vec3 anchor;
     camera::Vec3 toward;
+    bool headOn = false;
     bool active = true;
     bool hovered = false;
     bool dragged = false;

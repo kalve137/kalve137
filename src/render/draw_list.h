@@ -231,10 +231,11 @@ struct Handle {
     VertexColor glow{};
     std::array<float, 4> arrow{};
     std::array<float, 2> stroke{};
+    float ring = 0.0F;
 
     bool operator==(const Handle&) const = default;
 };
-static_assert(sizeof(Handle) == 60);
+static_assert(sizeof(Handle) == 64);
 
 struct HandleDraw {
     std::uint64_t revision = 0;

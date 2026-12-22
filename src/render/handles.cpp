@@ -58,9 +58,13 @@ Handle placeHandle(const HandleItem& item, const snapshot::Point& origin)
             .fill = vertexColor(lit ? lighter(fill, kHandleLitPercent) : fill),
             .outline = vertexColor(outline),
             .glow = vertexColor(withAlpha(fill, lit ? kHandleGlowAlpha : 0)),
-            .arrow = {static_cast<float>(kHandleShaftPixels), static_cast<float>(kHandleShaftWidth),
-                      static_cast<float>(kHandleHeadPixels), static_cast<float>(kHandleHeadWidth)},
-            .stroke = {static_cast<float>(kHandleOutlineWidth), static_cast<float>(kHandleGlowWidth)}};
+            .arrow = item.headOn
+                         ? std::array{static_cast<float>(kHandleRingRadius), static_cast<float>(kHandleRingWidth),
+                                      static_cast<float>(kHandleDotRadius), 0.0F}
+                         : std::array{static_cast<float>(kHandleShaftPixels), static_cast<float>(kHandleShaftWidth),
+                                      static_cast<float>(kHandleHeadPixels), static_cast<float>(kHandleHeadWidth)},
+            .stroke = {static_cast<float>(kHandleOutlineWidth), static_cast<float>(kHandleGlowWidth)},
+            .ring = item.headOn ? 1.0F : 0.0F};
 }
 
 HandleGeometry placeHandles(std::span<const HandleItem> items, const snapshot::Point& origin)
