@@ -748,17 +748,24 @@ TEST_F(FilesTest, ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn)
         window.resize(kStartupWindowSize);
         const auto* session = window.findChild<app::DesignSession*>();
         ASSERT_NE(session, nullptr);
-        std::optional<QSize> lastEmptyFrame;
+        bool drewEmptyWindow = false;
         const auto recordFrame = [&](const QWidget& view) {
-            if (session->document().features().empty()) {
-                lastEmptyFrame = view.size();
+            if (view.isVisible() && session->document().features().empty()) {
+                drewEmptyWindow = true;
             }
         };
         if (render::Viewport* canvas = window.viewport()) {
             QObject::connect(canvas, &render::Viewport::ready, &window, [&, canvas] { recordFrame(*canvas); });
         } else {
             viewer::OcctViewWidget* view = window.oldView();
-            QObject::connect(view, &viewer::OcctViewWidget::rendered, &window, [&, view] { recordFrame(*view); });
+            QObject::connect(view, &viewer::OcctViewWidget::rendered, &window, [&, view] {
+                if (fromEvent || !window.isOpening()) {
+                    recordFrame(*view);
+                }
+                const auto drawn = view->viewport();
+                ASSERT_TRUE(drawn.has_value());
+                EXPECT_EQ(QSize(drawn->width, drawn->height), view->size() * view->devicePixelRatioF());
+            });
         }
 
         if (fromEvent) {
@@ -771,10 +778,7 @@ TEST_F(FilesTest, ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn)
         window.show();
         ASSERT_TRUE(QTest::qWaitFor([&] { return !session->document().features().empty(); }, kStartupOpenMs));
 
-        ASSERT_TRUE(lastEmptyFrame.has_value()) << "Design loaded before the window drew";
-        if (window.viewport() == nullptr) {
-            EXPECT_EQ(*lastEmptyFrame, window.centralWidget()->size());
-        }
+        ASSERT_TRUE(drewEmptyWindow) << "Design loaded before the window drew";
         EXPECT_EQ(window.statusBar()->currentMessage(), QStringLiteral("Opened dodecahedron.k137"));
     }
 }
