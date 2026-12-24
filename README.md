@@ -34,6 +34,15 @@
 
 Zip carries its own Qt, OpenCascade and Visual C++ runtime. To check an unpacked copy without opening a window, run `kalve137.exe --smoke <design.k137> <output folder>`. It loads the design, renders it offscreen, exports STEP and STL and writes `smoke.txt`.
 
+### Unsigned builds on macOS
+
+No release includes macOS yet. Test builds are not signed, so macOS blocks them. Opening one needs an administrator password:
+
+1. Double-click `kalve137`. macOS says `"kalve137" Not Opened`. Click **Done**, not **Move to Trash**.
+2. Open System Settings, Privacy & Security. Under Security, beside `"kalve137" was blocked to protect your Mac`, click **Open Anyway**.
+3. macOS asks `Open "kalve137"?`. Click **Open Anyway** again.
+4. Enter an administrator's username and password.
+
 ## Features
 
 - Sketches with lines, arcs, circles, rectangles, polygons, trim, fillet, mirror and construction geometry
