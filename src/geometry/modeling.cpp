@@ -4,6 +4,7 @@
 #include "geometry/modeling.h"
 
 #include "geometry/shape_history.h"
+#include "geometry/shape_lock.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 
@@ -95,6 +96,7 @@ TopoDS_Shape unify(const TopoDS_Shape& shape, BRepTools_History* history = nullp
 template <typename Op>
 TopoDS_Shape guarded(const char* what, Op&& op)
 {
+    const ShapeChangeLock lock;
     try {
         TopoDS_Shape result = op();
         if (result.IsNull()) {
@@ -484,6 +486,7 @@ bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b)
     if (boxA.IsOut(boxB)) {
         return false;
     }
+    const ShapeChangeLock lock;
     try {
         BRepAlgoAPI_Common op(a, b);
         return op.IsDone() && volume(op.Shape()) > 1e-6;

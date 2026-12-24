@@ -6,6 +6,7 @@
 #include "app/feature/feature_panel.h"
 #include "app/feature/measure_panel.h"
 #include "app/panels/browser_panel.h"
+#include "app/panels/parameters_dialog.h"
 #include "app/panels/project_panel.h"
 #include "app/panels/timeline_widget.h"
 #include "app/session/autosave.h"
@@ -583,6 +584,9 @@ void MainWindow::showOpeningState()
     centralWidget()->setEnabled(!opening);
     m_timeline->setEnabled(!opening);
     m_browser->setEnabled(!opening);
+    if (m_parameters != nullptr) {
+        m_parameters->setEnabled(!opening);
+    }
     if (opening && m_openProgress->isHidden()) {
         statusBar()->addPermanentWidget(m_openProgress);
         statusBar()->addPermanentWidget(m_openCancel);

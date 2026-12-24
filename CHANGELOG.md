@@ -63,6 +63,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Dimension lines keep their contrast over light faces
 - Marking menu list sits lower and skips disabled and duplicate recent commands
 - Clicking a dimension label edits it without moving mouse first
+- Autosave no longer risks a damaged recovery file when shapes change while it writes
 
 ## [0.1.0] - 2026-11-11
 

@@ -4,6 +4,7 @@
 #include "geometry/shapes.h"
 
 #include "geometry/shape_history.h"
+#include "geometry/shape_lock.h"
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepGProp.hxx>
@@ -50,6 +51,7 @@ TopoDS_Shape makeCylinder(const gp_Pnt& baseCenter, double radius, double height
 
 TopoDS_Shape cut(const TopoDS_Shape& base, const TopoDS_Shape& tool, BRepTools_History* history)
 {
+    const ShapeChangeLock lock;
     BRepAlgoAPI_Cut op(base, tool);
     if (!op.IsDone()) {
         throw std::runtime_error("Boolean cut failed");

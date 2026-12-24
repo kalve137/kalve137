@@ -52,7 +52,6 @@ void DesignLoader::start(Job job)
         }
         if (self->progress.stopped()) {
             design.reset();
-            error.clear();
         }
         std::shared_ptr<LoadedDesign> shared(std::move(design));
         QMetaObject::invokeMethod(

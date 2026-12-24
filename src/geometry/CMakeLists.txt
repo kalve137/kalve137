@@ -16,6 +16,8 @@ add_library(kalve137_geometry STATIC
     meshing.h
     modeling.cpp
     modeling.h
+    shape_lock.cpp
+    shape_lock.h
     shapes.cpp
     shapes.h
     topology.cpp

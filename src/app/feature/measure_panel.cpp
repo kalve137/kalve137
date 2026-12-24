@@ -7,6 +7,7 @@
 #include "app/view/view_projection.h"
 
 #include "geometry/measure.h"
+#include "geometry/meshing.h"
 #include "viewer/occt_view_widget.h"
 #include "viewer/style.h"
 
@@ -228,6 +229,7 @@ void MeasurePanel::showOldOverlay(const Span& span)
 {
     const Quantity_Color accent = occt(theme::palette().chrome.accent);
     for (const Pick& pick : m_picks) {
+        geometry::ensureMesh(pick.shape);
         Handle(AIS_Shape) highlight = new AIS_Shape(pick.shape);
         highlight->SetColor(accent);
         highlight->SetWidth(style::kStrokeBold);

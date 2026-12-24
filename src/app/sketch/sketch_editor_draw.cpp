@@ -11,6 +11,7 @@
 #include "app/theme/fonts.h"
 #include "app/theme/theme.h"
 
+#include "geometry/meshing.h"
 #include "render/style.h"
 #include "sketch/build.h"
 #include "sketch/dimension.h"
@@ -116,6 +117,7 @@ void SketchEditor::drawSketch(const sketch::Sketch& shown, const std::set<Id>& c
     const gp_Ax3 ax = plane();
     if (m_display.profiles) {
         for (const TopoDS_Face& profile : sketch::findProfiles(shown, ax)) {
+            geometry::ensureMesh(profile);
             Handle(AIS_Shape) object = new AIS_Shape(profile);
             object->SetColor(occt(theme::palette().viewport.plane));
             object->SetTransparency(kProfileTransparency);
