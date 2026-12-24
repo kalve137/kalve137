@@ -93,6 +93,7 @@ signals:
 
 protected:
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -147,6 +148,7 @@ private:
     core::ShapeStore& shapesOf(const std::filesystem::path& design);
     void newDesign();
     void openDesign();
+    void openRequestedDesign();
     void openSample();
     void newProject();
     void openProject();
@@ -227,6 +229,7 @@ private:
     QToolButton* m_openCancel = nullptr;
     QTimer* m_openPoll = nullptr;
     std::vector<QAction*> m_designActions;
+    std::optional<std::filesystem::path> m_requestedDesign;
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;

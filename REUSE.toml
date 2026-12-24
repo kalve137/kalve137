@@ -9,9 +9,11 @@ path = [
     "**/*.png",
     "**/*.gif",
     "**/*.ico",
+    "**/*.icns",
     "**/*.k137",
     "assets/linux/kalve137.desktop",
     "assets/linux/kalve137.xml",
+    "assets/macos/Info.plist.in",
 ]
 SPDX-FileCopyrightText = "2026 Danius Kalvaitis"
 SPDX-License-Identifier = "GPL-3.0-or-later"

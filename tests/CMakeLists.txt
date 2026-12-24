@@ -245,6 +245,8 @@ set(viewport_tests
     ScreenTest.HalfScreenWindowStaysWithinTheScreenHeight
     FilesTest.SavesReopensExportsAndImports
     FilesTest.OpenSampleOpensAnUntitledCopyOfTheDodecahedron
+    FilesTest.AFileOpenEvent*
+    FilesTest.ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn
     FindingTest.CaptureWritesEveryNamedFile
     MenuTest.TimelineSuppressesAndUnsuppresses
     MenuTest.TimelineFindsTheBodyInTheBrowser
