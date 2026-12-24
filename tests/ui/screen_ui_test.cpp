@@ -28,6 +28,7 @@ namespace kalve137::uitest {
 namespace {
 
 constexpr QSize kFloor{1280, 640};
+constexpr int kFirstWindowWidth = kFloor.width() - 2 * app::theme::kSpaceXxl;
 constexpr int kVisibleItems = 5;
 constexpr double kBoxPadding = 20.0;
 constexpr int kZoomOutNotches = -4;
@@ -122,6 +123,14 @@ TEST_F(ScreenTest, FloorFitsTheWindowAndBothToolbars)
     EXPECT_EQ(finish->toolButtonStyle(), Qt::ToolButtonTextUnderIcon);
     EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
     saveInBothThemes(*ui, "floor-sketch");
+
+    ui->window().resize(kFirstWindowWidth, kFloor.height());
+    ui->settle(50);
+    EXPECT_FALSE(overflows(*sketch)) << "Sketch tools spill in the first window on a small screen, "
+                                     << sketch->sizeHint().width() << " wide in " << sketch->width();
+    EXPECT_TRUE(finish->isVisible());
+    EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+    saveInBothThemes(*ui, "first-window-sketch");
 
     ui->window().resize(1920, 1000);
     ui->settle(50);

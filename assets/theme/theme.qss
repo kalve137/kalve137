@@ -69,6 +69,9 @@ QToolBar::separator {
     width: 1px;
     margin: @spaceM;
 }
+QToolBar[compact="true"]::separator {
+    margin: @spaceS;
+}
 QToolButton {
     color: @text;
     padding: @spaceS @spaceM;
