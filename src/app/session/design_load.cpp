@@ -5,6 +5,7 @@
 
 #include "core/serialization.h"
 #include "geometry/body_mesh.h"
+#include "geometry/meshing.h"
 #include "log/log.h"
 
 #include <OSD_Parallel.hxx>
@@ -78,7 +79,8 @@ void prepareDesign(LoadedDesign& design, LoadProgress& progress)
 {
     const auto start = std::chrono::steady_clock::now();
     const double base = progress.fraction();
-    design.model = core::recompute(design.document, &design.faces, [&progress] { return progress.stopped(); });
+    const auto stopped = [&progress] { return progress.stopped(); };
+    design.model = core::recompute(design.document, &design.faces, stopped);
     progress.check();
     design.recomputeMs = millisecondsSince(start);
     const double meshBase = base + (1.0 - base) * kRecomputeShare;
@@ -95,12 +97,15 @@ void prepareDesign(LoadedDesign& design, LoadProgress& progress)
             return;
         }
         try {
-            meshes[i] = std::make_shared<const snapshot::Mesh>(geometry::meshBody(bodies[i].shape));
+            meshes[i] = std::make_shared<const snapshot::Mesh>(geometry::meshBody(bodies[i].shape, stopped));
+        } catch (const geometry::MeshStopped&) {
+            return;
         } catch (...) {
             const std::scoped_lock lock(failureLock);
             if (!failure) {
                 failure = std::current_exception();
             }
+            progress.stop();
         }
         progress.report(meshBase +
                         (1.0 - meshBase) * static_cast<double>(++meshed) / static_cast<double>(bodies.size()));
@@ -118,10 +123,10 @@ void prepareDesign(LoadedDesign& design, LoadProgress& progress)
             meshOne(i);
         }
     }
-    progress.check();
     if (failure) {
         std::rethrow_exception(failure);
     }
+    progress.check();
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         design.snapshots.seed(bodies[i].shape, meshes[i]);
         addBounds(design.bounds, *meshes[i]);

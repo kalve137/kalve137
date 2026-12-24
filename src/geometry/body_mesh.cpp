@@ -4,6 +4,7 @@
 #include "geometry/body_mesh.h"
 
 #include "geometry/meshing.h"
+#include "geometry/shape_lock.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepLib_ToolTriangulatedShape.hxx>
@@ -25,6 +26,7 @@
 #include <gp_Trsf.hxx>
 
 #include <cstddef>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -155,13 +157,14 @@ bool isClosed(const TopoDS_Shape& shape)
 
 } // namespace
 
-snapshot::Mesh meshBody(const TopoDS_Shape& shape)
+snapshot::Mesh meshBody(const TopoDS_Shape& shape, const std::function<bool()>& stopped)
 {
     snapshot::Mesh mesh;
     if (shape.IsNull()) {
         return mesh;
     }
-    ensureMesh(shape);
+    const ShapeChangeLock lock;
+    ensureMesh(shape, stopped);
     ShapeMap faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     std::unordered_map<int, std::uint32_t> baseOf;

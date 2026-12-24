@@ -4,6 +4,7 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/panels/parameters_dialog.h"
 #include "app/session/autosave.h"
 #include "app/session/design_load.h"
 #include "app/session/design_loader.h"
@@ -21,6 +22,7 @@
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileOpenEvent>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSize>
@@ -32,13 +34,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -72,8 +78,23 @@ QToolButton* openCancel(app::MainWindow& window)
     return nullptr;
 }
 
+std::set<std::string> enabledActions(const app::MainWindow& window)
+{
+    std::set<std::string> names;
+    for (const QAction* action : window.findChildren<QAction*>()) {
+        const auto* menu = qobject_cast<const QMenu*>(action->parent());
+        const bool diagnostics = menu != nullptr && menu->title() == QStringLiteral("&Diagnostics");
+        const QString name = action->text().isEmpty() ? action->shortcut().toString() : action->text().remove('&');
+        if (action->isEnabled() && !name.isEmpty() && action->menu() == nullptr && !diagnostics) {
+            names.insert(name.toStdString());
+        }
+    }
+    return names;
+}
+
 struct HeldOpen {
     std::atomic<bool> running = false;
+    std::atomic<bool> stopped = false;
     std::atomic<bool> release = false;
     std::atomic<bool> returned = false;
 };
@@ -88,6 +109,7 @@ std::shared_ptr<HeldOpen> openHeld(UiDriver& ui, const std::filesystem::path& de
         app::prepareDesign(*loaded, progress);
         held->running = true;
         while (!held->release) {
+            held->stopped = progress.stopped();
             std::this_thread::sleep_for(kHoldPoll);
         }
         std::this_thread::sleep_for(kOutliveWindow);
@@ -368,6 +390,7 @@ TEST_F(FilesTest, OpenSampleOpensAnUntitledCopyOfTheDodecahedron)
 
 TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
 {
+    const std::set<std::string> before = enabledActions(ui->window());
     ui->window().openDesignAt(sample());
     EXPECT_TRUE(ui->window().isOpening());
     EXPECT_FALSE(ui->window().centralWidget()->isEnabled());
@@ -379,18 +402,98 @@ TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
     ASSERT_TRUE(ui->window().waitUntilOpened());
     EXPECT_FALSE(ui->window().isOpening());
     EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
-    EXPECT_TRUE(ui->action("Save")->isEnabled());
+    EXPECT_EQ(enabledActions(ui->window()), before);
     EXPECT_TRUE(openCancel(ui->window())->isHidden());
     EXPECT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_FALSE(ui->state()["dirty"]);
     EXPECT_EQ(ui->statusText(), QStringLiteral("Opened dodecahedron.k137"));
 }
 
+TEST_F(FilesTest, OnlyActionsThatLeaveShapesAloneStayEnabledDuringAnOpen)
+{
+    block(*ui);
+    ui->trigger("Parameters...");
+    const auto* parameters = ui->window().findChild<app::ParametersDialog*>();
+    ASSERT_NE(parameters, nullptr);
+    EXPECT_TRUE(parameters->isEnabled());
+
+    const std::shared_ptr<HeldOpen> held = openHeld(*ui, sample());
+    ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+    const std::set<std::string> expected{"About Kalve 137",
+                                         "Back",
+                                         "Bottom",
+                                         "Browser",
+                                         "Constrained Orbit",
+                                         "Create",
+                                         "Esc",
+                                         "Exit",
+                                         "Fit All",
+                                         "Front",
+                                         "Grid Settings...",
+                                         "Home",
+                                         "Keyboard Shortcuts",
+                                         "Left",
+                                         "New Design",
+                                         "New Project...",
+                                         "Open Design...",
+                                         "Open Log Folder",
+                                         "Open Project...",
+                                         "Open Sample",
+                                         "Orthographic",
+                                         "Perspective",
+                                         "Preferences...",
+                                         "Project",
+                                         "Report a Problem...",
+                                         "Right",
+                                         "Search Commands...",
+                                         "Shaded",
+                                         "Shaded with Edges",
+                                         "Show Grid",
+                                         "Sketch",
+                                         "Snap to Grid",
+                                         "Top",
+                                         "Visible Edges Only",
+                                         "Wireframe"};
+    const std::set<std::string> enabled = enabledActions(ui->window());
+    std::vector<std::string> changed;
+    std::ranges::set_symmetric_difference(enabled, expected, std::back_inserter(changed));
+    EXPECT_EQ(changed, std::vector<std::string>()) << "Decide whether each action may run while a design opens";
+    EXPECT_FALSE(parameters->isEnabled());
+
+    held->release = true;
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_TRUE(parameters->isEnabled());
+}
+
+TEST_F(FilesTest, EveryWayToLeaveAnOpenStopsTheWorker)
+{
+    const std::vector<std::pair<const char*, std::function<void()>>> ways{
+        {"Cancel", [this] { openCancel(ui->window())->click(); }},
+        {"Esc", [this] { ui->key(Qt::Key_Escape); }},
+        {"another open", [this] { ui->window().openDesignAt(sample()); }},
+        {"New Design", [this] { ui->trigger("New Design"); }},
+        {"close", [this] { EXPECT_TRUE(ui->window().close()); }},
+    };
+    for (const auto& [name, leave] : ways) {
+        SCOPED_TRACE(name);
+        const std::shared_ptr<HeldOpen> held = openHeld(*ui, sample());
+        ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+        EXPECT_FALSE(held->stopped);
+        leave();
+        EXPECT_TRUE(QTest::qWaitFor([&held] { return held->stopped.load(); }, kStartupOpenMs));
+        held->release = true;
+        ui->window().waitUntilOpened();
+    }
+}
+
 TEST_F(FilesTest, CancelingAnOpenKeepsTheCurrentDesign)
 {
     block(*ui);
+    const std::set<std::string> before = enabledActions(ui->window());
     ui->window().openDesignAt(sample());
+    EXPECT_NE(enabledActions(ui->window()), before);
     openCancel(ui->window())->click();
+    EXPECT_EQ(enabledActions(ui->window()), before);
 
     EXPECT_FALSE(ui->window().isOpening());
     EXPECT_FALSE(ui->window().waitUntilOpened());
@@ -464,10 +567,11 @@ TEST_F(FilesTest, AFileOpenEventWaitsUntilAnOpenPromptIsAnswered)
         box->button(QMessageBox::Save)->click();
     });
     answerFile(kept);
+    int finished = 0;
+    QObject::connect(&ui->window(), &app::MainWindow::openingFinished, [&finished] { ++finished; });
     ui->trigger("New Design");
     EXPECT_EQ(pendingAnswers(), 0U) << "Save never asked where to keep the unsaved design";
-    ASSERT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
-    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ASSERT_TRUE(QTest::qWaitFor([&finished] { return finished == 1; }, kStartupOpenMs));
     EXPECT_NE(ui->state()["title"].get<std::string>().find("opened"), std::string::npos) << ui->state()["title"];
 
     ui->window().openDesignAt(kept);
@@ -561,12 +665,14 @@ TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
         EXPECT_FALSE(box->text().isEmpty());
         box->close();
     });
+    const std::set<std::string> before = enabledActions(ui->window());
     ui->window().openDesignAt(broken);
     EXPECT_FALSE(ui->window().waitUntilOpened());
     ui->settle();
 
     EXPECT_EQ(pendingAnswers(), 0U);
     EXPECT_EQ(title, QStringLiteral("Open Failed"));
+    EXPECT_EQ(enabledActions(ui->window()), before);
     EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_TRUE(ui->state()["dirty"]);
     EXPECT_TRUE(ui->window().centralWidget()->isEnabled());

@@ -3,21 +3,33 @@
 
 #include "app/session/design_load.h"
 #include "app/session/design_loader.h"
+#include "core/document.h"
+#include "core/serialization.h"
+#include "core/shape_store.h"
+#include "geometry/shapes.h"
 #include "snapshot/body.h"
 
 #include <gtest/gtest.h>
 
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
+
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 using namespace kalve137;
 using app::DesignLoader;
@@ -31,6 +43,10 @@ constexpr int kTickMs = 5;
 constexpr int kLateResultMs = 200;
 constexpr int kMinTicks = 10;
 constexpr double kFractionTolerance = 1e-9;
+constexpr int kPostsPerSize = 60;
+constexpr int kSizes = 10;
+constexpr double kMidMeshing = 0.6;
+constexpr double kTooSmallToMesh = 1e-5;
 constexpr auto kSlowJob = std::chrono::milliseconds(300);
 constexpr auto kPoll = std::chrono::milliseconds(1);
 
@@ -50,6 +66,44 @@ void waitUntilStopped(const LoadProgress& progress)
 {
     while (!progress.stopped()) {
         std::this_thread::sleep_for(kPoll);
+    }
+}
+
+TopoDS_Shape posts(int count)
+{
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (int i = 0; i < count; ++i) {
+        const int row = i / 20;
+        const int column = i % 20;
+        builder.Add(all, geometry::makeCylinder(gp_Pnt(4.0 * column, 4.0 * row, 0.0), 1.5, 5.0));
+    }
+    return all;
+}
+
+core::Document slowToMesh()
+{
+    core::ImportFeature import{"posts.step", {}};
+    for (int size = 1; size <= kSizes; ++size) {
+        import.parts.push_back({"Posts", posts(kPostsPerSize * size), {}, {}, {}});
+    }
+    core::Document document;
+    document.add(std::move(import));
+    return document;
+}
+
+void expectSameMeshes(LoadedDesign& design, LoadedDesign& whole)
+{
+    const snapshot::Scene scene = design.snapshots.scene(design.model);
+    const snapshot::Scene expected = whole.snapshots.scene(whole.model);
+    ASSERT_EQ(scene.bodies.size(), expected.bodies.size());
+    for (std::size_t i = 0; i < scene.bodies.size(); ++i) {
+        const snapshot::Mesh& mesh = *scene.bodies[i]->mesh;
+        EXPECT_FALSE(mesh.triangles.empty());
+        EXPECT_EQ(mesh.triangles.size(), expected.bodies[i]->mesh->triangles.size());
+        EXPECT_EQ(mesh.faceDeflections, expected.bodies[i]->mesh->faceDeflections);
+        EXPECT_EQ(mesh.edges, expected.bodies[i]->mesh->edges);
     }
 }
 
@@ -182,6 +236,81 @@ TEST(DesignLoad, AStoppedPrepareThrowsCanceled)
     std::unique_ptr<LoadedDesign> design = app::readDesign(sample(), progress);
     progress.stop();
     EXPECT_THROW(app::prepareDesign(*design, progress), app::LoadCanceled);
+}
+
+TEST(DesignLoad, ReopeningAfterACancelDuringMeshingMeshesEveryBody)
+{
+    const QTemporaryDir folder;
+    const std::filesystem::path file = std::filesystem::path(folder.path().toStdU16String()) / "posts.k137";
+    core::ShapeStore shapes(core::shapeFolder(file));
+    core::saveDesign(slowToMesh(), file, shapes);
+    const auto read = [&file](LoadProgress& progress) { return app::readDesign(file, progress); };
+    LoadProgress unstopped;
+    const std::unique_ptr<LoadedDesign> whole = read(unstopped);
+    app::prepareDesign(*whole, unstopped);
+
+    core::Document kept;
+    std::atomic<bool> canceled = false;
+    DesignLoader loader;
+    QSignalSpy loaded(&loader, &DesignLoader::loaded);
+    QSignalSpy failed(&loader, &DesignLoader::failed);
+    loader.start([&](LoadProgress& progress) {
+        std::unique_ptr<LoadedDesign> design = read(progress);
+        kept = design->document;
+        try {
+            app::prepareDesign(*design, progress);
+        } catch (const app::LoadCanceled&) {
+            canceled = true;
+            throw;
+        }
+        return design;
+    });
+    while (loader.progress() < kMidMeshing) {
+        std::this_thread::sleep_for(kPoll);
+    }
+    loader.cancel();
+    ASSERT_TRUE(QTest::qWaitFor([&canceled] { return canceled.load(); }, kWaitMs)) << "Meshing ended before the cancel";
+    QTest::qWait(kLateResultMs);
+    EXPECT_TRUE(loaded.isEmpty());
+    EXPECT_TRUE(failed.isEmpty());
+
+    for (const bool sameShapes : {false, true}) {
+        SCOPED_TRACE(sameShapes ? "shapes of the canceled load" : "file");
+        LoadProgress progress;
+        std::unique_ptr<LoadedDesign> again = read(progress);
+        if (sameShapes) {
+            again->document = kept;
+        }
+        app::prepareDesign(*again, progress);
+        expectSameMeshes(*again, *whole);
+    }
+}
+
+TEST(DesignLoad, ABodyThatFailsToMeshStopsTheOthersAndIsReported)
+{
+    core::Document document = slowToMesh();
+    const double side = kTooSmallToMesh;
+    document.add(core::ImportFeature{"speck.step", {{"Speck", geometry::makeBox(side, side, side), {}, {}, {}}}});
+    std::atomic<bool> stopped = false;
+    DesignLoader loader;
+    QSignalSpy loaded(&loader, &DesignLoader::loaded);
+    QSignalSpy failed(&loader, &DesignLoader::failed);
+    loader.start([&](LoadProgress& progress) {
+        auto design = std::make_unique<LoadedDesign>();
+        design->document = document;
+        try {
+            app::prepareDesign(*design, progress);
+        } catch (...) {
+            stopped = progress.stopped();
+            throw;
+        }
+        return design;
+    });
+    ASSERT_TRUE(failed.wait(kWaitMs));
+    EXPECT_TRUE(stopped);
+    EXPECT_TRUE(failed.at(0).at(0).toString().contains(QStringLiteral("invalid parameter value")))
+        << failed.at(0).at(0).toString().toStdString();
+    EXPECT_TRUE(loaded.isEmpty());
 }
 
 TEST(DesignLoad, AMissingFileThrows)

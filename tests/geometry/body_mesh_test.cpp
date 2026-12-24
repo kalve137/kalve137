@@ -4,6 +4,7 @@
 #include "camera/camera.h"
 #include "geometry/body_mesh.h"
 #include "geometry/meshing.h"
+#include "geometry/shapes.h"
 #include "render/chunk_set.h"
 #include "render/cpu_backend.h"
 #include "render/draw_list.h"
@@ -21,6 +22,7 @@
 #include <BRep_Tool.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
@@ -38,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -46,12 +49,18 @@
 
 namespace {
 
+using kalve137::geometry::cut;
 using kalve137::geometry::displayDeflection;
+using kalve137::geometry::makeBox;
+using kalve137::geometry::makeCylinder;
 using kalve137::geometry::meshBody;
+using kalve137::geometry::MeshStopped;
 using kalve137::snapshot::Mesh;
 using kalve137::snapshot::Point;
 
 using ShapeMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
+
+constexpr int kMaxAsks = 1000;
 
 Point minus(const Point& a, const Point& b)
 {
@@ -301,6 +310,40 @@ TEST(BodyMesh, RemeshesACoarserStoredTriangulation)
     for (const double deflection : mesh.faceDeflections) {
         EXPECT_LE(deflection, displayDeflection(cylinder));
     }
+}
+
+TEST(BodyMesh, AStoppedMeshLeavesNothingToReuse)
+{
+    const auto plate = [] {
+        TopoDS_Shape shape = makeBox(40.0, 40.0, 10.0);
+        for (const double x : {10.0, 20.0, 30.0}) {
+            shape = cut(shape, makeCylinder(gp_Pnt(x, 20.0, -1.0), 3.0, 12.0));
+        }
+        return shape;
+    };
+    const Mesh whole = meshBody(plate());
+    int stops = 0;
+    for (bool finished = false; !finished && stops < kMaxAsks;) {
+        SCOPED_TRACE(stops);
+        const TopoDS_Shape shape = plate();
+        std::atomic<int> asked = 0;
+        try {
+            meshBody(shape, [&asked, stops] { return ++asked > stops; });
+            finished = true;
+        } catch (const MeshStopped&) {
+            ++stops;
+            for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+                TopLoc_Location location;
+                ASSERT_TRUE(BRep_Tool::Triangulation(TopoDS::Face(it.Current()), location).IsNull());
+            }
+        }
+        const Mesh again = meshBody(shape);
+        ASSERT_EQ(again.triangles, whole.triangles);
+        ASSERT_EQ(again.faceDeflections, whole.faceDeflections);
+        ASSERT_EQ(again.edges, whole.edges);
+    }
+    EXPECT_GT(stops, 0);
+    EXPECT_LT(stops, kMaxAsks);
 }
 
 } // namespace

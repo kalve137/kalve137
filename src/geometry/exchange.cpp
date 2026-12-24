@@ -3,6 +3,8 @@
 
 #include "geometry/exchange.h"
 
+#include "geometry/shape_lock.h"
+
 #include "log/log.h"
 
 #include <APIHeaderSection_MakeHeader.hxx>
@@ -274,6 +276,7 @@ void writeStl(const std::vector<TopoDS_Shape>& shapes, const std::filesystem::pa
     if (shapes.empty()) {
         throw std::runtime_error("Nothing to export");
     }
+    const ShapeChangeLock lock;
     const TopoDS_Compound all = compound(shapes);
     BRepMesh_IncrementalMesh mesh(all, kStlDeflection, false, kStlAngle, true);
     StlAPI_Writer writer;
@@ -327,6 +330,7 @@ std::vector<StepPart> readStepParts(const std::filesystem::path& path, const Pro
 
 std::string toBrep(const TopoDS_Shape& shape)
 {
+    const ShapeWriteLock lock;
     std::ostringstream out;
     BRepTools::Write(shape, out);
     return out.str();
@@ -350,6 +354,7 @@ TopoDS_Shape fromBrep(const std::string& text)
 
 std::string toBinaryBrep(const TopoDS_Shape& shape)
 {
+    const ShapeWriteLock lock;
     std::ostringstream out(std::ios::binary);
     BinTools::Write(shape, out, false, false, BinTools_FormatVersion_CURRENT);
     return out.str();

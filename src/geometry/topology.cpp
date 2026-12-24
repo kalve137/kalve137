@@ -4,6 +4,7 @@
 #include "geometry/topology.h"
 
 #include "geometry/modeling.h"
+#include "geometry/shape_lock.h"
 #include "pick/ray_scene.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -404,6 +405,7 @@ std::optional<TopoDS_Edge> blendSource(const TopoDS_Shape& shape, const std::vec
     if (!point || edges.empty() || size <= 0.0) {
         return std::nullopt;
     }
+    const ShapeChangeLock lock;
     try {
         switch (blend) {
         case Blend::Fillet: {

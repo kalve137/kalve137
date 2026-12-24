@@ -80,6 +80,7 @@ void paintFaces(const Handle(AIS_ColoredShape)& object, const core::Body& body)
 
 std::pair<Handle(AIS_ColoredShape), int> makeBody(const core::Body& body, VisualStyle style)
 {
+    geometry::ensureMesh(body.shape);
     Handle(AIS_ColoredShape) object = new AIS_ColoredShape(body.shape);
     const Quantity_Color surface = body.color ? occt(*body.color) : occt(theme::palette().viewport.body);
     int displayMode = AIS_Shaded;
@@ -208,6 +209,7 @@ Handle(AIS_Shape) scene_detail::makeWire(const TopoDS_Shape& shape, const QColor
 
 Handle(AIS_Shape) scene_detail::makeSurface(const TopoDS_Shape& shape, const QColor& color, double transparency)
 {
+    geometry::ensureMesh(shape);
     Handle(AIS_Shape) object = new AIS_Shape(shape);
     object->SetColor(occt(color));
     object->SetTransparency(transparency);
@@ -263,6 +265,7 @@ Scene::Scene(viewer::OcctViewWidget* view, core::SnapshotCache& snapshots, pick:
     drawer->SetTypeOfDeflection(Aspect_TOD_RELATIVE);
     drawer->SetDeviationCoefficient(geometry::kDisplayDeviationCoefficient);
     drawer->SetDeviationAngle(geometry::kDisplayDeviationAngle);
+    drawer->SetAutoTriangulation(false);
     updateBoxSelection();
     connect(m_view, &viewer::OcctViewWidget::selectionChanged, this, &PickSource::selectionChanged);
     connect(m_view, &viewer::OcctViewWidget::hoverChanged, this, &PickSource::hoverChanged);

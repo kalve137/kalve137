@@ -41,6 +41,7 @@ add_executable(kalve137_tests
     geometry/box_selection_compare_test.cpp
     geometry/geometry_test.cpp
     geometry/measure_test.cpp
+    geometry/shape_lock_test.cpp
     integration/workflow_test.cpp
     log/log_test.cpp
     pick/ray_scene_test.cpp
