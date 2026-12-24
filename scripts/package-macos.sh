@@ -275,9 +275,20 @@ static_notices=(
 )
 
 missing=0
-for file in THIRD-PARTY-NOTICES.md samples/dodecahedron.k137; do
+for file in THIRD-PARTY-NOTICES.md samples/dodecahedron.k137 kalve137.icns; do
     if [[ ! -f "$resources/$file" ]]; then
         echo "Bundle is missing $resources/$file" >&2
+        missing=1
+    fi
+done
+design_type="137.kalve.kalve137.design"
+for entry in \
+    "CFBundleDocumentTypes:0:CFBundleTypeIconFile=kalve137.icns" \
+    "CFBundleDocumentTypes:0:LSItemContentTypes:0=$design_type" \
+    "UTExportedTypeDeclarations:0:UTTypeIdentifier=$design_type" \
+    "UTExportedTypeDeclarations:0:UTTypeTagSpecification:public.filename-extension:0=k137"; do
+    if [[ "$(/usr/libexec/PlistBuddy -c "Print :${entry%%=*}" "$app/Contents/Info.plist")" != "${entry#*=}" ]]; then
+        echo "Info.plist lacks $entry" >&2
         missing=1
     fi
 done

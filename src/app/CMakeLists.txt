@@ -214,6 +214,8 @@ if(APPLE)
         MACOSX_BUNDLE ON
         MACOSX_BUNDLE_BUNDLE_NAME "Kalve 137"
         MACOSX_BUNDLE_GUI_IDENTIFIER "137.kalve.kalve137"
+        MACOSX_BUNDLE_ICON_FILE kalve137.icns
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/assets/macos/Info.plist.in"
     )
 endif()
 
@@ -222,6 +224,9 @@ set(branding_dir "${asset_dir}/branding")
 if(WIN32)
     target_sources(kalve137 PRIVATE kalve137.rc)
     set_source_files_properties(kalve137.rc PROPERTIES OBJECT_DEPENDS "${branding_dir}/kalve137.ico")
+elseif(APPLE)
+    target_sources(kalve137 PRIVATE "${branding_dir}/kalve137.icns")
+    set_source_files_properties("${branding_dir}/kalve137.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
 set(branding_files

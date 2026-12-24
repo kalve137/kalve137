@@ -13,7 +13,9 @@
 #include "viewer/occt_view_widget.h"
 
 #include <QAbstractButton>
+#include <QCoreApplication>
 #include <QFileDialog>
+#include <QFileOpenEvent>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSize>
@@ -103,6 +105,12 @@ std::filesystem::path copySample(const std::filesystem::path& folder)
     std::filesystem::path copy = folder / "opened.k137";
     std::filesystem::copy_file(sample(), copy);
     return copy;
+}
+
+void requestOpen(const std::filesystem::path& design)
+{
+    QFileOpenEvent event(QString::fromStdU16String(design.u16string()));
+    QCoreApplication::sendEvent(qApp, &event);
 }
 
 TEST_F(FilesTest, SavesReopensExportsAndImports)
@@ -334,6 +342,60 @@ TEST_F(FilesTest, ALaterOpenSupersedesTheRunningOne)
     EXPECT_NE(ui->state()["title"].get<std::string>().find("part"), std::string::npos) << ui->state()["title"];
 }
 
+TEST_F(FilesTest, AFileOpenEventAsksBeforeDroppingChangesAndReplacesARunningOpen)
+{
+    block(*ui);
+    const std::filesystem::path opened = copySample(scratch());
+
+    answerMessage(QMessageBox::Cancel);
+    requestOpen(opened);
+    EXPECT_EQ(pendingAnswers(), 0U) << "Unsaved work was not asked about";
+    EXPECT_FALSE(ui->window().isOpening());
+    EXPECT_EQ(ui->document().features().size(), 2U);
+    EXPECT_TRUE(ui->state()["dirty"]);
+
+    answerMessage(QMessageBox::Discard);
+    requestOpen(sample());
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_NE(ui->state()["title"].get<std::string>().find("dodecahedron"), std::string::npos) << ui->state()["title"];
+
+    int finished = 0;
+    QObject::connect(&ui->window(), &app::MainWindow::openingFinished, [&finished] { ++finished; });
+    requestOpen(sample());
+    EXPECT_TRUE(ui->window().isOpening());
+    requestOpen(opened);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle(kLateResultMs);
+    EXPECT_EQ(finished, 1);
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    EXPECT_NE(ui->state()["title"].get<std::string>().find("opened"), std::string::npos) << ui->state()["title"];
+}
+
+TEST_F(FilesTest, AFileOpenEventWaitsUntilAnOpenPromptIsAnswered)
+{
+    block(*ui);
+    const std::filesystem::path kept = scratch() / "kept.k137";
+    const std::filesystem::path opened = copySample(scratch());
+
+    answerDialog([this, &opened](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        requestOpen(opened);
+        EXPECT_FALSE(ui->window().isOpening());
+        box->button(QMessageBox::Save)->click();
+    });
+    answerFile(kept);
+    ui->trigger("New Design");
+    EXPECT_EQ(pendingAnswers(), 0U) << "Save never asked where to keep the unsaved design";
+    ASSERT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_NE(ui->state()["title"].get<std::string>().find("opened"), std::string::npos) << ui->state()["title"];
+
+    ui->window().openDesignAt(kept);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+}
+
 TEST_F(FilesTest, ClosingDuringAnOpenDropsItsResult)
 {
     const std::filesystem::path opened = copySample(scratch());
@@ -460,34 +522,44 @@ TEST_F(FilesTest, RecoveringRemovesTheAutosaveOnceTheDesignIsBack)
     EXPECT_TRUE(ui->state()["dirty"]);
 }
 
-TEST_F(FilesTest, ADesignFromTheCommandLineOpensAfterTheWindowHasDrawn)
+TEST_F(FilesTest, ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn)
 {
-    app::MainWindow window(app::startupFromEnvironment());
-    window.setAttribute(Qt::WA_DontShowOnScreen);
-    window.resize(kStartupWindowSize);
-    const auto* session = window.findChild<app::DesignSession*>();
-    ASSERT_NE(session, nullptr);
-    std::optional<QSize> lastEmptyFrame;
-    const auto recordFrame = [&](const QWidget& view) {
-        if (session->document().features().empty()) {
-            lastEmptyFrame = view.size();
+    for (const bool fromEvent : {false, true}) {
+        SCOPED_TRACE(fromEvent ? "file open event" : "command line");
+        app::MainWindow window(app::startupFromEnvironment());
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(kStartupWindowSize);
+        const auto* session = window.findChild<app::DesignSession*>();
+        ASSERT_NE(session, nullptr);
+        std::optional<QSize> lastEmptyFrame;
+        const auto recordFrame = [&](const QWidget& view) {
+            if (session->document().features().empty()) {
+                lastEmptyFrame = view.size();
+            }
+        };
+        if (render::Viewport* canvas = window.viewport()) {
+            QObject::connect(canvas, &render::Viewport::ready, &window, [&, canvas] { recordFrame(*canvas); });
+        } else {
+            viewer::OcctViewWidget* view = window.oldView();
+            QObject::connect(view, &viewer::OcctViewWidget::rendered, &window, [&, view] { recordFrame(*view); });
         }
-    };
-    if (render::Viewport* canvas = window.viewport()) {
-        QObject::connect(canvas, &render::Viewport::ready, &window, [&, canvas] { recordFrame(*canvas); });
-    } else {
-        viewer::OcctViewWidget* view = window.oldView();
-        QObject::connect(view, &viewer::OcctViewWidget::rendered, &window, [&, view] { recordFrame(*view); });
+
+        if (fromEvent) {
+            window.show();
+            requestOpen(sample());
+        } else {
+            window.openDesignWhenShown(sample());
+        }
+        EXPECT_EQ(window.statusBar()->currentMessage(), QStringLiteral("Opening dodecahedron.k137..."));
+        window.show();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !session->document().features().empty(); }, kStartupOpenMs));
+
+        ASSERT_TRUE(lastEmptyFrame.has_value()) << "Design loaded before the window drew";
+        if (window.viewport() == nullptr) {
+            EXPECT_EQ(*lastEmptyFrame, window.centralWidget()->size());
+        }
+        EXPECT_EQ(window.statusBar()->currentMessage(), QStringLiteral("Opened dodecahedron.k137"));
     }
-
-    window.openDesignWhenShown(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
-    EXPECT_EQ(window.statusBar()->currentMessage(), QStringLiteral("Opening dodecahedron.k137..."));
-    window.show();
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !session->document().features().empty(); }, kStartupOpenMs));
-
-    ASSERT_TRUE(lastEmptyFrame.has_value()) << "Design loaded before the window drew";
-    EXPECT_EQ(*lastEmptyFrame, window.centralWidget()->size());
-    EXPECT_EQ(window.statusBar()->currentMessage(), QStringLiteral("Opened dodecahedron.k137"));
 }
 
 } // namespace

@@ -28,6 +28,7 @@
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
+#include <QApplication>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDir>
@@ -35,6 +36,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -60,6 +62,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace kalve137::app {
@@ -398,6 +401,37 @@ void MainWindow::openDesign()
     if (!file.isEmpty()) {
         rememberFolder(toPath(file).parent_path());
         openDesignAt(toPath(file));
+    }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() != QEvent::FileOpen) {
+        return QMainWindow::eventFilter(watched, event);
+    }
+    m_requestedDesign = toPath(static_cast<QFileOpenEvent*>(event)->file());
+    openRequestedDesign();
+    return true;
+}
+
+void MainWindow::openRequestedDesign()
+{
+    if (!m_requestedDesign || !isVisible()) {
+        return;
+    }
+    if (QApplication::activeModalWidget() != nullptr) {
+        QTimer::singleShot(kOpenPollMs, this, &MainWindow::openRequestedDesign);
+        return;
+    }
+    const std::filesystem::path path = *std::exchange(m_requestedDesign, std::nullopt);
+    if (!maybeSave()) {
+        return;
+    }
+    const bool started = m_viewport != nullptr ? m_viewport->isReady() || m_viewport->hasFailed() : m_view->isReady();
+    if (started) {
+        openDesignAt(path);
+    } else {
+        openDesignWhenShown(path);
     }
 }
 

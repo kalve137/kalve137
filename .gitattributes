@@ -6,4 +6,5 @@
 *.cmd text eol=crlf
 *.png binary
 *.ico binary
+*.icns binary
 *.svg text

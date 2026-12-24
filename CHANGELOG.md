@@ -24,6 +24,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Parameters dialog under Edit names values such as `w = 40 mm`
 - Value fields and sketch dimensions take parameter names and expressions such as `w * 2`
 - Concentric constraints show a badge in sketches
+- On macOS, `.k137` files show Kalve 137 icon and open in it from Finder
 
 ### Changed
 

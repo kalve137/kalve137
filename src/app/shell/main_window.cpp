@@ -251,6 +251,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     updateActions();
     updateTitle();
     updateStatus();
+    qApp->installEventFilter(this);
 }
 
 MainWindow::~MainWindow()
