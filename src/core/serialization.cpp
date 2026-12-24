@@ -655,6 +655,54 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
     throw std::runtime_error("Unknown feature type " + type);
 }
 
+json visibilityToJson(const Document& document)
+{
+    const Visibility& visibility = document.visibility();
+    json result = json::object();
+    if (visibility.origin) {
+        result["origin"] = true;
+    }
+    json features = json::array();
+    for (const auto& [id, visible] : visibility.features) {
+        if (document.find(id) != nullptr && visible != document.isVisibleByDefault(id)) {
+            features.push_back({{"id", id}, {"visible", visible}});
+        }
+    }
+    if (!features.empty()) {
+        result["features"] = std::move(features);
+    }
+    json bodies = json::array();
+    for (const BodyKey& key : visibility.hiddenBodies) {
+        if (document.find(key.feature) != nullptr) {
+            bodies.push_back(json::array({key.feature, key.part}));
+        }
+    }
+    if (!bodies.empty()) {
+        result["hidden_bodies"] = std::move(bodies);
+    }
+    return result;
+}
+
+Visibility visibilityFrom(const json& j, const Document& document)
+{
+    Visibility visibility;
+    visibility.origin = j.value("origin", false);
+    for (const json& item : j.value("features", json::array())) {
+        const FeatureId id = item.at("id").get<int>();
+        const bool visible = item.at("visible").get<bool>();
+        if (document.find(id) != nullptr) {
+            visibility.features[id] = visible;
+        }
+    }
+    for (const json& item : j.value("hidden_bodies", json::array())) {
+        const BodyKey key{item.at(0).get<int>(), item.at(1).get<int>()};
+        if (document.find(key.feature) != nullptr) {
+            visibility.hiddenBodies.insert(key);
+        }
+    }
+    return visibility;
+}
+
 json parseDesign(const std::string& text)
 {
     json root = json::parse(text);
@@ -695,6 +743,9 @@ std::string toJson(const Document& document, ShapeStore& shapes)
         }
         root["parameters"] = std::move(parameters);
     }
+    if (json visibility = visibilityToJson(document); !visibility.empty()) {
+        root["visibility"] = std::move(visibility);
+    }
     return root.dump(2) + "\n";
 }
 
@@ -727,6 +778,9 @@ Document fromJson(const std::string& text, ShapeStore& shapes)
                 parameters.push_back({p.at("name").get<std::string>(), p.at("expression").get<std::string>()});
             }
             document.setParameters(std::move(parameters));
+        }
+        if (const auto visibility = root.find("visibility"); visibility != root.end()) {
+            document.visibility() = visibilityFrom(*visibility, document);
         }
         if (const std::optional<ExpressionError> error = applyStoredParameters(document)) {
             throw std::runtime_error("The design file is damaged: " + error->message);

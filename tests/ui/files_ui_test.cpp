@@ -4,6 +4,7 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/session/autosave.h"
 #include "app/session/design_load.h"
 #include "app/session/design_loader.h"
 #include "app/session/design_session.h"
@@ -12,7 +13,11 @@
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
+#include <AIS_InteractiveContext.hxx>
+#include <NCollection_List.hxx>
+
 #include <QAbstractButton>
+#include <QAction>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileOpenEvent>
@@ -22,6 +27,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 
 #include <gtest/gtest.h>
@@ -30,10 +36,13 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <system_error>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace kalve137::uitest {
 namespace {
@@ -113,9 +122,28 @@ void requestOpen(const std::filesystem::path& design)
     QCoreApplication::sendEvent(qApp, &event);
 }
 
+std::size_t displayedObjects(app::MainWindow& window)
+{
+    NCollection_List<Handle(AIS_InteractiveObject)> shown;
+    window.oldView()->aisContext()->DisplayedObjects(shown);
+    return static_cast<std::size_t>(shown.Size());
+}
+
 TEST_F(FilesTest, SavesReopensExportsAndImports)
 {
     block(*ui);
+    const core::FeatureId sketch = ui->document().features().front().id;
+    const core::BodyKey body = ui->session().model().bodies.front().key();
+    const auto expectVisibility = [&](bool changed) {
+        EXPECT_EQ(ui->session().isOriginVisible(), changed);
+        EXPECT_EQ(ui->action("Show Origin")->isChecked(), changed);
+        EXPECT_EQ(ui->session().isVisible(sketch), changed);
+        EXPECT_EQ(ui->session().isBodyVisible(body), !changed);
+    };
+    expectVisibility(false);
+    ui->session().setOriginVisible(true);
+    ui->session().setVisible(sketch, true);
+    ui->session().setBodyVisible(body, false);
     const std::filesystem::path design = scratch() / "part.k137";
     answerFile(design);
     ui->trigger("Save");
@@ -125,10 +153,35 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
 
     ui->trigger("New Design");
     EXPECT_TRUE(ui->document().features().empty());
+    EXPECT_FALSE(ui->session().isOriginVisible());
 
+    std::optional<std::size_t> firstDisplayed;
+    QObject::connect(ui->window().oldView(), &viewer::OcctViewWidget::rendered, &ui->window(), [&] {
+        if (!firstDisplayed && !ui->document().features().empty()) {
+            firstDisplayed = displayedObjects(ui->window());
+        }
+    });
+    std::optional<std::pair<std::size_t, std::size_t>> firstBodies;
+    if (render::Viewport* canvas = ui->viewport()) {
+        QObject::connect(canvas, &render::Viewport::sceneChanged, &ui->window(), [&, canvas] {
+            const snapshot::Scene& scene = canvas->scene();
+            if (!firstBodies && scene.bodies.size() + scene.hidden.size() > 0) {
+                firstBodies = {scene.bodies.size(), scene.hidden.size()};
+            }
+        });
+    }
     answerFile(design);
     ui->trigger("Open Design...");
     ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle();
+    expectVisibility(true);
+    EXPECT_FALSE(ui->state()["dirty"]);
+    if (ui->viewport() != nullptr) {
+        EXPECT_EQ(firstBodies, std::pair(std::size_t{0}, std::size_t{1}))
+            << "bodies shown and hidden in first scene with bodies";
+    } else {
+        EXPECT_EQ(firstDisplayed, displayedObjects(ui->window())) << "first frame shows what stays";
+    }
     ASSERT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
     ui->save("reopened");
@@ -154,6 +207,32 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
     ui->save("imported");
+}
+
+TEST_F(FilesTest, EveryWayToStartADesignLeavesOriginBehind)
+{
+    const std::vector<std::pair<const char*, std::function<void()>>> starts{
+        {"New Design", [this] { ui->trigger("New Design"); }},
+        {"Open Sample", [this] { ui->trigger("Open Sample"); }},
+        {"open", [this] { ui->window().openDesignAt(sample()); }},
+        {"command line",
+         [this] {
+             ui->window().openDesignWhenShown(sample());
+             ui->window().centralWidget()->update();
+             EXPECT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
+         }},
+        {"file open event", [] { requestOpen(sample()); }},
+    };
+    for (const auto& [name, start] : starts) {
+        SCOPED_TRACE(name);
+        ui->session().setOriginVisible(true);
+        ui->session().markSaved({});
+        start();
+        ui->window().waitUntilOpened();
+        EXPECT_FALSE(ui->session().isOriginVisible());
+        EXPECT_FALSE(ui->action("Show Origin")->isChecked());
+        EXPECT_FALSE(ui->state()["dirty"]);
+    }
 }
 
 TEST_F(FilesTest, OpenStartsInTheLastUsedFolder)
@@ -519,6 +598,38 @@ TEST_F(FilesTest, RecoveringRemovesTheAutosaveOnceTheDesignIsBack)
     EXPECT_EQ(pendingAnswers(), 0U);
     EXPECT_FALSE(std::filesystem::exists(recovery));
     EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+    EXPECT_TRUE(ui->state()["dirty"]);
+}
+
+TEST_F(FilesTest, AVisibilityChangeAloneIsKeptForRecovery)
+{
+    block(*ui);
+    answerFile(scratch() / "part.k137");
+    ui->trigger("Save");
+    const core::BodyKey body = ui->session().model().bodies.front().key();
+    auto* timer = ui->window().findChild<app::Autosave*>()->findChild<QTimer*>();
+    ASSERT_NE(timer, nullptr);
+    EXPECT_FALSE(timer->isActive());
+    ui->session().setBodyVisible(body, false);
+    ASSERT_TRUE(timer->isActive()) << "Autosave never heard of the change";
+    timer->start(0);
+    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ui->session().setOriginVisible(true);
+    ASSERT_TRUE(timer->isActive()) << "Autosave heard only of the first change";
+    timer->start(0);
+    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ui.reset();
+
+    answerDialog([](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        box->defaultButton()->click();
+    });
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_TRUE(ui->session().isOriginVisible());
+    EXPECT_FALSE(ui->session().isBodyVisible(body));
     EXPECT_TRUE(ui->state()["dirty"]);
 }
 

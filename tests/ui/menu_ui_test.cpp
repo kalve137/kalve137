@@ -174,6 +174,8 @@ TEST_F(MenuTest, BrowserHidesAndShowsABody)
     };
     const auto before = displayed();
     const auto erased = ui->viewport() == nullptr ? 1 : 0;
+    const auto* browser = ui->window().findChild<app::BrowserPanel*>();
+    const std::size_t rebuilds = browser->rebuilds();
     ui->contextMenu(ui->browserItem("Body1"), "Hide");
     EXPECT_FALSE(ui->state()["bodies"][0]["visible"]) << ui->state().dump(2);
     EXPECT_EQ(displayed(), before - erased) << "old view erases only the body";
@@ -181,6 +183,7 @@ TEST_F(MenuTest, BrowserHidesAndShowsABody)
     ui->contextMenu(ui->browserItem("Body1"), "Show");
     EXPECT_TRUE(ui->state()["bodies"][0]["visible"]) << ui->state().dump(2);
     EXPECT_EQ(displayed(), before);
+    EXPECT_EQ(browser->rebuilds(), rebuilds) << "a visibility change keeps the tree and its expansion";
 }
 
 TEST_F(MenuTest, BrowserRebuildsOncePerEditUndoAndRedo)
