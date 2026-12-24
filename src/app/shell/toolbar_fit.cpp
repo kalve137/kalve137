@@ -54,6 +54,8 @@ void ToolBarFit::setCompact(bool compact)
         }
     }
     m_bar->setProperty("compact", compact);
+    m_bar->style()->unpolish(m_bar);
+    m_bar->style()->polish(m_bar);
     for (QToolButton* button : m_bar->findChildren<QToolButton*>()) {
         button->style()->unpolish(button);
         button->style()->polish(button);
