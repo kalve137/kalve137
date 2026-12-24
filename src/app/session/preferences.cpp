@@ -4,6 +4,7 @@
 #include "app/session/preferences.h"
 
 #include <QCoreApplication>
+#include <QKeySequence>
 #include <QSettings>
 
 #include <array>
@@ -85,6 +86,15 @@ double positive(const QSettings& settings, const char* key, double fallback)
 QString tr(const char* text)
 {
     return QCoreApplication::translate("Preferences", text);
+}
+
+QString nativeName(Qt::Modifier modifier)
+{
+    QString name = QKeySequence(modifier).toString(QKeySequence::NativeText);
+    if (name.endsWith('+')) {
+        name.chop(1);
+    }
+    return name;
 }
 
 } // namespace
@@ -181,13 +191,13 @@ QString displayName(NavigationPreset preset)
 {
     switch (preset) {
     case NavigationPreset::MiddleOrbitsCtrlPans:
-        return tr("Middle Orbits, Ctrl Pans");
+        return tr("Middle Orbits, %1 Pans").arg(nativeName(Qt::CTRL));
     case NavigationPreset::MiddlePansShiftOrbits:
-        return tr("Middle Pans, Shift Orbits");
+        return tr("Middle Pans, %1 Orbits").arg(nativeName(Qt::SHIFT));
     case NavigationPreset::MiddleOrbitsShiftPans:
-        return tr("Middle Orbits, Shift Pans");
+        return tr("Middle Orbits, %1 Pans").arg(nativeName(Qt::SHIFT));
     case NavigationPreset::RightOrbitsCtrlPans:
-        return tr("Right Orbits, Ctrl Pans");
+        return tr("Right Orbits, %1 Pans").arg(nativeName(Qt::CTRL));
     }
     return {};
 }
@@ -222,17 +232,22 @@ QString displayName(theme::Scheme scheme)
 
 QString navigationHint(NavigationPreset preset)
 {
+    const QString ctrl = nativeName(Qt::CTRL);
+    const QString shift = nativeName(Qt::SHIFT);
     switch (preset) {
     case NavigationPreset::MiddleOrbitsCtrlPans:
-        return tr("Orbit: middle drag   Pan: Ctrl + middle drag   Zoom: wheel or Shift + middle drag   Fit: F6");
+        return tr("Orbit: middle drag   Pan: %1 + middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(ctrl, shift);
     case NavigationPreset::MiddlePansShiftOrbits:
-        return tr("Orbit: Shift + middle drag   Pan: middle drag   Zoom: wheel or Ctrl + middle drag   Fit: F6");
+        return tr("Orbit: %1 + middle drag   Pan: middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(shift, ctrl);
     case NavigationPreset::MiddleOrbitsShiftPans:
-        return tr("Orbit: middle drag   Pan: Shift + middle drag   Zoom: wheel or Ctrl + middle drag   Fit: F6");
+        return tr("Orbit: middle drag   Pan: %1 + middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(shift, ctrl);
     case NavigationPreset::RightOrbitsCtrlPans:
-        return tr(
-            "Orbit: right drag   Pan: Ctrl + right drag   Zoom: wheel or Shift + right drag   Menu: middle click   "
-            "Fit: F6");
+        return tr("Orbit: right drag   Pan: %1 + right drag   Zoom: wheel or %2 + right drag   Menu: middle click   "
+                  "Fit: F6")
+            .arg(ctrl, shift);
     }
     return {};
 }

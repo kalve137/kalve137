@@ -11,6 +11,7 @@
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -58,7 +59,9 @@ FindingBox::FindingBox(bool includeDesign, QWidget* parent) : QDialog(parent)
     m_text->installEventFilter(this);
     layout->addWidget(m_text);
 
-    m_referenceStatus = new QLabel(tr("Paste an image with Ctrl+V to add a reference"), this);
+    m_referenceStatus = new QLabel(tr("Paste an image with %1 to add a reference")
+                                       .arg(QKeySequence(QKeySequence::Paste).toString(QKeySequence::NativeText)),
+                                   this);
     m_referenceStatus->setObjectName("panelHint");
     layout->addWidget(m_referenceStatus);
 

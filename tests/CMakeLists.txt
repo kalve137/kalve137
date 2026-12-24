@@ -14,6 +14,7 @@ add_executable(kalve137_tests
     app/design_session_test.cpp
     app/finding_test.cpp
     app/panel_picks_test.cpp
+    app/preferences_test.cpp
     app/startup_options_test.cpp
     app/theme_test.cpp
     app/version_test.cpp
