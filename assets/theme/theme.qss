@@ -124,6 +124,22 @@ QToolButton#finishSketch {
 QToolButton#finishSketch:hover {
     background: @accentFillHover;
 }
+QToolButton#qt_toolbar_ext_button {
+    padding: 0;
+    background: @raised;
+    border-color: @border;
+    qproperty-icon: url(:/kalve137/icons/qss/@scheme/chevron_down.svg);
+}
+QToolButton#qt_toolbar_ext_button:hover {
+    background: @raisedHover;
+    border-color: @borderHover;
+}
+QToolButton#qt_toolbar_ext_button:pressed {
+    background: @raisedPressed;
+}
+QToolButton#qt_toolbar_ext_button:checked {
+    border-color: @accent;
+}
 
 QDockWidget {
     color: @textDim;

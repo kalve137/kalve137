@@ -4,9 +4,15 @@
 #include "app/shell/toolbar_fit.h"
 
 #include <QEvent>
+#include <QLayout>
+#include <QMainWindow>
+#include <QMargins>
 #include <QStyle>
 #include <QToolBar>
 #include <QToolButton>
+
+#include <algorithm>
+#include <utility>
 
 namespace kalve137::app {
 
@@ -16,16 +22,23 @@ constexpr int kCompactIconSize = 24;
 
 } // namespace
 
-ToolBarFit::ToolBarFit(QToolBar* bar, std::vector<QToolButton*> labeled)
-    : QObject(bar), m_bar(bar), m_iconSize(bar->iconSize())
+ToolBarFit::ToolBarFit(QMainWindow* window, std::vector<QToolBar*> row)
+    : QObject(window), m_window(window), m_row(std::move(row)), m_iconSize(m_row.front()->iconSize())
 {
-    m_labeled.assign(labeled.begin(), labeled.end());
-    bar->installEventFilter(this);
+    window->installEventFilter(this);
+    for (QToolBar* bar : m_row) {
+        bar->installEventFilter(this);
+        for (QToolButton* button : bar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
+            if (button->toolButtonStyle() == Qt::ToolButtonTextUnderIcon && button->objectName() != "finishSketch") {
+                m_labeled.emplace_back(button);
+            }
+        }
+    }
 }
 
 bool ToolBarFit::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_bar && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+    if (event->type() == (watched == m_window ? QEvent::Resize : QEvent::Show)) {
         fit();
     }
     return false;
@@ -33,10 +46,16 @@ bool ToolBarFit::eventFilter(QObject* watched, QEvent* event)
 
 void ToolBarFit::fit()
 {
-    if (!m_compact) {
-        m_fullWidth = m_bar->sizeHint().width();
+    if (!std::ranges::all_of(m_row, &QToolBar::isVisible)) {
+        return;
     }
-    setCompact(m_fullWidth > m_bar->width());
+    if (!m_compact) {
+        m_fullWidth = 0;
+        for (const QToolBar* bar : m_row) {
+            m_fullWidth += bar->sizeHint().width();
+        }
+    }
+    setCompact(m_fullWidth > m_window->width());
 }
 
 void ToolBarFit::setCompact(bool compact)
@@ -46,19 +65,29 @@ void ToolBarFit::setCompact(bool compact)
     }
     m_compact = compact;
     const QSize iconSize = compact ? QSize(kCompactIconSize, kCompactIconSize) : m_iconSize;
-    m_bar->setIconSize(iconSize);
     for (const QPointer<QToolButton>& button : m_labeled) {
         if (button) {
             button->setIconSize(iconSize);
             button->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextUnderIcon);
         }
     }
-    m_bar->setProperty("compact", compact);
-    m_bar->style()->unpolish(m_bar);
-    m_bar->style()->polish(m_bar);
-    for (QToolButton* button : m_bar->findChildren<QToolButton*>()) {
-        button->style()->unpolish(button);
-        button->style()->polish(button);
+    for (QToolBar* bar : m_row) {
+        bar->setIconSize(iconSize);
+        bar->setProperty("compact", compact);
+        bar->style()->unpolish(bar);
+        bar->style()->polish(bar);
+        for (QToolButton* button : bar->findChildren<QToolButton*>()) {
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
+    }
+    int rowHeight = 0;
+    for (const QToolBar* bar : m_row) {
+        const QMargins margins = bar->layout()->contentsMargins();
+        rowHeight = std::max(rowHeight, bar->sizeHint().height() - margins.top() - margins.bottom());
+    }
+    for (const QToolBar* bar : m_row) {
+        bar->findChild<QToolButton*>("qt_toolbar_ext_button")->setMinimumHeight(rowHeight);
     }
 }
 

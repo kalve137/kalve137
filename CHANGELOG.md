@@ -41,6 +41,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - View cube hover reads clearly in both themes, labels included
 - View cube faces, edges and corners stand apart in both themes, with larger labels and solid gold on hover
 - Toolbars switch to smaller icons without labels on narrow windows, so every tool and Finish Sketch stay in reach
+- Finish Sketch stays visible in narrow windows, next to a clear button that shows tools that don't fit
 - Viewport lines and grid labels follow display scaling
 - Designs save in a newer file format that 0.1.0 can't open. Designs from 0.1.0 open as before
 
