@@ -278,6 +278,53 @@ TEST(Sweep, EveryKindSurvivesSaveAndLoad)
     std::filesystem::remove_all(folder);
 }
 
+TEST(Sweep, VisibilityRoundTripsWithoutDefaultsAndUnknownItems)
+{
+    using nlohmann::json;
+    ShapeStore shapes;
+    const Document doc = everyKind();
+    const std::string plain = toJson(doc, shapes);
+    EXPECT_FALSE(json::parse(plain).contains("visibility"));
+    const auto item = [](FeatureId id, bool visible) { return json{{"id", id}, {"visible", visible}}; };
+    const FeatureId usedSketch = idAt(doc, 0);
+    const FeatureId body = idAt(doc, 1);
+    const FeatureId plane = idAt(doc, 14);
+    const FeatureId axis = idAt(doc, 17);
+    const FeatureId point = idAt(doc, 18);
+    const FeatureId freeSketch = idAt(doc, 19);
+
+    json changed = json::parse(plain);
+    changed["visibility"] = {{"origin", true},
+                             {"features", json::array({item(usedSketch, true), item(plane, false), item(axis, false),
+                                                       item(point, false), item(freeSketch, false)})},
+                             {"hidden_bodies", json::array({json::array({body, 0})})}};
+    const std::string text = changed.dump(2) + "\n";
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+
+    json unknown = changed;
+    unknown["visibility"]["features"].push_back(item(999, false));
+    unknown["visibility"]["hidden_bodies"].push_back(json::array({999, 0}));
+    EXPECT_EQ(toJson(fromJson(unknown.dump(), shapes), shapes), text);
+
+    json defaults = json::parse(plain);
+    defaults["visibility"] = {{"origin", false},
+                              {"features", json::array({item(usedSketch, false), item(plane, true)})},
+                              {"hidden_bodies", json::array()}};
+    EXPECT_EQ(toJson(fromJson(defaults.dump(), shapes), shapes), plain);
+}
+
+TEST(Sweep, DamagedVisibilityFailsTheLoad)
+{
+    using nlohmann::json;
+    ShapeStore shapes;
+    json root = json::parse(toJson(everyKind(), shapes));
+    for (const char* damaged : {"true", R"({"origin": "yes"})", R"({"features": [{"id": 1}]})",
+                                R"({"features": [{"id": 1, "visible": 0}]})", R"({"hidden_bodies": [2]})"}) {
+        root["visibility"] = json::parse(damaged);
+        EXPECT_THROW(fromJson(root.dump(), shapes), std::runtime_error) << damaged;
+    }
+}
+
 TEST(Sweep, RemovingAnyFeatureKeepsTheRestSound)
 {
     const Document base = everyKind();

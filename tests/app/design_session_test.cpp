@@ -3,7 +3,10 @@
 
 #include "app/session/design_session.h"
 
+#include "app/session/design_load.h"
 #include "core/parameter_table.h"
+#include "core/serialization.h"
+#include "core/shape_store.h"
 #include "geometry/shapes.h"
 
 #include <gtest/gtest.h>
@@ -13,9 +16,14 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
+#include <nlohmann/json.hpp>
+
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace kalve137::app {
 namespace {
@@ -98,6 +106,101 @@ TEST_F(DesignSessionTest, TimelineChangesDropTheSnapshots)
                    [this](core::Document& document) { document.find(m_pin)->suppressed = true; });
     EXPECT_EQ(m_jumps, 3);
     EXPECT_EQ(m_session.snapshots().size(), 0U);
+}
+
+TEST_F(DesignSessionTest, AVisibilityChangeMarksTheDesignUnsavedWithoutAnUndoStep)
+{
+    core::FeatureId sketch = 0;
+    core::FeatureId plane = 0;
+    m_session.edit(QStringLiteral("Sketch"), [&](core::Document& document) {
+        sketch = document.add(core::SketchFeature{});
+        plane = document.add(core::PlaneFeature{});
+    });
+    movePin();
+    m_session.undo();
+    int fileStates = 0;
+    QObject::connect(&m_session, &DesignSession::fileStateChanged, [&fileStates] { ++fileStates; });
+    const std::vector<std::function<void(bool)>> changes{
+        [this](bool changed) { m_session.setOriginVisible(changed); },
+        [this, plane](bool changed) { m_session.setVisible(plane, !changed); },
+        [this, sketch](bool changed) { m_session.setVisible(sketch, !changed); },
+        [this](bool changed) { m_session.setBodyVisible({m_pin, 0}, !changed); },
+    };
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        SCOPED_TRACE(i);
+        m_session.markSaved("part.k137");
+        fileStates = 0;
+        changes[i](false);
+        EXPECT_FALSE(m_session.isDirty()) << "Setting the current state changes nothing";
+        changes[i](true);
+        EXPECT_TRUE(m_session.isDirty());
+        EXPECT_EQ(fileStates, 1);
+        changes[i](false);
+        EXPECT_TRUE(m_session.isDirty());
+        EXPECT_EQ(fileStates, 2) << "Autosave hears of every change";
+        EXPECT_EQ(m_session.undoLabel(), QStringLiteral("Sketch"));
+        EXPECT_EQ(m_session.redoLabel(), QStringLiteral("Move"));
+    }
+}
+
+TEST_F(DesignSessionTest, UndoRedoAndRestoreKeepVisibility)
+{
+    const core::Document earlier = m_session.document();
+    movePin();
+    m_session.markSaved("part.k137");
+    m_session.setOriginVisible(true);
+    m_session.setBodyVisible({m_pin, 0}, false);
+    const auto expectKept = [this](const char* step) {
+        EXPECT_TRUE(m_session.isOriginVisible()) << step;
+        EXPECT_FALSE(m_session.isBodyVisible({m_pin, 0})) << step;
+        EXPECT_TRUE(m_session.isDirty()) << step;
+    };
+    m_session.undo();
+    expectKept("undo");
+    m_session.redo();
+    expectKept("redo to the saved features");
+    m_session.edit(QStringLiteral("Restore"), [&earlier](core::Document& document) { document = earlier; });
+    expectKept("restore");
+    m_session.undo();
+    expectKept("undo of the restore");
+}
+
+TEST_F(DesignSessionTest, AnItemThatTakesAnUndoneIdStartsVisible)
+{
+    core::FeatureId first = 0;
+    core::FeatureId second = 0;
+    m_session.edit(QStringLiteral("Plane"),
+                   [&first](core::Document& document) { first = document.add(core::PlaneFeature{}); });
+    m_session.setVisible(first, false);
+    m_session.undo();
+    m_session.redo();
+    EXPECT_FALSE(m_session.isVisible(first));
+    m_session.undo();
+    m_session.edit(QStringLiteral("Plane"),
+                   [&second](core::Document& document) { second = document.add(core::PlaneFeature{}); });
+    ASSERT_EQ(second, first);
+    EXPECT_TRUE(m_session.isVisible(second));
+}
+
+TEST_F(DesignSessionTest, ADesignStartsFromItsOwnVisibility)
+{
+    core::ShapeStore shapes;
+    nlohmann::json root = nlohmann::json::parse(core::toJson(m_session.document(), shapes));
+    root["visibility"] = {{"origin", true}, {"hidden_bodies", {{m_pin, 0}}}};
+    LoadedDesign design;
+    design.document = core::fromJson(root.dump(), shapes);
+    LoadProgress progress;
+    prepareDesign(design, progress);
+
+    std::vector<std::pair<bool, bool>> shown;
+    QObject::connect(&m_session, &DesignSession::changed, [this, &shown] {
+        shown.emplace_back(m_session.isOriginVisible(), m_session.isBodyVisible({m_pin, 0}));
+    });
+    m_session.adopt(design, false);
+    EXPECT_FALSE(m_session.isDirty());
+    m_session.reset(core::Document{}, {});
+    EXPECT_FALSE(m_session.isDirty());
+    EXPECT_EQ(shown, (std::vector<std::pair<bool, bool>>{{true, false}, {false, true}}));
 }
 
 TEST(DesignSessionParameters, OneEditIsOneUndoStep)

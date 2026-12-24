@@ -35,6 +35,7 @@ void UndoStack::undo(Document& current)
     }
     Entry entry = std::move(m_undo.back());
     m_undo.pop_back();
+    entry.snapshot.visibility() = current.visibility();
     m_redo.push_back({entry.label, std::move(current)});
     current = std::move(entry.snapshot);
 }
@@ -46,6 +47,7 @@ void UndoStack::redo(Document& current)
     }
     Entry entry = std::move(m_redo.back());
     m_redo.pop_back();
+    entry.snapshot.visibility() = current.visibility();
     m_undo.push_back({entry.label, std::move(current)});
     current = std::move(entry.snapshot);
 }

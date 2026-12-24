@@ -652,6 +652,7 @@ void MainWindow::updateActions()
     m_move->setToolTip(sketching ? tr("Move: moves selected sketch geometry by typed offsets")
                                  : tr("Move (M): moves, turns or copies bodies"));
     m_measure->setEnabled(ready && !sketching && !inFeature);
+    m_showOrigin->setEnabled(ready);
     for (QAction* action : m_designActions) {
         action->setEnabled(ready);
     }
