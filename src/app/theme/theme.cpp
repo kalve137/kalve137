@@ -25,6 +25,7 @@ namespace kalve137::app::theme {
 namespace {
 
 constexpr int kWindowFrameRoom = 2 * kSpaceXxl;
+constexpr int kOverflowButtonWidth = 20;
 
 class Style : public QProxyStyle {
 public:
@@ -41,6 +42,8 @@ public:
         case PM_LayoutHorizontalSpacing:
         case PM_LayoutVerticalSpacing:
             return kSpaceM;
+        case PM_ToolBarExtensionExtent:
+            return kOverflowButtonWidth;
         default:
             return QProxyStyle::pixelMetric(metric, option, widget);
         }

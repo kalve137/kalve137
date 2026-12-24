@@ -10,6 +10,7 @@
 #include "viewer/occt_view_widget.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QDockWidget>
 #include <QGuiApplication>
 #include <QIcon>
@@ -17,10 +18,12 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QString>
+#include <QStringList>
 #include <QToolBar>
 #include <QToolButton>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -29,6 +32,8 @@ namespace {
 
 constexpr QSize kFloor{1280, 640};
 constexpr int kFirstWindowWidth = kFloor.width() - 2 * app::theme::kSpaceXxl;
+constexpr std::array kNarrowWidths{960, 640};
+constexpr int kExpandMs = 400;
 constexpr int kVisibleItems = 5;
 constexpr double kBoxPadding = 20.0;
 constexpr int kZoomOutNotches = -4;
@@ -65,14 +70,27 @@ QToolBar* bar(UiDriver& ui, const char* name)
     return ui.window().findChild<QToolBar*>(name);
 }
 
+QToolButton* overflowButton(const QToolBar& toolBar)
+{
+    return toolBar.findChild<QToolButton*>("qt_toolbar_ext_button");
+}
+
 bool overflows(const QToolBar& toolBar)
 {
-    for (const QToolButton* button : toolBar.findChildren<QToolButton*>("qt_toolbar_ext_button")) {
-        if (button->isVisible()) {
-            return true;
+    return overflowButton(toolBar)->isVisible();
+}
+
+QStringList hiddenTools(const QToolBar& toolBar)
+{
+    QStringList names;
+    for (QAction* action : toolBar.actions()) {
+        const QWidget* item = toolBar.widgetForAction(action);
+        if (!action->isSeparator() && (!item->isVisible() || !toolBar.rect().contains(item->geometry()))) {
+            const auto* button = qobject_cast<const QToolButton*>(item);
+            names << (button != nullptr ? button->text() : action->text());
         }
     }
-    return false;
+    return names;
 }
 
 bool labeled(const QToolBar& toolBar)
@@ -132,10 +150,42 @@ TEST_F(ScreenTest, FloorFitsTheWindowAndBothToolbars)
     EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
     saveInBothThemes(*ui, "first-window-sketch");
 
+    for (const int width : kNarrowWidths) {
+        SCOPED_TRACE(width);
+        ui->window().resize(width, kFloor.height());
+        ui->settle(50);
+        ASSERT_EQ(ui->window().width(), width);
+        EXPECT_TRUE(finish->isVisible());
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+        EXPECT_FALSE(overflows(*bar(*ui, "finishBar")));
+        EXPECT_FALSE(hiddenTools(*sketch).isEmpty());
+        saveInBothThemes(*ui, "narrow-sketch-" + std::to_string(width));
+
+        QToolButton* overflow = overflowButton(*sketch);
+        ASSERT_TRUE(overflow->isVisible());
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *overflow)));
+        EXPECT_EQ(overflow->height(), finish->height()) << "The overflow button does not fill its row";
+        ui->click(overflow);
+        ui->settle(kExpandMs);
+        EXPECT_EQ(hiddenTools(*sketch), QStringList()) << "Tools the overflow button does not show";
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+        saveInBothThemes(*ui, "narrow-sketch-open-" + std::to_string(width));
+        ui->click(overflow);
+        ui->settle(kExpandMs);
+        EXPECT_FALSE(hiddenTools(*sketch).isEmpty());
+    }
+
     ui->window().resize(1920, 1000);
     ui->settle(50);
     EXPECT_FALSE(overflows(*sketch));
     EXPECT_TRUE(labeled(*sketch)) << "Sketch bar kept icons only at full width";
+
+    ui->window().resize(kNarrowWidths.back(), kFloor.height());
+    ui->settle(50);
+    ui->click(finish);
+    EXPECT_FALSE(finish->isVisible());
+    EXPECT_FALSE(sketch->isVisible());
+    EXPECT_EQ(ui->state()["sketch"], 0);
 }
 
 TEST_F(ScreenTest, DialogsFitTheFloorAndTheScreen)

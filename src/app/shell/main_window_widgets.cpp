@@ -502,20 +502,21 @@ void MainWindow::createToolBars()
     m_sketchBar->addSeparator();
     m_sketchBar->addAction(m_construction);
     m_sketchBar->addSeparator();
-    m_sketchBar->addAction(m_finishSketch);
-    if (auto* button = qobject_cast<QToolButton*>(m_sketchBar->widgetForAction(m_finishSketch))) {
-        button->setObjectName("finishSketch");
-    }
-    for (QToolBar* bar : {create, m_sketchBar}) {
-        std::vector<QToolButton*> labeled;
-        for (QToolButton* button : bar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
-            if (button->toolButtonStyle() == Qt::ToolButtonTextUnderIcon && button->objectName() != "finishSketch") {
-                labeled.push_back(button);
-            }
-        }
-        new ToolBarFit(bar, std::move(labeled));
-    }
+
+    QToolBar* finish = addToolBar(tr("Finish Sketch"));
+    finish->setObjectName("finishBar");
+    finish->setMovable(false);
+    finish->setIconSize(m_sketchBar->iconSize());
+    finish->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    finish->addAction(m_finishSketch);
+    finish->widgetForAction(m_finishSketch)->setObjectName("finishSketch");
+    finish->toggleViewAction()->setVisible(false);
+    connect(m_sketchBar, &QToolBar::visibilityChanged, finish, &QToolBar::setVisible);
+
+    new ToolBarFit(this, {create});
+    new ToolBarFit(this, {m_sketchBar, finish});
     m_sketchBar->hide();
+    finish->hide();
 }
 
 void MainWindow::createDocks()
