@@ -25,7 +25,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Value fields and sketch dimensions take parameter names and expressions such as `w * 2`
 - Concentric constraints show a badge in sketches
 - On macOS, `.k137` files show Kalve 137 icon and open in it from Finder
-- Designs and autosave keep which bodies, sketches and construction items are hidden and whether Origin shows
+- Designs save element visibility state
 
 ### Changed
 
