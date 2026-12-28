@@ -45,24 +45,6 @@ constexpr int kWheelStep = 120;
 constexpr double kZoomedIn = 0.25;
 constexpr double kUnderCube = 15.0;
 
-QPointF onCube(UiDriver& ui, const camera::Vec3& normal)
-{
-    const QPointF center = ui.viewCubeRect().center();
-    const render::CubeView view = render::cubeView(ui.viewport()->camera(), {center.x(), center.y()});
-    for (const render::CubeFacet& facet : render::cubeFacets()) {
-        if (camera::distance(facet.normal, camera::normalized(normal)) < 1e-6) {
-            camera::Vec3 middle;
-            for (const camera::Vec3& corner : facet.corners) {
-                middle = middle + corner;
-            }
-            const camera::ScreenPoint at = view.at(middle / static_cast<double>(facet.corners.size()));
-            return {at.x, at.y};
-        }
-    }
-    ADD_FAILURE() << "no facet";
-    return {};
-}
-
 void openSample(UiDriver& ui)
 {
     ui.window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
@@ -273,7 +255,9 @@ TEST_F(ViewportTest, CubeClickDuringAFlyTurnsOnAndHoverWaitsForTheEnd)
     EXPECT_FALSE(isGold(top));
     ui->move(top);
     EXPECT_FALSE(isGold(top)) << "moving during the fly lights nothing";
-    ui->click(onCube(*ui, {1.0, 0.0, 0.0}));
+    const QPointF side = onCube(*ui, {1.0, 0.0, 0.0});
+    sendMouse(*canvas, QEvent::MouseButtonPress, side, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(*canvas, QEvent::MouseButtonRelease, side, Qt::LeftButton, Qt::NoButton);
     waitForCamera(commands);
     expectDirection(commands.camera(), {-1.0, 0.0, 0.0}, "second click");
     EXPECT_NEAR(commands.camera().scale(), fitted, 0.5 * fitted);

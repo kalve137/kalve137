@@ -73,6 +73,7 @@ private:
     std::optional<render::ViewCubeStyle> m_original;
 };
 
+QPointF onCube(UiDriver& ui, const camera::Vec3& normal);
 void waitForCamera(app::CameraCommands& commands);
 void expectSameMatrix(const camera::Mat4& ours, const camera::Mat4& theirs, const std::string& what);
 void expectDirection(const camera::Camera& camera, const camera::Vec3& direction, const std::string& step);

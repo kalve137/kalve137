@@ -519,17 +519,25 @@ TEST_F(SketchInputTest, CubeClickTurnsTheViewAndLeavesTheSketchAlone)
     const std::size_t points = editor->shownSketch().points().size();
     const std::size_t curves = editor->shownSketch().curves().size();
     for (const char* tool : {"Line", "Circle"}) {
-        ui->trigger("Home");
-        ui->settle();
         ui->trigger(tool);
         const QString hint = editor->hint();
-        const camera::Vec3 before = ui->viewport()->camera().direction();
         const QPointF cube = ui->viewCubeRect().center() + QPointF(0.0, -30.0);
-        ui->click(cube);
-        ui->settle();
-        EXPECT_GT(camera::distance(before, ui->viewport()->camera().direction()), 0.1) << tool;
+        for (const bool byTouch : {false, true}) {
+            ui->trigger("Home");
+            ui->settle();
+            const camera::Vec3 before = ui->viewport()->camera().direction();
+            if (byTouch) {
+                ui->tap(cube);
+            } else {
+                ui->click(cube);
+                ui->settle();
+            }
+            EXPECT_GT(camera::distance(before, ui->viewport()->camera().direction()), 0.1)
+                << tool << (byTouch ? " tap" : " click");
+        }
         ui->doubleClick(ui->viewCubeRect().center());
         ui->settle();
+        ui->tap(ui->centerOf(ui->canvas()));
         EXPECT_EQ(editor->shownSketch().points().size(), points) << tool;
         EXPECT_EQ(editor->shownSketch().curves().size(), curves) << tool;
         EXPECT_EQ(editor->hint(), hint) << tool << " got no first point";
