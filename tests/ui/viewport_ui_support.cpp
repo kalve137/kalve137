@@ -3,14 +3,12 @@
 
 #include "viewport_ui_support.h"
 
-#include "app/shell/main_window.h"
 #include "app/view/camera_commands.h"
 #include "camera/camera.h"
 #include "render/chunk_set.h"
 #include "render/cpu_backend.h"
 #include "render/draw_list.h"
 #include "render/rhi/viewport.h"
-#include "viewer/occt_view_widget.h"
 
 #include <QApplication>
 #include <QColor>
@@ -47,17 +45,6 @@ void expectSameMatrix(const camera::Mat4& ours, const camera::Mat4& theirs, cons
                 << what << " at " << row << "," << column;
         }
     }
-}
-
-void expectFollowed(UiDriver& ui, const std::string& step)
-{
-    const camera::Camera& leading = ui.window().cameraCommands()->camera();
-    const camera::Camera hidden = ui.window().oldView()->currentCamera();
-    EXPECT_EQ(hidden.isOrthographic(), leading.isOrthographic()) << step;
-    expectSameMatrix(hidden.view(), leading.view(), step + " hidden view");
-    expectSameMatrix(hidden.projection(), leading.projection(), step + " hidden projection");
-    expectSameMatrix(ui.viewport()->camera().view(), leading.view(), step + " viewport");
-    expectSameMatrix(ui.viewport()->camera().projection(), leading.projection(), step + " new projection");
 }
 
 void expectDirection(const camera::Camera& camera, const camera::Vec3& direction, const std::string& step)

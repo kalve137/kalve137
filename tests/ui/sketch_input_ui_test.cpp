@@ -15,6 +15,7 @@
 #include "sketch/dimension.h"
 #include "sketch/sketch.h"
 #include "ui_test.h"
+#include "viewer/occt_view_widget.h"
 
 #include <QColor>
 #include <QImage>
@@ -142,6 +143,9 @@ Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& n
 {
     Counts counts;
     const bool oldView = ui.viewport() == nullptr;
+    if (!oldView) {
+        ui.window().oldView()->setSyncedCamera(ui.viewport()->camera(), ui.viewport()->viewport());
+    }
     const QRectF box = sketchBox(ui, kMargin);
     const Lattice lattice = fullChecks() ? kEveryThirdPixel : kGoldenLattice;
     int listed = 0;

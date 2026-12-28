@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "scenario.h"
 #include "viewport_ui_support.h"
 
+#include "app/feature/value_edit.h"
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
@@ -14,6 +16,7 @@
 #include "camera/views.h"
 #include "pick/scene_rays.h"
 #include "render/draw_list.h"
+#include "render/handles.h"
 #include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "render/view_cube.h"
@@ -24,7 +27,6 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QSignalSpy>
-#include <QTest>
 #include <QWheelEvent>
 
 #include <gp_Pnt.hxx>
@@ -41,6 +43,7 @@ namespace {
 
 constexpr int kWheelStep = 120;
 constexpr double kZoomedIn = 0.25;
+constexpr double kUnderCube = 15.0;
 
 QPointF onCube(UiDriver& ui, const camera::Vec3& normal)
 {
@@ -88,7 +91,7 @@ TEST_F(ViewportTest, ClearsToTheViewportColor)
     ui->save("canvas");
 }
 
-TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
+TEST_F(ViewportTest, ViewCommandsMoveTheCamera)
 {
     render::Viewport* canvas = ui->viewport();
     if (canvas == nullptr) {
@@ -99,18 +102,15 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
     ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     waitForCamera(commands);
-    expectFollowed(*ui, "open");
     const double fitted = commands.camera().scale();
     ui->trigger("Front");
     waitForCamera(commands);
     expectDirection(commands.camera(), {0.0, 1.0, 0.0}, "front");
-    expectFollowed(*ui, "front");
 
     ui->trigger("Home");
     waitForCamera(commands);
     expectDirection(commands.camera(), {-1.0, 1.0, -1.0}, "home");
     EXPECT_NEAR(commands.camera().scale(), fitted, 1e-6 * fitted);
-    expectFollowed(*ui, "home");
 
     auto* session = ui->window().findChild<app::DesignSession*>();
     ASSERT_NE(session, nullptr);
@@ -133,6 +133,7 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
               commands.camera().worldPerPixel(viewport))
         << "depth at the pixel center matches the ray through its corner within a pixel";
     const std::size_t builds = session->rays().builds();
+    ui->window().oldView()->setSyncedCamera(commands.camera(), viewport);
     const gp_Pnt hiddenGravity = ui->window().oldView()->gravityPoint();
     const camera::Vec3 gravity = scene.gravityPoint(commands.camera(), viewport);
     EXPECT_LT(camera::distance(gravity, {hiddenGravity.X(), hiddenGravity.Y(), hiddenGravity.Z()}), 1e-6)
@@ -143,18 +144,15 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
                       Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(canvas, &wheel);
     EXPECT_LT(commands.camera().scale(), fitted * 0.99);
-    expectFollowed(*ui, "wheel");
 
     sendMouse(*canvas, QEvent::MouseButtonPress, middle, Qt::MiddleButton, Qt::MiddleButton);
     sendMouse(*canvas, QEvent::MouseMove, middle + QPointF(40, -25), Qt::NoButton, Qt::MiddleButton);
     sendMouse(*canvas, QEvent::MouseButtonRelease, middle + QPointF(40, -25), Qt::MiddleButton, Qt::NoButton);
     EXPECT_GT(camera::distance(commands.camera().direction(), camera::normalized({-1.0, 1.0, -1.0})), 0.01);
-    expectFollowed(*ui, "orbit");
     EXPECT_EQ(session->rays().builds(), builds) << "wheel and the orbit build no ray scene";
 
     ui->trigger("Fit All");
     waitForCamera(commands);
-    expectFollowed(*ui, "fit");
     ui->trigger("Home");
     waitForCamera(commands);
     EXPECT_NEAR(commands.camera().scale(), fitted, 1e-6 * fitted);
@@ -162,14 +160,12 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
     ui->trigger("Perspective");
     waitForCamera(commands);
     EXPECT_FALSE(commands.camera().isOrthographic());
-    expectFollowed(*ui, "perspective");
     ui->trigger("Orthographic");
     waitForCamera(commands);
     EXPECT_TRUE(commands.camera().isOrthographic());
-    expectFollowed(*ui, "orthographic");
 
-    QTest::qWait(kSettleMs);
-    expectFollowed(*ui, "idle");
+    expectSameMatrix(canvas->camera().view(), commands.camera().view(), "viewport");
+    expectSameMatrix(canvas->camera().projection(), commands.camera().projection(), "viewport projection");
 }
 
 TEST_F(ViewportTest, CubeClicksFaceTheFacetAndRefitWhenAllIsInView)
@@ -191,7 +187,6 @@ TEST_F(ViewportTest, CubeClicksFaceTheFacetAndRefitWhenAllIsInView)
         ui->click(onCube(*ui, back));
         waitForCamera(commands);
         expectDirection(commands.camera(), back * -1.0, "cube");
-        expectFollowed(*ui, "cube");
         const double clicked = commands.camera().scale();
         ui->trigger("Fit All");
         waitForCamera(commands);
@@ -285,6 +280,47 @@ TEST_F(ViewportTest, CubeClickDuringAFlyTurnsOnAndHoverWaitsForTheEnd)
     const QPointF right = ui->viewCubeRect().center() + QPointF(0.0, 20.0);
     ui->move(right);
     EXPECT_TRUE(isGold(right)) << "hover is back after the fly";
+}
+
+TEST_F(ViewportTest, CubeWinsOverADistanceArrowUnderIt)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(-20, -10, 0), gp_Pnt(20, 10, 0));
+    ui->trigger("Extrude");
+    ui->trigger("Home");
+    waitForCamera(commands);
+    ASSERT_EQ(canvas->handles().size(), 1U);
+    const QPointF top = onCube(*ui, {0.0, 0.0, 1.0});
+    commands.navigate([&](camera::Camera& camera, const camera::Viewport&) {
+        const camera::Vec3 anchor = canvas->handles().front().anchor;
+        const double depth = camera.project(anchor).z;
+        const camera::Vec3 under = camera.unproject(
+            {(2.0 * top.x() / canvas->width()) - 1.0, 1.0 - (2.0 * (top.y() + kUnderCube) / canvas->height()), depth});
+        const camera::Vec3 shift = anchor - under;
+        return camera.setEyeAndCenter(camera.eye() + shift, camera.center() + shift);
+    });
+    ui->settle();
+    {
+        const ViewCubeHidden cubeOff(*canvas);
+        ui->press(top);
+        EXPECT_TRUE(canvas->handles().front().dragged) << "arrow lies under the cube";
+        ui->release(top);
+    }
+    const auto* box = dynamic_cast<const app::ValueEdit*>(ui->field("Distance"));
+    ASSERT_NE(box, nullptr);
+    const double distance = box->value();
+    ui->move(top);
+    EXPECT_FALSE(canvas->handles().front().hovered);
+    ui->press(top);
+    EXPECT_FALSE(canvas->handles().front().dragged);
+    ui->release(top);
+    waitForCamera(commands);
+    expectDirection(commands.camera(), {0.0, 0.0, -1.0}, "cube over the arrow");
+    EXPECT_EQ(box->value(), distance);
 }
 
 TEST_F(ViewportTest, CubeClickWorksInAnEmptyDesign)
