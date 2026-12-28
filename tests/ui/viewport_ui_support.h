@@ -75,7 +75,6 @@ private:
 
 void waitForCamera(app::CameraCommands& commands);
 void expectSameMatrix(const camera::Mat4& ours, const camera::Mat4& theirs, const std::string& what);
-void expectFollowed(UiDriver& ui, const std::string& step);
 void expectDirection(const camera::Camera& camera, const camera::Vec3& direction, const std::string& step);
 void sendMouse(render::Viewport& canvas, QEvent::Type type, QPointF pos, Qt::MouseButton button,
                Qt::MouseButtons buttons);

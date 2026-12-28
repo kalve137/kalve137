@@ -36,7 +36,7 @@ CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* v
     if (m_viewport == nullptr) {
         return;
     }
-    m_camera = m_view->currentCamera();
+    camera::homeView(m_camera);
     m_animation = new QVariantAnimation(this);
     m_animation->setStartValue(0.0);
     m_animation->setEndValue(1.0);
@@ -151,7 +151,10 @@ void CameraCommands::restoreSavedView()
 
 void CameraCommands::dropSavedView()
 {
-    m_view->dropSavedView();
+    if (m_viewport == nullptr) {
+        m_view->dropSavedView();
+        return;
+    }
     m_savedView.reset();
 }
 
@@ -362,7 +365,6 @@ void CameraCommands::show(camera::Camera camera)
     }
     camera.fitDepth(sceneBounds());
     m_camera = camera;
-    m_view->setSyncedCamera(m_camera, size);
     m_viewport->setCamera(m_camera);
 }
 
