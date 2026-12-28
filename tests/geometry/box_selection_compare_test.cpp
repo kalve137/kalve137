@@ -110,7 +110,7 @@ TEST(BoxSelectionCompare, DisplayMeshKeepsTheVisibleCounts)
         {"front", gp_Dir(0.0, -1.0, 0.0)}, {"top", gp_Dir(0.0, 0.0, 1.0)}, {"iso", gp_Dir(1.0, -1.0, 1.0)}};
     std::istringstream files(list);
     for (std::string file; std::getline(files, file, ';');) {
-        const std::vector<StepPart> parts = readStepParts(file);
+        const std::vector<StepPart> parts = readStep(file).parts;
         const std::vector<TopoDS_Shape> drawn = copies(parts);
         const Handle(Prs3d_Drawer) drawer = new Prs3d_Drawer();
         for (const TopoDS_Shape& shape : drawn) {

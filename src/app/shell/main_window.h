@@ -156,6 +156,8 @@ private:
     void setProject(std::optional<core::Project> project);
     void updateRecentProjects();
     void importStep();
+    void showSkippedSurfaces(int count);
+    void hideSkippedSurfaces();
     void exportStep();
     void exportStl();
     std::filesystem::path exportPath(const QString& extension, const QString& filter);
@@ -228,6 +230,8 @@ private:
     QProgressBar* m_openProgress = nullptr;
     QToolButton* m_openCancel = nullptr;
     QTimer* m_openPoll = nullptr;
+    QLabel* m_skippedSurfaces = nullptr;
+    QToolButton* m_skippedDismiss = nullptr;
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
 

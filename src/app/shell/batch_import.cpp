@@ -86,6 +86,7 @@ constexpr std::array kColumns{
     "max_x",
     "max_y",
     "max_z",
+    "skipped_surfaces",
 };
 
 struct Counts {
@@ -274,8 +275,10 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
     try {
         QElapsedTimer timer;
         timer.start();
-        std::vector<geometry::StepPart> parts = geometry::readStepParts(step);
+        geometry::StepContent content = geometry::readStep(step);
+        std::vector<geometry::StepPart>& parts = content.parts;
         result["read_ms"] = timer.restart();
+        result["skipped_surfaces"] = content.skippedSurfaces;
         result["parts"] = static_cast<int>(parts.size());
         result["components"] = componentCount(parts);
         result["colored"] = static_cast<int>(std::ranges::count_if(
@@ -331,7 +334,7 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
         result["export_kb"] = kilobytesOf(exported);
 
         stage = QStringLiteral("roundtrip");
-        const std::vector<geometry::StepPart> readBack = geometry::readStepParts(exported);
+        const std::vector<geometry::StepPart> readBack = geometry::readStep(exported).parts;
         result["roundtrip_ms"] = timer.restart();
         const Counts back = countOf(shapesOf(readBack));
         result["roundtrip_solids"] = back.solids;

@@ -386,6 +386,7 @@ void MainWindow::newDesign()
     }
     cancelOpening();
     leaveModes();
+    hideSkippedSurfaces();
     m_session->reset(core::Document{}, {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
@@ -518,6 +519,7 @@ void MainWindow::adoptOpened(const std::shared_ptr<LoadedDesign>& design)
     opening.adopted = true;
     showOpeningState();
     leaveModes();
+    hideSkippedSurfaces();
     opening.adopt(*design);
     const bool stepping = m_scene->isShowingBodies();
     m_cameraCommands->home(CameraCommands::Move::Jump, stepping ? design->bounds : Bnd_Box());
@@ -636,6 +638,7 @@ void MainWindow::openSample()
         return;
     }
     leaveModes();
+    hideSkippedSurfaces();
     m_session->reset(std::move(document), {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
@@ -801,6 +804,7 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
         m_cameraCommands->fit(CameraCommands::Move::Jump);
     }
     statusBar()->showMessage(tr("Imported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
+    showSkippedSurfaces(imported.skippedSurfaces);
     const auto logFirstFrame = [timer, file = path.filename().string()] {
         K137_INFO(Io, "Imported {}: {} ms on the UI thread until the first frame", file, timer.elapsed());
     };
@@ -809,6 +813,27 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
     } else {
         connect(m_view, &viewer::OcctViewWidget::rendered, this, logFirstFrame, Qt::SingleShotConnection);
     }
+}
+
+void MainWindow::showSkippedSurfaces(int count)
+{
+    hideSkippedSurfaces();
+    if (count == 0) {
+        return;
+    }
+    m_skippedSurfaces->setText(count == 1
+                                   ? tr("1 surface piece was skipped. Kalve 137 imports solids only.")
+                                   : tr("%1 surface pieces were skipped. Kalve 137 imports solids only.").arg(count));
+    statusBar()->addPermanentWidget(m_skippedSurfaces);
+    statusBar()->addPermanentWidget(m_skippedDismiss);
+    m_skippedSurfaces->show();
+    m_skippedDismiss->show();
+}
+
+void MainWindow::hideSkippedSurfaces()
+{
+    statusBar()->removeWidget(m_skippedSurfaces);
+    statusBar()->removeWidget(m_skippedDismiss);
 }
 
 void MainWindow::exportStep()

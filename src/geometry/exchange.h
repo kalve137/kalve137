@@ -24,6 +24,11 @@ struct StepPart {
     std::vector<std::string> path;
 };
 
+struct StepContent {
+    std::vector<StepPart> parts;
+    int skippedSurfaces = 0;
+};
+
 void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& path,
                const std::string& application = "Kalve 137");
 void writeStl(const std::vector<TopoDS_Shape>& shapes, const std::filesystem::path& path);
@@ -34,7 +39,9 @@ struct ImportCanceled : std::runtime_error {
     ImportCanceled() : std::runtime_error("The import was canceled") {}
 };
 
-std::vector<StepPart> readStepParts(const std::filesystem::path& path, const ProgressCallback& progress = {});
+int surfacesOutsideSolids(const TopoDS_Shape& shape);
+
+StepContent readStep(const std::filesystem::path& path, const ProgressCallback& progress = {});
 
 std::string toBrep(const TopoDS_Shape& shape);
 TopoDS_Shape fromBrep(const std::string& text);

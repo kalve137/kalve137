@@ -11,18 +11,25 @@
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
 #include "app/shell/startup_options.h"
+#include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
+#include "geometry/exchange.h"
+#include "geometry/shapes.h"
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
 #include <AIS_InteractiveContext.hxx>
 #include <NCollection_List.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Shape.hxx>
 
 #include <QAbstractButton>
 #include <QAction>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileOpenEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -59,6 +66,9 @@ constexpr QSize kStartupWindowSize{1000, 700};
 constexpr int kStartupOpenMs = 20000;
 
 constexpr int kLateResultMs = 200;
+constexpr int kStatusTimeoutMs = 10000;
+constexpr int kNarrowWindowWidth = 640;
+constexpr double kBoxSide = 20.0;
 constexpr auto kHoldPoll = std::chrono::milliseconds(1);
 constexpr auto kOutliveWindow = std::chrono::milliseconds(500);
 
@@ -77,6 +87,12 @@ QToolButton* openCancel(app::MainWindow& window)
         }
     }
     return nullptr;
+}
+
+QString skippedNotice(const app::MainWindow& window)
+{
+    const auto* notice = window.findChild<QLabel*>("skippedSurfaces");
+    return notice != nullptr && notice->isVisible() ? notice->text() : QString();
 }
 
 std::set<std::string> enabledActions(const app::MainWindow& window)
@@ -229,7 +245,86 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
     EXPECT_LE(pendingAnswers(), 1U);
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The file holds solids only";
     ui->save("imported");
+}
+
+TEST_F(FilesTest, ImportSaysHowManySurfacesItSkippedUntilDismissed)
+{
+    const TopoDS_Shape box = geometry::makeBox(kBoxSide, kBoxSide, kBoxSide);
+    const auto apart = [](TopAbs_ShapeEnum kind) {
+        return TopExp_Explorer(geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), kind).Current();
+    };
+    const TopoDS_Shape skin = apart(TopAbs_SHELL);
+    const TopoDS_Shape patch = apart(TopAbs_FACE);
+    const auto choose = [this](const std::vector<geometry::StepPart>& parts) {
+        const std::filesystem::path step = scratch() / "mixed.step";
+        geometry::writeStep(parts, step);
+        answerFile(step);
+    };
+    const auto importParts = [this, choose](const std::vector<geometry::StepPart>& parts) {
+        choose(parts);
+        ui->trigger("Import STEP...");
+        ui->settle(kLateResultMs);
+    };
+    const QStatusBar& bar = *ui->window().statusBar();
+
+    importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}, {"Patch", patch, std::nullopt}});
+    ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    const QString two = QStringLiteral("2 surface pieces were skipped. Kalve 137 imports solids only.");
+    EXPECT_EQ(skippedNotice(ui->window()), two);
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Imported mixed.step"));
+    ASSERT_TRUE(QTest::qWaitFor([&bar] { return bar.currentMessage().isEmpty(); }, kStatusTimeoutMs));
+    EXPECT_EQ(skippedNotice(ui->window()), two) << "The notice went with the status message";
+
+    const QSize wide = ui->window().size();
+    for (const app::theme::Scheme scheme : {app::theme::Scheme::Dark, app::theme::Scheme::Light}) {
+        app::theme::setScheme(scheme);
+        const std::string theme = scheme == app::theme::Scheme::Dark ? "dark" : "light";
+        ui->save(theme + " skipped surfaces");
+        ui->window().resize(kNarrowWindowWidth, wide.height());
+        ui->settle(kLateResultMs);
+        ASSERT_EQ(ui->window().width(), kNarrowWindowWidth);
+        for (const char* name : {"skippedSurfaces", "skippedDismiss"}) {
+            const auto* part = bar.findChild<QWidget*>(name);
+            EXPECT_TRUE(bar.rect().contains(part->geometry())) << name << " leaves a narrow window";
+            EXPECT_GE(part->width(), part->sizeHint().width()) << name << " is cut off in a narrow window";
+        }
+        ui->save(theme + " skipped surfaces narrow");
+        ui->window().resize(wide);
+        ui->settle(kLateResultMs);
+    }
+    app::theme::setScheme(app::theme::Scheme::Dark);
+
+    ui->click(bar.findChild<QToolButton*>("skippedDismiss"));
+    EXPECT_EQ(skippedNotice(ui->window()), QString());
+
+    importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}});
+    EXPECT_EQ(skippedNotice(ui->window()),
+              QStringLiteral("1 surface piece was skipped. Kalve 137 imports solids only."));
+    importParts({{"Box", box, std::nullopt}});
+    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The last import skipped nothing";
+
+    importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}});
+    EXPECT_NE(skippedNotice(ui->window()), QString());
+    ui->session().markSaved({});
+    ui->trigger("New Design");
+    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The notice outlived its design";
+
+    allowProblem("Import Failed");
+    choose({{"Skin", skin, std::nullopt}});
+    QString refusal;
+    answerDialog([&refusal](QWidget& widget) {
+        if (const auto* message = qobject_cast<QMessageBox*>(&widget)) {
+            refusal = message->text();
+        }
+        widget.close();
+    });
+    ui->trigger("Import STEP...");
+    EXPECT_EQ(refusal, QStringLiteral("The STEP file holds only surfaces. Kalve 137 imports solids only."));
+    EXPECT_TRUE(ui->document().features().empty());
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_EQ(skippedNotice(ui->window()), QString());
 }
 
 TEST_F(FilesTest, EveryWayToStartADesignLeavesOriginBehind)
