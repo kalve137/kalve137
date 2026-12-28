@@ -149,6 +149,14 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_openCancel->setToolTip(tr("Stop opening and keep the current design (Esc)"));
     m_openCancel->hide();
     connect(m_openCancel, &QToolButton::clicked, this, &MainWindow::cancelOpening);
+    m_skippedSurfaces = new QLabel(this);
+    m_skippedSurfaces->setObjectName(QStringLiteral("skippedSurfaces"));
+    m_skippedSurfaces->hide();
+    m_skippedDismiss = new QToolButton(this);
+    m_skippedDismiss->setObjectName(QStringLiteral("skippedDismiss"));
+    m_skippedDismiss->setText(tr("Dismiss"));
+    m_skippedDismiss->hide();
+    connect(m_skippedDismiss, &QToolButton::clicked, this, &MainWindow::hideSkippedSurfaces);
     m_openPoll = new QTimer(this);
     m_openPoll->setInterval(kOpenPollMs);
     connect(m_openPoll, &QTimer::timeout, this,

@@ -250,6 +250,7 @@ set(viewport_tests
     ScreenTest.LongSelectionKeepsPanelButtonsInView
     ScreenTest.HalfScreenWindowStaysWithinTheScreenHeight
     FilesTest.SavesReopensExportsAndImports
+    FilesTest.ImportSaysHowManySurfacesItSkippedUntilDismissed
     FilesTest.OpenSampleOpensAnUntitledCopyOfTheDodecahedron
     FilesTest.AFileOpenEvent*
     FilesTest.ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn

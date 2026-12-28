@@ -22,9 +22,11 @@
 #include <TDF_Label.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_CompSolid.hxx>
 #include <TopoDS_Compound.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
@@ -335,7 +337,7 @@ TEST(Exchange, ReadsBackWrittenStep)
                {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt}},
               folder / "two.step");
 
-    const std::vector<StepPart> parts = readStepParts(folder / "two.step");
+    const std::vector<StepPart> parts = readStep(folder / "two.step").parts;
     ASSERT_EQ(parts.size(), 2u);
     EXPECT_EQ(parts[0].name, "Bracket \xC3\xA9");
     EXPECT_NEAR(volume(parts[0].shape), 6000.0, 1e-3);
@@ -346,7 +348,7 @@ TEST(Exchange, ReadsBackWrittenStep)
     EXPECT_EQ(parts[1].name, "Pin");
     EXPECT_NEAR(volume(parts[1].shape), std::numbers::pi * 250.0, 1e-3);
     EXPECT_FALSE(parts[1].color);
-    EXPECT_THROW(readStepParts(folder / "missing.step"), std::runtime_error);
+    EXPECT_THROW(readStep(folder / "missing.step"), std::runtime_error);
     std::filesystem::remove_all(folder);
 }
 
@@ -361,7 +363,7 @@ TEST(Exchange, StepKeepsAssemblyPaths)
                {"Loose", makeCylinder(gp_Pnt(0.0, 50.0, 0.0), 2.0, 10.0), std::nullopt, {}, {}}},
               folder / "rig.step");
 
-    const std::vector<StepPart> parts = readStepParts(folder / "rig.step");
+    const std::vector<StepPart> parts = readStep(folder / "rig.step").parts;
     ASSERT_EQ(parts.size(), 3u);
     const auto find = [&](const std::string& name) { return std::ranges::find(parts, name, &StepPart::name); };
     ASSERT_NE(find("Base"), parts.end());
@@ -409,7 +411,7 @@ TEST(Exchange, StepProductWithSeveralBodiesBecomesAFolderOfNamedBodies)
     writeOneProduct(folder / "supply.step", "Supply",
                     {{"Body1", makeBox(10.0, 10.0, 10.0)}, {"Body2", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0)}});
 
-    const std::vector<StepPart> parts = readStepParts(folder / "supply.step");
+    const std::vector<StepPart> parts = readStep(folder / "supply.step").parts;
     ASSERT_EQ(parts.size(), 2u);
     const auto find = [&](const std::string& name) { return std::ranges::find(parts, name, &StepPart::name); };
     ASSERT_NE(find("Body1"), parts.end());
@@ -427,7 +429,7 @@ TEST(Exchange, StepBodiesWithoutNamesAreNumberedAfterTheirProduct)
     writeOneProduct(folder / "front.step", "Front",
                     {{"", makeBox(10.0, 10.0, 10.0)}, {"", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0)}});
 
-    const std::vector<StepPart> parts = readStepParts(folder / "front.step");
+    const std::vector<StepPart> parts = readStep(folder / "front.step").parts;
     ASSERT_EQ(parts.size(), 2u);
     EXPECT_EQ(parts[0].name, "Front 1");
     EXPECT_EQ(parts[1].name, "Front 2");
@@ -441,10 +443,135 @@ TEST(Exchange, StepProductWithOneBodyKeepsItsName)
     std::filesystem::create_directories(folder);
     writeOneProduct(folder / "pin.step", "Pin", {{"Body1", makeCylinder(gp_Pnt(0.0, 0.0, 0.0), 5.0, 10.0)}});
 
-    const std::vector<StepPart> parts = readStepParts(folder / "pin.step");
+    const std::vector<StepPart> parts = readStep(folder / "pin.step").parts;
     ASSERT_EQ(parts.size(), 1u);
     EXPECT_EQ(parts[0].name, "Pin");
     EXPECT_TRUE(parts[0].path.empty());
+    std::filesystem::remove_all(folder);
+}
+
+int skippedInOneProduct(const std::vector<TopoDS_Shape>& shapes)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-surfaces";
+    std::filesystem::create_directories(folder);
+    std::vector<std::pair<std::string, TopoDS_Shape>> bodies;
+    bodies.reserve(shapes.size());
+    for (const TopoDS_Shape& shape : shapes) {
+        bodies.emplace_back("", shape);
+    }
+    writeOneProduct(folder / "mixed.step", "Mixed", bodies);
+    const StepContent content = readStep(folder / "mixed.step");
+    EXPECT_EQ(content.parts.size(), 1u);
+    EXPECT_NEAR(volume(content.parts.front().shape), 1000.0, 1e-3);
+    std::filesystem::remove_all(folder);
+    return content.skippedSurfaces;
+}
+
+TopoDS_Shape firstOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind)
+{
+    return TopExp_Explorer(shape, kind).Current();
+}
+
+TopLoc_Location shifted(double x)
+{
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(x, 0.0, 0.0));
+    return {move};
+}
+
+TEST(Exchange, StepCountsSurfacesOutsideSolids)
+{
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Moved(shifted(20.0));
+    const TopoDS_Shape patch = firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_FACE).Moved(shifted(40.0));
+    const TopoDS_Shape wire = firstOf(makeBox(2.0, 2.0, 2.0), TopAbs_EDGE).Moved(shifted(60.0));
+
+    EXPECT_EQ(skippedInOneProduct({box}), 0);
+    EXPECT_EQ(skippedInOneProduct({box, wire}), 0) << "an edge is no surface";
+    EXPECT_EQ(skippedInOneProduct({box, skin}), 1) << "the faces of a shell count with it";
+    EXPECT_EQ(skippedInOneProduct({box, patch}), 1);
+    EXPECT_EQ(skippedInOneProduct({box, skin, patch}), 2);
+    EXPECT_EQ(skippedInOneProduct({box, skin, skin.Moved(shifted(30.0))}), 2) << "one shell in two places";
+}
+
+TEST(Exchange, SharedSurfacesCountOnceInOneShape)
+{
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const auto count = [](const std::vector<TopoDS_Shape>& shapes) {
+        BRep_Builder builder;
+        TopoDS_Compound all;
+        builder.MakeCompound(all);
+        for (const TopoDS_Shape& shape : shapes) {
+            builder.Add(all, shape);
+        }
+        return surfacesOutsideSolids(all);
+    };
+    EXPECT_EQ(surfacesOutsideSolids(box), 0);
+    EXPECT_EQ(surfacesOutsideSolids(skin), 1);
+    EXPECT_EQ(count({skin, skin}), 1);
+    EXPECT_EQ(count({skin, skin.Reversed()}), 1);
+    EXPECT_EQ(count({skin, skin.Moved(shifted(20.0))}), 2);
+    EXPECT_EQ(count({skin, firstOf(skin, TopAbs_FACE)}), 1);
+    EXPECT_EQ(count({box, firstOf(box, TopAbs_SHELL)}), 0);
+    EXPECT_EQ(count({box, firstOf(box, TopAbs_FACE)}), 0);
+}
+
+TEST(Exchange, StepCountsSurfacesOncePerPlacedPart)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-placed-surfaces";
+    std::filesystem::create_directories(folder);
+    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const std::vector<std::string> rig{"Rig"};
+    const std::vector<std::string> arm{"Rig", "Arm"};
+    writeStep({{"Base", makeBox(10.0, 10.0, 10.0), std::nullopt, {}, rig},
+               {"Skin", skin.Moved(shifted(20.0)), std::nullopt, {}, rig},
+               {"Skin", skin.Moved(shifted(40.0)), std::nullopt, {}, arm}},
+              folder / "rig.step");
+
+    const StepContent content = readStep(folder / "rig.step");
+    ASSERT_EQ(content.parts.size(), 1u);
+    EXPECT_EQ(content.parts[0].name, "Base");
+    EXPECT_EQ(content.parts[0].path, rig);
+    EXPECT_EQ(content.skippedSurfaces, 2);
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, StepCompSolidLeavesNoSurfacesBehind)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-compsolid";
+    std::filesystem::create_directories(folder);
+    BRep_Builder builder;
+    TopoDS_CompSolid pair;
+    builder.MakeCompSolid(pair);
+    builder.Add(pair, makeBox(10.0, 10.0, 10.0));
+    builder.Add(pair, makeBox(10.0, 10.0, 10.0).Moved(shifted(10.0)));
+    writeStep({{"Pair", pair, std::nullopt}}, folder / "pair.step");
+
+    const StepContent content = readStep(folder / "pair.step");
+    EXPECT_EQ(content.parts.size(), 2u);
+    EXPECT_EQ(content.skippedSurfaces, 0);
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, StepWithoutSolidsSaysWhetherItHoldsSurfaces)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-no-solids";
+    std::filesystem::create_directories(folder);
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    const auto refusal = [&](TopAbs_ShapeEnum kind) {
+        writeStep({{"Loose", firstOf(box, kind), std::nullopt}}, folder / "loose.step");
+        try {
+            readStep(folder / "loose.step");
+        } catch (const std::runtime_error& error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    const std::string surfaces = "The STEP file holds only surfaces. Kalve 137 imports solids only.";
+    EXPECT_EQ(refusal(TopAbs_SHELL), surfaces);
+    EXPECT_EQ(refusal(TopAbs_FACE), surfaces);
+    EXPECT_EQ(refusal(TopAbs_EDGE), "The STEP file holds no solids");
     std::filesystem::remove_all(folder);
 }
 
@@ -478,7 +605,7 @@ TEST(Exchange, StepReadReportsProgressAndCancels)
 
     double last = -1.0;
     bool increasing = true;
-    readStepParts(folder / "box.step", [&](double done) {
+    readStep(folder / "box.step", [&](double done) {
         increasing = increasing && done >= last;
         last = done;
         return true;
@@ -487,7 +614,7 @@ TEST(Exchange, StepReadReportsProgressAndCancels)
     EXPECT_GE(last, 0.0);
     EXPECT_LE(last, 1.0);
 
-    EXPECT_THROW(readStepParts(folder / "box.step", [](double) { return false; }), ImportCanceled);
+    EXPECT_THROW(readStep(folder / "box.step", [](double) { return false; }), ImportCanceled);
     std::filesystem::remove_all(folder);
 }
 
@@ -609,7 +736,7 @@ TEST(Exchange, StepRoundTripsFaceColors)
     colors.set(*top, blue);
     writeStep({{"Plate", box, body, colors}}, folder / "plate.step");
 
-    const std::vector<StepPart> parts = readStepParts(folder / "plate.step");
+    const std::vector<StepPart> parts = readStep(folder / "plate.step").parts;
     ASSERT_EQ(parts.size(), 1u);
     ASSERT_EQ(parts[0].faceColors.size(), 1u);
     const std::optional<TopoDS_Face> readTop = findFace(parts[0].shape, gp_Pnt(5.0, 10.0, 30.0), 1e-3);
@@ -636,7 +763,7 @@ TEST(Exchange, StepKeepsFaceColorsOfPartsInAssemblies)
     colors.set(*top, blue);
     writeStep({{"Plate", box, std::nullopt, colors, {"Rig"}}}, folder / "rig.step");
 
-    const std::vector<StepPart> parts = readStepParts(folder / "rig.step");
+    const std::vector<StepPart> parts = readStep(folder / "rig.step").parts;
     ASSERT_EQ(parts.size(), 1u);
     EXPECT_EQ(parts[0].path, std::vector<std::string>{"Rig"});
     const std::optional<TopoDS_Face> readTop = findFace(parts[0].shape, gp_Pnt(55.0, 5.0, 10.0), 1e-3);

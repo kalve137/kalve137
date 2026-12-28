@@ -35,8 +35,8 @@ core::ImportFeature importFeature(const std::filesystem::path& path, std::vector
 ImportedStep readStepForImport(const std::filesystem::path& path, const geometry::ProgressCallback& progress)
 {
     const auto report = [&](double done) { return !progress || progress(done); };
-    ImportedStep imported{.parts =
-                              geometry::readStepParts(path, [&](double done) { return report(done * kReadShare); })};
+    geometry::StepContent content = geometry::readStep(path, [&](double done) { return report(done * kReadShare); });
+    ImportedStep imported{.parts = std::move(content.parts), .meshes = {}, .skippedSurfaces = content.skippedSurfaces};
     const std::size_t count = imported.parts.size();
     for (std::size_t i = 0; i < count; ++i) {
         if (!report(kReadShare + (1.0 - kReadShare) * static_cast<double>(i) / static_cast<double>(count))) {

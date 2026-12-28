@@ -15,6 +15,8 @@
 #include <QJsonObject>
 
 #include <BRepTools.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
 #include <gp_Pnt.hxx>
 
 #include <algorithm>
@@ -95,7 +97,8 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     const std::vector<std::string> rig{"Rig"};
     kalve137::geometry::writeStep(
         {{"Base", makeBox(10.0, 10.0, 10.0), kalve137::geometry::Color{1.0, 0.0, 0.0}, {}, rig},
-         {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt, {}, rig}},
+         {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt, {}, rig},
+         {"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Current(), std::nullopt, {}, rig}},
         folder / "rig.step");
 
     EXPECT_EQ(kalve137::app::runImportOne(folder / "rig.step", folder / "work"), 0);
@@ -104,6 +107,7 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     EXPECT_EQ(result.value("parts").toInt(), 2);
     EXPECT_EQ(result.value("solids").toInt(), 2);
     EXPECT_EQ(result.value("faces").toInt(), 9);
+    EXPECT_EQ(result.value("skipped_surfaces").toInt(-1), 1);
     EXPECT_EQ(result.value("components").toInt(), 1);
     EXPECT_EQ(result.value("colored").toInt(), 1);
     EXPECT_EQ(result.value("failed").toInt(), 0);

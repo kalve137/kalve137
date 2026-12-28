@@ -146,7 +146,7 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
         try {
             geometry::writeStep(model.stepParts(), step, std::string("Kalve 137 ") + KALVE137_VERSION);
             geometry::writeStl(model.shapes(), stl);
-            const std::size_t readBack = geometry::readStepParts(step).size();
+            const std::size_t readBack = geometry::readStep(step).parts.size();
             report.check(readBack == model.bodies.size(), std::format("STEP export read back {} bodies", readBack));
             report.check(std::filesystem::file_size(stl, error) > 0, "STL export");
         } catch (const std::exception& failure) {

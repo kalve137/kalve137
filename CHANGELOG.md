@@ -64,6 +64,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Marking menu list sits lower and skips disabled and duplicate recent commands
 - Clicking a dimension label edits it without moving mouse first
 - Autosave no longer risks a damaged recovery file when shapes change while it writes
+- STEP import says how many surface pieces it skipped, and a file with only surfaces says so
 
 ## [0.1.0] - 2026-11-11
 

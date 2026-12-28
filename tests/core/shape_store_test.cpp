@@ -208,7 +208,7 @@ TEST_F(ShapeStoreTest, LargeImportSave)
 
     Clock::time_point start = Clock::now();
     Document doc;
-    doc.add(ImportFeature{"bench.step", geometry::readStepParts(step)});
+    doc.add(ImportFeature{"bench.step", geometry::readStep(step).parts});
     const std::size_t parts = std::get<ImportFeature>(doc.features().front().data).parts.size();
     std::cout << "read " << parts << " parts in " << seconds(start) << " s\n";
 
