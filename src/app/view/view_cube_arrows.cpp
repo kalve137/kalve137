@@ -27,9 +27,6 @@ constexpr double kHeadLength = 9.0;
 constexpr double kHeadHalfWidth = 6.0;
 constexpr int kHoverLighterPercent = 125;
 
-constexpr int kStepHitSize = theme::kRowIconSize + theme::kSpaceS;
-constexpr int kArrowDistance = theme::kSpaceXl + theme::kSpaceXs;
-
 constexpr double kRollSquarePerHalfSize = 1.65;
 constexpr double kRollCornerPerHalfSize = 0.8;
 constexpr double kRollLengthPerHalfSize = 0.8;
@@ -37,8 +34,6 @@ constexpr double kRollHalfGap = 5.0;
 constexpr double kRollSampleStep = 1.0;
 constexpr double kRollStrokeWidth = 3.0;
 constexpr double kRollHitWidth = 12.0;
-
-constexpr int kHoverMargin = 40;
 
 QPointF onRoundedSquare(double halfSize, double cornerRadius, double distance)
 {
@@ -96,7 +91,7 @@ class StepArrow : public ArrowButton {
 public:
     StepArrow(QPointF pointing, QWidget* parent) : ArrowButton(parent)
     {
-        setFixedSize(kStepHitSize, kStepHitSize);
+        setFixedSize(kArrowHitSize, kArrowHitSize);
         const QPointF center = QRectF(rect()).center();
         setShape(arrowHead(center + pointing * (kHeadLength / 2), pointing));
     }
@@ -235,7 +230,8 @@ bool ViewCubeArrows::wanted() const
         return false;
     }
     const QPoint pointer = m_view->mapFromGlobal(QCursor::pos());
-    const QRectF zone = m_view->viewCubeRect().adjusted(-kHoverMargin, -kHoverMargin, kHoverMargin, kHoverMargin);
+    const QRectF zone =
+        m_view->viewCubeRect().adjusted(-kArrowHoverMargin, -kArrowHoverMargin, kArrowHoverMargin, kArrowHoverMargin);
     return m_view->rect().contains(pointer) && zone.contains(pointer);
 }
 

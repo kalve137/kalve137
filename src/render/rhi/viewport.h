@@ -15,14 +15,17 @@
 #include "render/pick_id.h"
 #include "render/sketches.h"
 #include "render/style.h"
+#include "render/view_cube.h"
 #include "snapshot/body.h"
 #include "snapshot/sketch.h"
 
 #include <QPointF>
 #include <QRect>
+#include <QRectF>
 #include <QRhiWidget>
 #include <QString>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -119,6 +122,11 @@ public:
     const std::vector<OutlineItem>& outlines() const { return m_outlines; }
     void setPreviewEdges(std::vector<OutlineItem> edges);
     const std::vector<OutlineItem>& previewEdges() const { return m_previewEdges; }
+    void setViewCube(const std::optional<ViewCubeStyle>& style);
+    const std::optional<ViewCubeStyle>& viewCube() const { return m_cubeStyle; }
+    void setNavBarArea(const QRectF& area);
+    QRectF viewCubeRect() const;
+    ViewCubeDraw viewCubeDraw() const;
     void setTextFamily(const QString& family);
     void setHighlight(Highlight highlight);
     void setHover(std::set<PickedItem> hovered, std::set<PickedItem> hoveredOutline,
@@ -188,6 +196,8 @@ private:
     void refreshAnnotations();
     void refreshHandles();
     void refreshActiveSketch();
+    void refreshViewCube();
+    bool hoverViewCube(std::optional<QPointF> pointer);
     void record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target);
     bool ensureIdTargets(QSize size);
     QRhiTexture* resolvedTexture() const;
@@ -232,6 +242,12 @@ private:
     MeasureItems m_measure;
     std::vector<OutlineItem> m_outlines;
     std::vector<OutlineItem> m_previewEdges;
+    std::optional<ViewCubeStyle> m_cubeStyle;
+    std::optional<ScreenBox> m_navBar;
+    std::optional<QPointF> m_cubePointer;
+    std::optional<std::size_t> m_cubeHovered;
+    ViewCubeGeometry m_cubeGeometry;
+    std::uint64_t m_cubeRevision = 0;
     QString m_textFamily = QStringLiteral("Roboto");
     ChunkSet m_chunks;
     std::optional<snapshot::Scene> m_pickScene;
@@ -250,6 +266,7 @@ private:
     bool m_ready = false;
     bool m_failed = false;
     bool m_leftCaptured = false;
+    bool m_overCube = false;
 };
 
 } // namespace kalve137::render

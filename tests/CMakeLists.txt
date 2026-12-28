@@ -217,6 +217,7 @@ set(viewport_tests
     HarnessTest.RendersTheWindowOffScreen
     CameraTest.TurningConstrainedOrbitOnLevelsTheView
     ViewportTest.*
+    ViewCubeTest.*
     ShadingPairTest.*
     EdgePairTest.*
     HighlightPairTest.*

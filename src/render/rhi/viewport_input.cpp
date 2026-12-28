@@ -72,6 +72,14 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
     event->accept();
+    const bool overCube =
+        hoverViewCube(event->buttons() == Qt::NoButton ? std::optional(event->position()) : std::nullopt);
+    if (std::exchange(m_overCube, overCube) != overCube && overCube) {
+        emit mouseLeft();
+    }
+    if (overCube) {
+        return;
+    }
     emit mouseMoved(event->position(), event->buttons(), event->modifiers());
 }
 
@@ -84,6 +92,7 @@ void Viewport::wheelEvent(QWheelEvent* event)
 void Viewport::leaveEvent(QEvent* event)
 {
     QRhiWidget::leaveEvent(event);
+    m_overCube = hoverViewCube(std::nullopt);
     emit mouseLeft();
 }
 

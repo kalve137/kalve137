@@ -250,6 +250,13 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
                               {1, 8, QRhiVertexInputAttribute::Float, offsetof(Handle, ring)}});
         result->setTopology(QRhiGraphicsPipeline::TriangleStrip);
         break;
+    case Input::CubeLabels:
+        layout.setBindings({QRhiVertexInputBinding(sizeof(CubeLabelVertex))});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, offsetof(CubeLabelVertex, position)},
+                              {0, 1, QRhiVertexInputAttribute::Float2, offsetof(CubeLabelVertex, texel)},
+                              {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(CubeLabelVertex, color)}});
+        result->setTopology(QRhiGraphicsPipeline::Triangles);
+        break;
     case Input::OverlayFill:
         layout.setBindings({QRhiVertexInputBinding(kOverlayVertexStride)});
         layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, offsetof(OverlayVertex, position)},

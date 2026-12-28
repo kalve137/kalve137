@@ -188,6 +188,7 @@ Shots grabPair(app::MainWindow& oldWindow, app::MainWindow& newWindow, const std
     const camera::Camera camera = canvas.camera();
     const camera::Viewport viewport = canvas.viewport();
     hideViewCube(old);
+    canvas.setViewCube(std::nullopt);
     old.setSyncedCamera(camera, viewport);
     QTest::qWait(kSettleMs);
     const snapshot::Color& background = canvas.viewportStyle().background;

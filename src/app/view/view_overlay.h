@@ -20,6 +20,9 @@ public:
 
     void pin(QWidget* widget, Qt::Alignment alignment, QPoint margin);
 
+signals:
+    void placed();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -31,7 +34,7 @@ private:
     };
 
     void place(const Item& item) const;
-    void placeAll() const;
+    void placeAll();
 
     QWidget* m_view;
     std::vector<Item> m_items;

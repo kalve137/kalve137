@@ -54,7 +54,7 @@ TEST_F(ViewportTest, DrawsTheTorusLikeTheCpuBackend)
     ASSERT_TRUE(camera.setScale(140.0));
     canvas->setScene(scene);
     canvas->setCamera(camera);
-    const QImage gpu = canvas->grabFramebuffer().convertToFormat(QImage::Format_ARGB32);
+    const QImage gpu = grabbed(*canvas);
     ASSERT_FALSE(gpu.isNull());
     EXPECT_TRUE(canvas->benchFrame()) << "bench times multisampled frames";
 

@@ -63,6 +63,16 @@ inline constexpr quint32 kMarkerStride = sizeof(Marker);
 inline constexpr float kWindowDepthUnit = 1.0F / static_cast<float>(1 << 24);
 inline constexpr int kPostCorners = 3;
 
+struct CubeLabelVertex {
+    std::array<float, 2> position{};
+    std::array<float, 2> texel{};
+    VertexColor color{};
+};
+static_assert(sizeof(CubeLabelVertex) == 20);
+
+inline constexpr std::array<std::array<double, 2>, 6> kCubeLabelCorners{
+    {{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}}};
+
 struct PickUniforms {
     std::array<std::uint32_t, 4> pick{};
     std::array<float, 4> widths{};

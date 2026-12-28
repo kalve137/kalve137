@@ -10,6 +10,7 @@
 #include "render/cpu_backend.h"
 #include "render/graphics_api.h"
 #include "render/rhi/viewport.h"
+#include "render/view_cube.h"
 #include "snapshot/mesh.h"
 
 #include <QColor>
@@ -19,6 +20,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 
 namespace kalve137::uitest {
@@ -54,6 +56,21 @@ public:
 private:
     render::Viewport& m_canvas;
     render::GridSettings m_original;
+};
+
+class ViewCubeHidden {
+public:
+    explicit ViewCubeHidden(render::Viewport& canvas) : m_canvas(canvas), m_original(canvas.viewCube())
+    {
+        m_canvas.setViewCube(std::nullopt);
+    }
+    ViewCubeHidden(const ViewCubeHidden&) = delete;
+    ViewCubeHidden& operator=(const ViewCubeHidden&) = delete;
+    ~ViewCubeHidden() { m_canvas.setViewCube(m_original); }
+
+private:
+    render::Viewport& m_canvas;
+    std::optional<render::ViewCubeStyle> m_original;
 };
 
 void waitForCamera(app::CameraCommands& commands);
