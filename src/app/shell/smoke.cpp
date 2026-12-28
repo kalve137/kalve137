@@ -21,6 +21,9 @@
 #include <QImageReader>
 #include <QStandardPaths>
 
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
+
 #include <exception>
 #include <format>
 #include <fstream>
@@ -64,6 +67,17 @@ private:
     std::vector<std::string> m_lines;
     bool m_passed = true;
 };
+
+int solidsOf(const std::vector<geometry::StepPart>& parts)
+{
+    int solids = 0;
+    for (const geometry::StepPart& part : parts) {
+        for (TopExp_Explorer it(part.shape, TopAbs_SOLID); it.More(); it.Next()) {
+            ++solids;
+        }
+    }
+    return solids;
+}
 
 bool waitForFrame(viewer::OcctViewWidget* view)
 {
@@ -144,10 +158,12 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
         const std::filesystem::path step = out / "smoke.step";
         const std::filesystem::path stl = out / "smoke.stl";
         try {
-            geometry::writeStep(model.stepParts(), step, std::string("Kalve 137 ") + KALVE137_VERSION);
+            const std::vector<geometry::StepPart> parts = model.stepParts();
+            geometry::writeStep(parts, step, std::string("Kalve 137 ") + KALVE137_VERSION);
             geometry::writeStl(model.shapes(), stl);
-            const std::size_t readBack = geometry::readStep(step).parts.size();
-            report.check(readBack == model.bodies.size(), std::format("STEP export read back {} bodies", readBack));
+            const int solids = solidsOf(parts);
+            const int readBack = solidsOf(geometry::readStep(step).parts);
+            report.check(readBack == solids, std::format("STEP export read back {} of {} solids", readBack, solids));
             report.check(std::filesystem::file_size(stl, error) > 0, "STL export");
         } catch (const std::exception& failure) {
             report.check(false, std::format("Export: {}", failure.what()));

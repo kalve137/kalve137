@@ -8,7 +8,6 @@
 
 #include <QString>
 
-#include <format>
 #include <memory>
 #include <string>
 #include <utility>
@@ -23,12 +22,6 @@ constexpr double kReadShare = 0.75;
 
 core::ImportFeature importFeature(const std::filesystem::path& path, std::vector<geometry::StepPart> parts)
 {
-    const std::string name = QString::fromStdU16String(path.stem().u16string()).toStdString();
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        if (parts[i].name.empty()) {
-            parts[i].name = parts.size() == 1 ? name : std::format("{} {}", name, i + 1);
-        }
-    }
     return {QString::fromStdU16String(path.filename().u16string()).toStdString(), std::move(parts)};
 }
 
