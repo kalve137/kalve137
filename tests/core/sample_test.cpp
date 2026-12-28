@@ -71,7 +71,7 @@ Document dodecahedron()
     base.sketch = polygon(kSides, kPrismRadius, 90.0);
     const FeatureId baseSketch = doc.add(base);
     ExtrudeFeature prism;
-    prism.profiles = {baseSketch, {{0.0, 0.0}}};
+    prism.profiles = {baseSketch, {{{0.0, 0.0}}}};
     prism.extent = ExtrudeExtent::Symmetric;
     prism.distance = 2.0 * kInradius;
     prism.bodyName = "Dodecahedron";
@@ -96,7 +96,7 @@ Document dodecahedron()
         const FeatureId slabSketch = doc.add(slab);
 
         ExtrudeFeature cut;
-        cut.profiles = {slabSketch, {{0.0, 0.0}}};
+        cut.profiles = {slabSketch, {{{0.0, 0.0}}}};
         cut.extent = ExtrudeExtent::Symmetric;
         cut.distance = 2.0 * kInradius;
         cut.operation = Operation::Intersect;

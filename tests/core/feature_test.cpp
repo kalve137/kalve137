@@ -305,7 +305,7 @@ TEST(Construction, RevolveAboutAConstructionAxis)
     s.addLine(d, a);
     const FeatureId sketchId = doc.add(std::move(data));
     RevolveFeature revolve;
-    revolve.profiles = {sketchId, {{15, 5}}};
+    revolve.profiles = {sketchId, {{{15, 5}}}};
     revolve.axis.kind = AxisKind::Construction;
     revolve.axis.construction = axis;
     revolve.bodyName = "Body1";
@@ -535,7 +535,7 @@ TEST(ExtrudeTool, KeepsThePrismAndItsEndCapFromTheSameBuild)
 
     for (const double taper : {0.0, 5.0}) {
         ExtrudeFeature cut;
-        cut.profiles = {sketchId, {{40, 10}}};
+        cut.profiles = {sketchId, {{{40, 10}}}};
         cut.distance = 5.0;
         cut.taperDegrees = taper;
         cut.operation = Operation::Cut;

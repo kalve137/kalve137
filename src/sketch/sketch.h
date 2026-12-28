@@ -184,6 +184,7 @@ public:
     std::optional<Vec2> midpoint(Id line) const;
 
     Id nextId() const { return m_nextId; }
+    void raiseNextId(Id next);
 
     bool operator==(const Sketch&) const = default;
 

@@ -113,7 +113,7 @@ std::vector<Step> everyKindSteps()
     steps.emplace_back([](Document& doc) { doc.add(rectangle(100, 0, 110, 10, OriginPlane::XZ)); });
     steps.emplace_back([](Document& doc) {
         RevolveFeature revolve;
-        revolve.profiles = {lastId(doc), {{105, 5}}};
+        revolve.profiles = {lastId(doc), {{{105, 5}}}};
         revolve.axis = {AxisKind::Z, 0, 0};
         revolve.angleDegrees = 90.0;
         revolve.bodyName = doc.takeBodyName();

@@ -11,6 +11,7 @@
 #include "geometry/exchange.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
+#include "sketch/edit.h"
 #include "sketch/offset.h"
 
 #include <gtest/gtest.h>
@@ -86,6 +87,48 @@ Document blockWithHole()
     const FeatureId hole = addHoleSketch(doc, 5.0);
     addExtrude(doc, hole, {20, 10}, 10.0, Operation::Cut);
     return doc;
+}
+
+struct PickedSketch {
+    Document doc;
+    FeatureId sketch = 0;
+    FeatureId extrude = 0;
+
+    sketch::Sketch& curves() { return std::get<SketchFeature>(doc.find(sketch)->data).sketch; }
+    const std::vector<ProfilePick>& picks() const
+    {
+        return std::get<ExtrudeFeature>(doc.find(extrude)->data).profiles.seeds;
+    }
+    void expectFails(const char* what) const
+    {
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(extrude).health, FeatureHealth::Failed) << what;
+        EXPECT_EQ(model.status.at(extrude).message, "A profile this feature uses no longer exists") << what;
+    }
+    void expectVolume(double volume, const char* what) const
+    {
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(extrude).health, FeatureHealth::Ok) << what << model.status.at(extrude).message;
+        EXPECT_NEAR(totalVolume(model), volume, 1e-3) << what;
+    }
+};
+
+PickedSketch pickedAt(FeatureId (*addSketch)(Document&), sketch::Vec2 at)
+{
+    PickedSketch result;
+    result.sketch = addSketch(result.doc);
+    result.extrude = addExtrude(result.doc, result.sketch, at, 10.0, Operation::NewBody);
+    keyProfiles(result.doc, recompute(result.doc));
+    return result;
+}
+
+FeatureId addRingSketch(Document& doc)
+{
+    SketchFeature data;
+    data.plane = originPlane(OriginPlane::XZ);
+    data.sketch.addCircle(data.sketch.addPoint({50, 0}), 20.0);
+    data.sketch.addCircle(data.sketch.addPoint({60, 0}), 3.0);
+    return doc.add(std::move(data));
 }
 
 const double kBlockWithHoleVolume = 40.0 * 20.0 * 10.0 - std::numbers::pi * 25.0 * 10.0;
@@ -219,10 +262,83 @@ TEST(Recompute, MissingProfileFailsOnlyThatFeature)
 {
     Document doc = blockWithHole();
     auto& cut = std::get<ExtrudeFeature>(doc.find(doc.features()[3].id)->data);
-    cut.profiles.seeds = {{100, 100}};
+    cut.profiles.seeds = {{{100, 100}}};
     const Model model = recompute(doc);
     EXPECT_EQ(model.status.at(doc.features()[3].id).health, FeatureHealth::Failed);
     EXPECT_NEAR(totalVolume(model), 8000.0, 1e-3);
+}
+
+TEST(Recompute, ANestedCircleKeepsItsPickWhenItsOldPointLandsInTheRing)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    RevolveFeature revolve;
+    revolve.profiles = {ring.sketch, ring.picks()};
+    revolve.axis = {AxisKind::Z, 0, 0};
+    const FeatureId revolved = ring.doc.add(std::move(revolve));
+    ring.doc.find(ring.extrude)->suppressed = true;
+
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().point(ring.curves().curve(small)->points.front())->pos = {40, 0};
+    const double area = std::numbers::pi * 9.0;
+    const Model model = recompute(ring.doc);
+    ASSERT_EQ(model.status.at(revolved).health, FeatureHealth::Ok) << model.status.at(revolved).message;
+    EXPECT_NEAR(totalVolume(model), area * 2.0 * std::numbers::pi * 40.0, 1e-2);
+
+    ring.doc.find(revolved)->suppressed = true;
+    ring.doc.find(ring.extrude)->suppressed = false;
+    ring.expectVolume(area * 10.0, "extrude");
+}
+
+TEST(Recompute, APickFollowsAFilletedCornerAndANewHole)
+{
+    PickedSketch block = pickedAt(addBaseSketch, {5, 5});
+    sketch::Sketch& s = block.curves();
+    const sketch::Id corner = s.curves().begin()->second.points.front();
+    const std::optional<sketch::Sketch> rounded = sketch::filletCorner(s, corner, 2.0);
+    ASSERT_TRUE(rounded);
+    s = *rounded;
+    const double roundedVolume = 8000.0 - ((4.0 - std::numbers::pi) * 10.0);
+    block.expectVolume(roundedVolume, "fillet");
+
+    s.addCircle(s.addPoint({5, 5}), 1.0);
+    block.expectVolume(roundedVolume - (std::numbers::pi * 10.0), "hole over the old point");
+}
+
+TEST(Recompute, ASplitOrDeletedProfileFailsInsteadOfGuessing)
+{
+    PickedSketch block = pickedAt(addBaseSketch, {5, 5});
+    const Document whole = block.doc;
+    block.curves().addLine(block.curves().addPoint({20, -5}), block.curves().addPoint({20, 25}));
+    block.expectFails("line across the rectangle");
+    block.doc = whole;
+    block.curves().remove(block.curves().curves().begin()->first);
+    block.expectFails("side deleted");
+
+    PickedSketch disk = pickedAt([](Document& doc) { return addHoleSketch(doc, 5.0); }, {20, 10});
+    disk.curves().addLine(disk.curves().addPoint({10, 9}), disk.curves().addPoint({30, 9}));
+    disk.expectFails("chord across the circle");
+}
+
+TEST(Recompute, APickWhoseCurvesAreAllGoneFails)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    const Document whole = ring.doc;
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().curve(small)->construction = true;
+    ring.expectFails("circle made construction");
+    ring.doc = whole;
+    ring.curves().remove(small);
+    ring.expectFails("circle deleted");
+}
+
+TEST(Recompute, APickWithoutCurvesResolvesByPoint)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    std::get<ExtrudeFeature>(ring.doc.find(ring.extrude)->data).profiles.seeds = {{{60, 0}}};
+    ring.expectVolume(std::numbers::pi * 90.0, "point in the small circle");
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().remove(small);
+    ring.expectVolume(std::numbers::pi * 4000.0, "point in what is left");
 }
 
 TEST(Recompute, RevolveAroundSketchLine)
@@ -242,7 +358,7 @@ TEST(Recompute, RevolveAroundSketchLine)
     const FeatureId sketch = doc.add(std::move(data));
 
     RevolveFeature revolve;
-    revolve.profiles = {sketch, {{5, 15}}};
+    revolve.profiles = {sketch, {{{5, 15}}}};
     revolve.axis = {AxisKind::SketchLine, sketch, axisLine};
     revolve.bodyName = doc.takeBodyName();
     doc.add(std::move(revolve));
@@ -551,6 +667,65 @@ TEST(Serialization, DimensionLabelsRoundTrip)
     EXPECT_DOUBLE_EQ(read.constraint(placed)->labelOffset->x, 2.5);
     EXPECT_DOUBLE_EQ(read.constraint(placed)->labelOffset->y, -7.0);
     EXPECT_FALSE(read.constraint(automatic)->labelOffset);
+}
+
+TEST(Serialization, ANewCurveNeverTakesTheIdOfADeletedOne)
+{
+    Document doc = blockWithHole();
+    const FeatureId base = doc.features().front().id;
+    sketch::Sketch& s = std::get<SketchFeature>(doc.find(base)->data).sketch;
+    ShapeStore shapes;
+    const auto savedSketch = [&] {
+        return nlohmann::json::parse(toJson(doc, shapes))["features"][0]["data"]["sketch"];
+    };
+    EXPECT_FALSE(savedSketch().contains("next_id"));
+
+    const sketch::Id deleted = s.addCircle(s.addPoint({20, 10}), 3.0);
+    s.remove(deleted);
+    EXPECT_EQ(savedSketch()["next_id"], deleted + 1);
+    Document loaded = fromJson(toJson(doc, shapes), shapes);
+    EXPECT_EQ(toJson(loaded, shapes), toJson(doc, shapes));
+    sketch::Sketch& read = std::get<SketchFeature>(loaded.find(base)->data).sketch;
+    EXPECT_GT(read.addCircle(sketch::kOriginId, 3.0), deleted);
+
+    nlohmann::json lowered = nlohmann::json::parse(toJson(doc, shapes));
+    lowered["features"][0]["data"]["sketch"]["next_id"] = 2;
+    const Document raised = fromJson(lowered.dump(), shapes);
+    const sketch::Sketch& kept = std::get<SketchFeature>(raised.find(base)->data).sketch;
+    EXPECT_EQ(kept.nextId(), kept.curves().rbegin()->first + 1);
+}
+
+TEST(Serialization, ProfileCurvesRoundTripAndDamagedOnesAreRefused)
+{
+    Document doc = blockWithHole();
+    ShapeStore shapes;
+    const auto profilesOf = [](nlohmann::json& design) -> nlohmann::json& {
+        return design["features"][1]["data"]["profiles"];
+    };
+    nlohmann::json plain = nlohmann::json::parse(toJson(doc, shapes));
+    EXPECT_FALSE(profilesOf(plain).contains("curves"));
+
+    keyProfiles(doc, recompute(doc));
+    const std::string text = toJson(doc, shapes);
+    nlohmann::json good = nlohmann::json::parse(text);
+    EXPECT_EQ(profilesOf(good)["curves"].size(), 1U);
+    EXPECT_EQ(profilesOf(good)["curves"][0].size(), 4U);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+
+    const auto rejects = [&](const char* what, const nlohmann::json& curves) {
+        nlohmann::json design = good;
+        profilesOf(design)["curves"] = curves;
+        try {
+            fromJson(design.dump(), shapes);
+            ADD_FAILURE() << what << " loaded";
+        } catch (const std::runtime_error& error) {
+            EXPECT_NE(std::string(error.what()).find("damaged"), std::string::npos) << what << ": " << error.what();
+        }
+    };
+    rejects("fewer keys than picks", nlohmann::json::array());
+    rejects("curve 0", {{0}});
+    rejects("a word for a curve", {{"six"}});
+    rejects("no list", 6);
 }
 
 TEST(Serialization, RejectsOtherFiles)

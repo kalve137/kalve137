@@ -12,7 +12,6 @@
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 #include "log/log.h"
-#include "sketch/profiles.h"
 #include "viewer/occt_view_widget.h"
 
 #include <TopoDS.hxx>
@@ -50,8 +49,9 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
         if (state == m_baseModel.sketches.end()) {
             return;
         }
-        for (std::size_t i = 0; i < ref.seeds.size(); ++i) {
-            const auto index = sketch::profileAt(state->second.profiles, state->second.plane, ref.seeds[i]);
+        const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, ref.seeds);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const std::optional<std::size_t>& index = found[i];
             if (!index) {
                 resolved.items.push_back(tr("Profile %1 is missing").arg(i + 1));
                 continue;
@@ -368,21 +368,18 @@ void FeaturePanel::toggleProfile(core::ProfileRef& ref, const Pick& pick)
         static_cast<std::size_t>(pick.index) >= state->second.profiles.size()) {
         return;
     }
-    const auto& profiles = state->second.profiles;
-    const gp_Ax3& plane = state->second.plane;
     const auto index = static_cast<std::size_t>(pick.index);
     if (ref.sketch != pick.feature) {
         ref.sketch = pick.feature;
         ref.seeds.clear();
     }
-    auto existing = std::ranges::find_if(
-        ref.seeds, [&](const sketch::Vec2& seed) { return sketch::profileAt(profiles, plane, seed) == index; });
-    if (existing != ref.seeds.end()) {
-        ref.seeds.erase(existing);
+    const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, ref.seeds);
+    if (const auto existing = std::ranges::find(found, std::optional(index)); existing != found.end()) {
+        ref.seeds.erase(ref.seeds.begin() + (existing - found.begin()));
         return;
     }
-    if (const auto seed = sketch::interiorPoint(profiles[index], plane)) {
-        ref.seeds.push_back(*seed);
+    if (std::optional<core::ProfilePick> added = core::profilePick(state->second, index)) {
+        ref.seeds.push_back(std::move(*added));
     }
 }
 
@@ -594,8 +591,8 @@ void FeaturePanel::preselectProfile(core::ProfileRef& ref) const
         }
         ref.sketch = feature.id;
         if (state->second.profiles.size() == 1) {
-            if (const auto seed = sketch::interiorPoint(state->second.profiles.front(), state->second.plane)) {
-                ref.seeds.push_back(*seed);
+            if (std::optional<core::ProfilePick> only = core::profilePick(state->second, 0)) {
+                ref.seeds.push_back(std::move(*only));
             }
         }
         return;

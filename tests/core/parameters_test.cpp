@@ -3,6 +3,7 @@
 
 #include "core/document.h"
 #include "core/feature.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
 #include "core/recompute.h"
 #include "core/serialization.h"
@@ -17,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <functional>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,7 +61,7 @@ Rectangle addBlock(Document& doc, double width, double height, double depth)
     result.height = s.addConstraint(sketch::ConstraintKind::VerticalDistance, {b, c}, height);
     result.sketch = doc.add(std::move(data));
     ExtrudeFeature extrude;
-    extrude.profiles = {result.sketch, {{1.0, 1.0}}};
+    extrude.profiles = {result.sketch, {{{1.0, 1.0}}}};
     extrude.distance = depth;
     result.extrude = doc.add(std::move(extrude));
     return result;
@@ -135,6 +137,38 @@ TEST(Parameters, OneParameterDrivesADimensionAndAnExtrude)
     ASSERT_EQ(model.status.at(block.extrude).health, FeatureHealth::Ok) << model.status.at(block.extrude).message;
     expectSize(model, 100.0, 20.0, 50.0);
     EXPECT_NEAR(geometry::volume(model.bodies.front().shape), 100.0 * 20.0 * 50.0, 1e-3);
+}
+
+TEST(Parameters, AMovedSmallProfileKeepsItsFeature)
+{
+    Document doc;
+    const Rectangle block = addBlock(doc, 100.0, 20.0, 10.0);
+    SketchFeature hole;
+    const sketch::Id center = hole.sketch.addPoint({44, 10});
+    hole.sketch.addCircle(center, 1.7);
+    const sketch::Id across =
+        hole.sketch.addConstraint(sketch::ConstraintKind::HorizontalDistance, {sketch::kOriginId, center}, 44.0);
+    hole.sketch.addConstraint(sketch::ConstraintKind::VerticalDistance, {sketch::kOriginId, center}, 10.0);
+    ExtrudeFeature cut;
+    cut.profiles = {doc.add(std::move(hole)), {{{44, 10}}}};
+    cut.operation = Operation::Cut;
+    const FeatureId sketch = cut.profiles.sketch;
+    const FeatureId holes = doc.add(std::move(cut));
+    ASSERT_FALSE(addParameter(doc, "length", "100 mm"));
+    ASSERT_FALSE(setFieldExpression(doc, {block.sketch, {}, block.width}, "length"));
+    ASSERT_FALSE(setFieldExpression(doc, {sketch, {}, across}, "length / 2 - 6 mm"));
+
+    Document byPoint = doc;
+    ASSERT_FALSE(setParameterExpression(byPoint, "length", "120 mm"));
+    const Model lost = recompute(byPoint);
+    EXPECT_EQ(lost.status.at(holes).message, "A profile this feature uses no longer exists");
+
+    keyProfiles(doc, recompute(doc));
+    ASSERT_FALSE(setParameterExpression(doc, "length", "120 mm"));
+    const Model model = recompute(doc);
+    ASSERT_EQ(model.status.at(holes).health, FeatureHealth::Ok) << model.status.at(holes).message;
+    EXPECT_NEAR(geometry::volume(model.bodies.front().shape), (120.0 * 20.0 - std::numbers::pi * 1.7 * 1.7) * 10.0,
+                1e-3);
 }
 
 TEST(Parameters, EvaluateTopToBottom)
@@ -239,7 +273,7 @@ TEST(Parameters, ReconcileDropsExpressionsOfValuesWrittenAnotherWay)
 
     Document added = before;
     ExtrudeFeature cut;
-    cut.profiles = {block.sketch, {{1.0, 1.0}}};
+    cut.profiles = {block.sketch, {{{1.0, 1.0}}}};
     cut.distance = 12.0;
     const FeatureId typed = added.add(cut);
     added.find(typed)->expressions["distance"] = "w / 2";

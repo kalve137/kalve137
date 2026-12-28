@@ -87,7 +87,7 @@ Part cylinder(double radius, double height)
     part.circle = base.sketch.addCircle(sketch::kOriginId, radius);
     part.base = part.doc.add(std::move(base));
     ExtrudeFeature pad;
-    pad.profiles = {part.base, {{0, 0}}};
+    pad.profiles = {part.base, {{{0, 0}}}};
     pad.distance = height;
     pad.bodyName = part.doc.takeBodyName();
     part.pad = part.doc.add(std::move(pad));
@@ -109,7 +109,7 @@ Part block(double width, double height)
     part.right = {b, c};
     part.base = part.doc.add(std::move(base));
     ExtrudeFeature pad;
-    pad.profiles = {part.base, {{1, 1}}};
+    pad.profiles = {part.base, {{{1, 1}}}};
     pad.distance = height;
     pad.bodyName = part.doc.takeBodyName();
     part.pad = part.doc.add(std::move(pad));

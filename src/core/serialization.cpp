@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <optional>
@@ -62,6 +63,20 @@ gp_Ax3 planeFrom(const json& j)
     return gp_Ax3(pointFrom(j.at("origin")), dirFrom(j.at("normal")), dirFrom(j.at("x_dir")));
 }
 
+sketch::Id highestId(const sketch::Sketch& s)
+{
+    sketch::Id highest = 0;
+    const auto include = [&highest](const auto& items) {
+        if (!items.empty()) {
+            highest = std::max(highest, items.rbegin()->first);
+        }
+    };
+    include(s.points());
+    include(s.curves());
+    include(s.constraints());
+    return highest;
+}
+
 json sketchToJson(const sketch::Sketch& s)
 {
     json points = json::array();
@@ -100,7 +115,11 @@ json sketchToJson(const sketch::Sketch& s)
         }
         constraints.push_back(std::move(constraint));
     }
-    return {{"points", points}, {"curves", curves}, {"constraints", constraints}};
+    json result = {{"points", points}, {"curves", curves}, {"constraints", constraints}};
+    if (s.nextId() > highestId(s) + 1) {
+        result["next_id"] = s.nextId();
+    }
+    return result;
 }
 
 sketch::Sketch sketchFrom(const json& j)
@@ -144,6 +163,7 @@ sketch::Sketch sketchFrom(const json& j)
         constraint.expression = c.value("expression", std::string());
         s.insertConstraint(c.at("id").get<int>(), std::move(constraint));
     }
+    s.raiseNextId(j.value("next_id", 0));
     if (const std::optional<std::string> problem = sketch::validate(s)) {
         throw std::runtime_error("A sketch in the design is damaged: " + *problem);
     }
@@ -153,10 +173,18 @@ sketch::Sketch sketchFrom(const json& j)
 json profilesToJson(const ProfileRef& ref)
 {
     json seeds = json::array();
-    for (const sketch::Vec2& seed : ref.seeds) {
-        seeds.push_back(json::array({seed.x, seed.y}));
+    json curves = json::array();
+    bool keyed = false;
+    for (const ProfilePick& pick : ref.seeds) {
+        seeds.push_back(json::array({pick.point.x, pick.point.y}));
+        curves.push_back(pick.curves);
+        keyed = keyed || !pick.curves.empty();
     }
-    return {{"sketch", ref.sketch}, {"seeds", seeds}};
+    json result = {{"sketch", ref.sketch}, {"seeds", std::move(seeds)}};
+    if (keyed) {
+        result["curves"] = std::move(curves);
+    }
+    return result;
 }
 
 ProfileRef profilesFrom(const json& j)
@@ -164,7 +192,20 @@ ProfileRef profilesFrom(const json& j)
     ProfileRef ref;
     ref.sketch = j.at("sketch").get<int>();
     for (const json& seed : j.at("seeds")) {
-        ref.seeds.push_back({seed.at(0).get<double>(), seed.at(1).get<double>()});
+        ref.seeds.emplace_back(sketch::Vec2{seed.at(0).get<double>(), seed.at(1).get<double>()});
+    }
+    if (const auto curves = j.find("curves"); curves != j.end()) {
+        if (curves->size() != ref.seeds.size()) {
+            throw std::runtime_error("The design file is damaged: profile picks and their curves don't match");
+        }
+        for (std::size_t i = 0; i < ref.seeds.size(); ++i) {
+            std::vector<sketch::Id>& ids = ref.seeds[i].curves;
+            ids = curves->at(i).get<std::vector<int>>();
+            if (std::ranges::find(ids, 0) != ids.end()) {
+                throw std::runtime_error("The design file is damaged: a profile pick names curve 0");
+            }
+            std::ranges::sort(ids);
+        }
     }
     return ref;
 }

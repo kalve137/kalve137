@@ -70,7 +70,7 @@ Block block()
     s.addConstraint(ConstraintKind::Distance, {left}, kDepth);
     b.sketch = b.doc.add(std::move(base));
     ExtrudeFeature pad;
-    pad.profiles = {b.sketch, {{5, 5}}};
+    pad.profiles = {b.sketch, {{{5, 5}}}};
     pad.distance = Size{}.height;
     pad.bodyName = b.doc.takeBodyName();
     b.pad = b.doc.add(std::move(pad));

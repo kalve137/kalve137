@@ -108,9 +108,18 @@ enum class Operation { NewBody, Join, Cut, Intersect };
 std::string_view toString(Operation op);
 std::optional<Operation> operationFromString(std::string_view name);
 
+struct ProfilePick {
+    ProfilePick() = default;
+    ProfilePick(sketch::Vec2 at) : point(at) {}
+    ProfilePick(sketch::Vec2 at, std::vector<sketch::Id> outer) : point(at), curves(std::move(outer)) {}
+
+    sketch::Vec2 point;
+    std::vector<sketch::Id> curves;
+};
+
 struct ProfileRef {
     FeatureId sketch = 0;
-    std::vector<sketch::Vec2> seeds;
+    std::vector<ProfilePick> seeds;
 };
 
 enum class ExtrudeExtent { OneSide, Symmetric, TwoSides };
