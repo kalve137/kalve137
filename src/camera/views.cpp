@@ -192,6 +192,17 @@ bool level(Camera& camera, const Vec3& pivot)
     return true;
 }
 
+bool centerAtDepthOf(Camera& camera, const Vec3& point)
+{
+    const double depth = dot(point - camera.eye(), camera.direction());
+    if (!camera.isOrthographic() && depth <= 0.0) {
+        return false;
+    }
+    const Vec3 middle = camera.eye() + camera.direction() * depth;
+    const Vec3 eye = camera.isOrthographic() ? middle - camera.direction() * camera.distance() : camera.eye();
+    return camera.setEyeAndCenter(eye, middle);
+}
+
 bool showsAll(const Camera& camera, const std::optional<Box>& bounds)
 {
     if (!bounds) {

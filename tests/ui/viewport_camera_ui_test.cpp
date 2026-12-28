@@ -11,16 +11,19 @@
 #include "app/view/viewport_picker.h"
 #include "camera/camera.h"
 #include "camera/navigation.h"
+#include "camera/views.h"
 #include "pick/scene_rays.h"
 #include "render/draw_list.h"
 #include "render/rhi/viewport.h"
 #include "render/style.h"
+#include "render/view_cube.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
 #include <QColor>
 #include <QImage>
 #include <QMouseEvent>
+#include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
 
@@ -37,6 +40,34 @@ namespace kalve137::uitest {
 namespace {
 
 constexpr int kWheelStep = 120;
+constexpr double kZoomedIn = 0.25;
+
+QPointF onCube(UiDriver& ui, const camera::Vec3& normal)
+{
+    const QPointF center = ui.viewCubeRect().center();
+    const render::CubeView view = render::cubeView(ui.viewport()->camera(), {center.x(), center.y()});
+    for (const render::CubeFacet& facet : render::cubeFacets()) {
+        if (camera::distance(facet.normal, camera::normalized(normal)) < 1e-6) {
+            camera::Vec3 middle;
+            for (const camera::Vec3& corner : facet.corners) {
+                middle = middle + corner;
+            }
+            const camera::ScreenPoint at = view.at(middle / static_cast<double>(facet.corners.size()));
+            return {at.x, at.y};
+        }
+    }
+    ADD_FAILURE() << "no facet";
+    return {};
+}
+
+void openSample(UiDriver& ui)
+{
+    ui.window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui.window().waitUntilOpened());
+    ui.settle();
+    ui.trigger("Home");
+    waitForCamera(*ui.window().cameraCommands());
+}
 
 TEST_F(ViewportTest, ClearsToTheViewportColor)
 {
@@ -139,6 +170,136 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCameraAndTheHiddenViewFollows)
 
     QTest::qWait(kSettleMs);
     expectFollowed(*ui, "idle");
+}
+
+TEST_F(ViewportTest, CubeClicksFaceTheFacetAndRefitWhenAllIsInView)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    openSample(*ui);
+    const QSignalSpy presses(canvas, &render::Viewport::mousePressed);
+    const QSignalSpy releases(canvas, &render::Viewport::mouseReleased);
+    for (const camera::Vec3& back : {camera::Vec3{0.0, 0.0, 1.0}, camera::Vec3{0.0, -1.0, 0.0},
+                                     camera::Vec3{0.0, -1.0, 1.0}, camera::Vec3{1.0, -1.0, 1.0}}) {
+        ui->trigger("Home");
+        waitForCamera(commands);
+        commands.navigate(
+            [](camera::Camera& camera, const camera::Viewport&) { return camera.setScale(camera.scale() * 2.0); });
+        ui->click(onCube(*ui, back));
+        waitForCamera(commands);
+        expectDirection(commands.camera(), back * -1.0, "cube");
+        expectFollowed(*ui, "cube");
+        const double clicked = commands.camera().scale();
+        ui->trigger("Fit All");
+        waitForCamera(commands);
+        EXPECT_NEAR(clicked, commands.camera().scale(), 1e-6 * clicked);
+    }
+    ui->trigger("Home");
+    waitForCamera(commands);
+    ui->doubleClick(onCube(*ui, {0.0, 0.0, 1.0}));
+    waitForCamera(commands);
+    EXPECT_EQ(presses.count(), 0);
+    EXPECT_EQ(releases.count(), 0);
+    EXPECT_TRUE(ui->selectionText().isEmpty()) << ui->selectionText().toStdString();
+    EXPECT_EQ(ui->session().rays().builds(), 0U) << "cube clicks build no ray scene";
+}
+
+TEST_F(ViewportTest, CubeClickZoomedInKeepsTheZoomAndTheSpotInTheMiddle)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    openSample(*ui);
+    for (const char* projection : {"Orthographic", "Perspective"}) {
+        ui->trigger(projection);
+        ui->trigger("Home");
+        waitForCamera(commands);
+        commands.navigate([](camera::Camera& camera, const camera::Viewport&) {
+            return camera.setScale(camera.scale() * kZoomedIn);
+        });
+        const camera::Viewport viewport = *commands.viewport();
+        const camera::Pixel middle{viewport.width / 2, viewport.height / 2};
+        const std::optional<camera::Vec3> spot =
+            app::SnapshotNavigationScene(*canvas).pick(commands.camera(), viewport, middle, false);
+        ASSERT_TRUE(spot) << projection;
+        const camera::ScreenPoint before = commands.camera().project(*spot, viewport);
+        const double wpp = commands.camera().worldPerPixel(viewport);
+        const QPointF top = onCube(*ui, {0.0, 0.0, 1.0});
+        ui->move(top);
+        ui->press(top);
+        const std::uint64_t passes = canvas->idPasses();
+        ui->release(top);
+        EXPECT_EQ(canvas->idPasses(), passes) << projection << " finds its turning point before the release";
+        waitForCamera(commands);
+        expectDirection(commands.camera(), {0.0, 0.0, -1.0}, projection);
+        const camera::ScreenPoint after = commands.camera().project(*spot, viewport);
+        EXPECT_LT(std::hypot(after.x - before.x, after.y - before.y), 2.0) << projection;
+        const double depth = camera::dot(*spot - commands.camera().eye(), commands.camera().direction());
+        EXPECT_NEAR(depth, commands.camera().distance(), wpp * 2.0) << projection;
+        EXPECT_FALSE(camera::showsAll(commands.camera(), canvas->fitBounds(1.0))) << projection;
+    }
+    ui->trigger("Orthographic");
+    waitForCamera(commands);
+    EXPECT_EQ(ui->session().rays().builds(), 0U) << "turning point builds no ray scene";
+}
+
+TEST_F(ViewportTest, CubeClickDuringAFlyTurnsOnAndHoverWaitsForTheEnd)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    openSample(*ui);
+    const double fitted = commands.camera().scale();
+    const auto isGold = [&](QPointF at) {
+        const QImage image = canvas->grabFramebuffer();
+        const double ratio = image.width() / static_cast<double>(canvas->width());
+        const QColor gold = app::theme::palette().chrome.accentFill;
+        int count = 0;
+        for (int dy = -12; dy <= 12; ++dy) {
+            for (int dx = -12; dx <= 12; ++dx) {
+                count += sameColor(image.pixelColor((at * ratio).toPoint() + QPoint(dx, dy)), gold) ? 1 : 0;
+            }
+        }
+        return count > 50;
+    };
+    const QPointF top = onCube(*ui, {0.0, 0.0, 1.0});
+    ui->move(top);
+    EXPECT_TRUE(isGold(top));
+    ui->press(top);
+    ui->release(top);
+    ASSERT_TRUE(commands.isAnimating());
+    EXPECT_FALSE(isGold(top));
+    ui->move(top);
+    EXPECT_FALSE(isGold(top)) << "moving during the fly lights nothing";
+    ui->click(onCube(*ui, {1.0, 0.0, 0.0}));
+    waitForCamera(commands);
+    expectDirection(commands.camera(), {-1.0, 0.0, 0.0}, "second click");
+    EXPECT_NEAR(commands.camera().scale(), fitted, 0.5 * fitted);
+    const QPointF right = ui->viewCubeRect().center() + QPointF(0.0, 20.0);
+    ui->move(right);
+    EXPECT_TRUE(isGold(right)) << "hover is back after the fly";
+}
+
+TEST_F(ViewportTest, CubeClickWorksInAnEmptyDesign)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    app::CameraCommands& commands = *ui->window().cameraCommands();
+    ui->trigger("Home");
+    waitForCamera(commands);
+    ui->click(onCube(*ui, {0.0, 0.0, 1.0}));
+    waitForCamera(commands);
+    expectDirection(commands.camera(), {0.0, 0.0, -1.0}, "empty");
+    EXPECT_TRUE(commands.camera().isUsable());
 }
 
 TEST_F(ViewportTest, OrbitsAroundTheDepthUnderTheCursor)

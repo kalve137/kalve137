@@ -307,3 +307,25 @@ TEST(Transition, EndsOnTheTargetAndCopesWithBadTime)
     const camera::Transition instant(start, end, 0.0);
     EXPECT_EQ(instant.at(0.0).eye(), end.eye());
 }
+
+TEST(CameraViews, CenterMovesToTheDepthOfAPointWithoutChangingThePicture)
+{
+    for (const Projection projection : {Projection::Orthographic, Projection::Perspective}) {
+        const Camera before = placed(projection);
+        Camera camera = before;
+        const Vec3 point = before.center() + before.direction() * -90.0 + before.up() * 25.0;
+        ASSERT_TRUE(camera::centerAtDepthOf(camera, point));
+        EXPECT_NEAR(dot(camera.center() - point, before.direction()), 0.0, kTolerance);
+        EXPECT_LT(distance(camera.direction(), before.direction()), kTolerance);
+        for (const Vec3& seen : {point, Vec3{0.0, 0.0, 0.0}, Vec3{40.0, -20.0, 15.0}}) {
+            const Vec3 was = before.project(seen);
+            const Vec3 is = camera.project(seen);
+            EXPECT_NEAR(is.x, was.x, kTolerance);
+            EXPECT_NEAR(is.y, was.y, kTolerance);
+        }
+    }
+    Camera behind = placed(Projection::Perspective);
+    const Vec3 center = behind.center();
+    EXPECT_FALSE(camera::centerAtDepthOf(behind, behind.eye() - behind.direction() * 10.0));
+    EXPECT_LT(distance(behind.center(), center), kTolerance);
+}

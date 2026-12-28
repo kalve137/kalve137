@@ -11,6 +11,7 @@
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
 #include "app/shell/startup_options.h"
+#include "app/view/camera_commands.h"
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
@@ -395,6 +396,14 @@ TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
     EXPECT_TRUE(ui->window().isOpening());
     EXPECT_FALSE(ui->window().centralWidget()->isEnabled());
     EXPECT_FALSE(ui->action("Save")->isEnabled());
+    if (ui->viewport() != nullptr) {
+        ui->click(ui->viewCubeRect().center());
+        for (QAbstractButton* button : ui->viewport()->findChildren<QAbstractButton*>()) {
+            EXPECT_FALSE(button->isEnabled()) << button->accessibleName().toStdString();
+            button->click();
+        }
+        EXPECT_FALSE(ui->window().cameraCommands()->isAnimating()) << "cube and arrows wait for the design";
+    }
     ASSERT_NE(openCancel(ui->window()), nullptr);
     EXPECT_FALSE(openCancel(ui->window())->isHidden());
     EXPECT_EQ(ui->statusText(), QStringLiteral("Opening dodecahedron.k137..."));

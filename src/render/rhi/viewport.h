@@ -126,6 +126,8 @@ public:
     const std::optional<ViewCubeStyle>& viewCube() const { return m_cubeStyle; }
     void setNavBarArea(const QRectF& area);
     QRectF viewCubeRect() const;
+    bool isOverViewCube(QPointF position) const { return viewCubeFacetAt(position).has_value(); }
+    void setViewCubeHoverPaused(bool paused);
     ViewCubeDraw viewCubeDraw() const;
     void setTextFamily(const QString& family);
     void setHighlight(Highlight highlight);
@@ -169,6 +171,8 @@ signals:
     void capturedPress(QPointF position, Qt::KeyboardModifiers modifiers);
     void capturedRelease(QPointF position);
     void capturedDoubleClick(QPointF position);
+    void viewCubePressed();
+    void viewCubeClicked(camera::Vec3 back);
 
 protected:
     void initialize(QRhiCommandBuffer* buffer) override;
@@ -184,6 +188,11 @@ protected:
 
 private:
     struct IdTargets;
+    struct CubePress {
+        CubeView view;
+        std::optional<std::size_t> facet;
+        bool held = true;
+    };
 
     void updateChunks();
     const ChunkSet& pickChunks() const { return m_pickScene ? m_pickChunks : m_chunks; }
@@ -197,7 +206,12 @@ private:
     void refreshHandles();
     void refreshActiveSketch();
     void refreshViewCube();
+    CubeView shownViewCube() const;
+    std::optional<std::size_t> viewCubeFacetAt(QPointF position) const;
     bool hoverViewCube(std::optional<QPointF> pointer);
+    bool pressViewCube(QPointF position, bool again);
+    bool releaseViewCube(QPointF position);
+    Qt::MouseButtons buttonsPastViewCube(Qt::MouseButtons buttons) const;
     void record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target);
     bool ensureIdTargets(QSize size);
     QRhiTexture* resolvedTexture() const;
@@ -246,6 +260,8 @@ private:
     std::optional<ScreenBox> m_navBar;
     std::optional<QPointF> m_cubePointer;
     std::optional<std::size_t> m_cubeHovered;
+    std::optional<CubePress> m_cubePress;
+    bool m_cubeHoverPaused = false;
     ViewCubeGeometry m_cubeGeometry;
     std::uint64_t m_cubeRevision = 0;
     QString m_textFamily = QStringLiteral("Roboto");
