@@ -158,6 +158,8 @@ private:
     void importStep();
     void showSkippedSurfaces(int count);
     void hideSkippedSurfaces();
+    void showDevice();
+    void updateSoftwareNotice();
     void exportStep();
     void exportStl();
     std::filesystem::path exportPath(const QString& extension, const QString& filter);
@@ -232,6 +234,9 @@ private:
     QTimer* m_openPoll = nullptr;
     QLabel* m_skippedSurfaces = nullptr;
     QToolButton* m_skippedDismiss = nullptr;
+    QLabel* m_softwareNotice = nullptr;
+    QToolButton* m_softwareDismiss = nullptr;
+    bool m_softwareDismissed = false;
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
 

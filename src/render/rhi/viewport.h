@@ -66,6 +66,7 @@ struct IdPick {
 StartProblem startProblem(const DeviceProbe& probe);
 StartProblem checkStart(GraphicsApi api);
 bool canStart(GraphicsApi api);
+bool isSoftwareDevice(bool cpuDevice, const QString& name);
 QLabel* makeFailureNotice(GraphicsApi api, StartProblem problem, QWidget* parent);
 
 class Viewport : public QRhiWidget {
@@ -148,6 +149,7 @@ public:
     bool hasFailed() const { return m_failed; }
     QString backendName() const { return m_backend; }
     QString deviceName() const { return m_device; }
+    bool isSoftware() const { return m_software; }
     const ChunkSet& chunks() const { return m_chunks; }
     const RhiBackend* backend() const { return m_bodies.get(); }
     std::optional<double> benchFrame();
@@ -162,6 +164,7 @@ public:
 
 signals:
     void ready();
+    void deviceChanged();
     void resized();
     void sceneChanged();
     void cameraChanged();
@@ -288,6 +291,7 @@ private:
     QString m_device;
     QLabel* m_message = nullptr;
     double m_updateMs = 0.0;
+    bool m_software = false;
     bool m_ready = false;
     bool m_failed = false;
     bool m_leftCaptured = false;

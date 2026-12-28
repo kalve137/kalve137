@@ -264,8 +264,10 @@ TEST_F(FilesTest, ImportSaysHowManySurfacesItSkippedUntilDismissed)
     };
     const auto importParts = [this, choose](const std::vector<geometry::StepPart>& parts) {
         choose(parts);
+        answerDialog([](QWidget& widget) { EXPECT_EQ(widget.windowTitle(), QStringLiteral("Import STEP")); });
         ui->trigger("Import STEP...");
         ui->settle(kLateResultMs);
+        EXPECT_LE(pendingAnswers(), 1U);
     };
     const QStatusBar& bar = *ui->window().statusBar();
 
