@@ -27,6 +27,7 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QSignalSpy>
+#include <QVariantAnimation>
 #include <QWheelEvent>
 
 #include <gp_Pnt.hxx>
@@ -44,6 +45,7 @@ namespace {
 constexpr int kWheelStep = 120;
 constexpr double kZoomedIn = 0.25;
 constexpr double kUnderCube = 15.0;
+constexpr int kHeldFlyMs = 3600000;
 
 void openSample(UiDriver& ui)
 {
@@ -249,15 +251,18 @@ TEST_F(ViewportTest, CubeClickDuringAFlyTurnsOnAndHoverWaitsForTheEnd)
     const QPointF top = onCube(*ui, {0.0, 0.0, 1.0});
     ui->move(top);
     EXPECT_TRUE(isGold(top));
-    ui->press(top);
-    ui->release(top);
+    sendMouse(*canvas, QEvent::MouseButtonPress, top, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(*canvas, QEvent::MouseButtonRelease, top, Qt::LeftButton, Qt::NoButton);
     ASSERT_TRUE(commands.isAnimating());
+    auto* fly = commands.findChild<QVariantAnimation*>();
+    ASSERT_NE(fly, nullptr);
+    fly->setDuration(kHeldFlyMs);
+    fly->setCurrentTime(kHeldFlyMs / 2);
     EXPECT_FALSE(isGold(top));
     ui->move(top);
     EXPECT_FALSE(isGold(top)) << "moving during the fly lights nothing";
-    const QPointF side = onCube(*ui, {1.0, 0.0, 0.0});
-    sendMouse(*canvas, QEvent::MouseButtonPress, side, Qt::LeftButton, Qt::LeftButton);
-    sendMouse(*canvas, QEvent::MouseButtonRelease, side, Qt::LeftButton, Qt::NoButton);
+    ASSERT_TRUE(commands.isAnimating());
+    ui->click(onCube(*ui, {1.0, 0.0, 0.0}));
     waitForCamera(commands);
     expectDirection(commands.camera(), {-1.0, 0.0, 0.0}, "second click");
     EXPECT_NEAR(commands.camera().scale(), fitted, 0.5 * fitted);
