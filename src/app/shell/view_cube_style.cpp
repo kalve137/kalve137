@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "app/view/view_cube_style.h"
+#include "app/shell/view_cube_style.h"
 
 #include "app/sketch/sketch_view_items.h"
 #include "app/theme/theme.h"
