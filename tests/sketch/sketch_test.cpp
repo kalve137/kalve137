@@ -12,6 +12,7 @@
 #include <limits>
 #include <numbers>
 #include <string>
+#include <vector>
 
 using namespace kalve137::sketch;
 
@@ -261,6 +262,39 @@ TEST(Profiles, OverlappingCirclesSplitIntoThree)
     s.addCircle(s.addPoint({0, 0}), 10.0);
     s.addCircle(s.addPoint({12, 0}), 10.0);
     EXPECT_EQ(findProfiles(s, kPlane).size(), 3u);
+}
+
+TEST(Profiles, CrossingCirclesGiveThreeDifferentKeys)
+{
+    Sketch s;
+    const Id left = s.addCircle(s.addPoint({0, 0}), 10.0);
+    const Id right = s.addCircle(s.addPoint({12, 0}), 10.0);
+    const gp_Ax3 flipped(gp_Pnt(3, 4, 5), gp_Dir(0, 0, -1), gp_Dir(0, 1, 0));
+    gp_Ax3 mirrored;
+    mirrored.ZReverse();
+    for (const gp_Ax3& plane : {kPlane, flipped, mirrored}) {
+        const auto profiles = findProfiles(s, plane);
+        ASSERT_EQ(profiles.size(), 3u);
+        const auto keyAt = [&](Vec2 p) { return outerCurves(profiles.at(*profileAt(profiles, plane, p)), s, plane); };
+        EXPECT_EQ(keyAt({-5, 0}), (std::vector<Id>{-right, left}));
+        EXPECT_EQ(keyAt({6, 0}), (std::vector<Id>{left, right}));
+        EXPECT_EQ(keyAt({17, 0}), (std::vector<Id>{-left, right}));
+    }
+}
+
+TEST(Profiles, OuterCurvesTellTheSidesOfLinesAndArcsAndLeaveHolesOut)
+{
+    Sketch s;
+    const Rectangle r = addRectangle(s, {0, 0}, {40, 20});
+    s.addCircle(s.addPoint({30, 10}), 4.0);
+    const Id divider = s.addLine(s.addPoint({20, 0}), s.addPoint({20, 20}));
+    const Id bump = s.addArc(s.addPoint({40, 10}), s.addPoint({40, 5}), s.addPoint({40, 15}));
+    s.addLine(s.addPoint({2, 2}), s.addPoint({6, 6}));
+    const auto profiles = findProfiles(s, kPlane);
+    const auto keyAt = [&](Vec2 p) { return outerCurves(profiles.at(*profileAt(profiles, kPlane, p)), s, kPlane); };
+    EXPECT_EQ(keyAt({10, 10}), (std::vector<Id>{r.sides[0], r.sides[2], r.sides[3], divider}));
+    EXPECT_EQ(keyAt({22, 2}), (std::vector<Id>{-divider, r.sides[0], r.sides[1], r.sides[2]}));
+    EXPECT_EQ(keyAt({42, 10}), (std::vector<Id>{-r.sides[1], bump}));
 }
 
 TEST(Profiles, ConstructionAndOpenCurvesAreIgnored)

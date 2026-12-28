@@ -61,6 +61,7 @@ DesignSession::tryEdit(const QString& label,
                        const std::function<std::optional<core::ExpressionError>(core::Document&)>& change)
 {
     core::Document candidate = m_document;
+    core::keyProfiles(candidate, m_model);
     std::optional<core::ExpressionError> error = change(candidate);
     if (!error) {
         core::reconcileExpressions(m_document, candidate);

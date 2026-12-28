@@ -209,22 +209,27 @@ Id Sketch::addConstraint(ConstraintKind kind, std::vector<Id> refs, double value
     return id;
 }
 
+void Sketch::raiseNextId(Id next)
+{
+    m_nextId = std::max(m_nextId, next);
+}
+
 void Sketch::insertPoint(Id id, Point point)
 {
     m_points.insert_or_assign(id, point);
-    m_nextId = std::max(m_nextId, id + 1);
+    raiseNextId(id + 1);
 }
 
 void Sketch::insertCurve(Id id, Curve curve)
 {
     m_curves.insert_or_assign(id, std::move(curve));
-    m_nextId = std::max(m_nextId, id + 1);
+    raiseNextId(id + 1);
 }
 
 void Sketch::insertConstraint(Id id, Constraint constraint)
 {
     m_constraints.insert_or_assign(id, std::move(constraint));
-    m_nextId = std::max(m_nextId, id + 1);
+    raiseNextId(id + 1);
 }
 
 void Sketch::remove(Id id)

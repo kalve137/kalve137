@@ -131,7 +131,7 @@ private:
     void buildFeature(const Feature& feature, const ExtrudeFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const std::vector<TopoDS_Face> faces = resolveProfiles(state, data.profiles);
+        const std::vector<TopoDS_Face> faces = pickedFaces(state, data.profiles);
         const gp_Vec normal(state.plane.Direction());
         gp_Vec from(0.0, 0.0, 0.0);
         gp_Vec to = normal * data.distance;
@@ -242,7 +242,7 @@ private:
     void buildFeature(const Feature& feature, const RevolveFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const std::vector<TopoDS_Face> faces = resolveProfiles(state, data.profiles);
+        const std::vector<TopoDS_Face> faces = pickedFaces(state, data.profiles);
         const gp_Ax1 axis = resolveAxis(data.axis);
         const double angle = std::clamp(data.angleDegrees, 0.0, 360.0) * std::numbers::pi / 180.0;
         const TopoDS_Shape tool = geometry::revolve(faces, axis, angle);
@@ -516,15 +516,14 @@ private:
         return it->second;
     }
 
-    static std::vector<TopoDS_Face> resolveProfiles(const SketchState& state, const ProfileRef& ref)
+    static std::vector<TopoDS_Face> pickedFaces(const SketchState& state, const ProfileRef& ref)
     {
         if (ref.seeds.empty()) {
             throw FeatureError("No profiles selected");
         }
         std::vector<TopoDS_Face> faces;
         std::vector<std::size_t> used;
-        for (const sketch::Vec2& seed : ref.seeds) {
-            const auto index = sketch::profileAt(state.profiles, state.plane, seed);
+        for (const std::optional<std::size_t>& index : resolveProfiles(state, ref.seeds)) {
             if (!index) {
                 throw FeatureError("A profile this feature uses no longer exists");
             }

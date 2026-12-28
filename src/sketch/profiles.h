@@ -27,6 +27,8 @@ std::vector<TopoDS_Face> findProfiles(const Sketch& sketch, const gp_Ax3& plane)
 
 std::optional<Vec2> interiorPoint(const TopoDS_Face& face, const gp_Ax3& plane);
 
+std::vector<Id> outerCurves(const TopoDS_Face& face, const Sketch& sketch, const gp_Ax3& plane);
+
 std::optional<std::size_t> profileAt(const std::vector<TopoDS_Face>& profiles, const gp_Ax3& plane, Vec2 p);
 
 Placement placementOf(const gp_Ax3& plane);

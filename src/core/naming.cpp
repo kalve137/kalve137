@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <ranges>
@@ -156,6 +158,43 @@ bool facesMatch(const geometry::FaceNames& names, const NCollection_List<TopoDS_
         }
     }
     return true;
+}
+
+std::optional<std::size_t> followCurves(const SketchState& state, const std::vector<std::vector<sketch::Id>>& loops,
+                                        const ProfilePick& pick)
+{
+    std::vector<sketch::Id> kept;
+    std::ranges::copy_if(pick.curves, std::back_inserter(kept), [&](sketch::Id side) {
+        const sketch::Curve* curve = state.solved.curve(std::abs(side));
+        return curve != nullptr && !curve->construction;
+    });
+    if (kept.empty()) {
+        return std::nullopt;
+    }
+    std::vector<std::size_t> same;
+    std::vector<std::size_t> holding;
+    for (std::size_t i = 0; i < loops.size(); ++i) {
+        if (loops[i] == kept) {
+            same.push_back(i);
+        } else if (std::ranges::includes(loops[i], kept)) {
+            holding.push_back(i);
+        }
+    }
+    const std::vector<std::size_t>& found = same.empty() ? holding : same;
+    if (found.size() == 1) {
+        return found.front();
+    }
+    const std::optional<std::size_t> at = sketch::profileAt(state.profiles, state.plane, pick.point);
+    return at && std::ranges::find(same, *at) != same.end() ? at : std::nullopt;
+}
+
+ProfileRef* profilesOf(FeatureData& data)
+{
+    if (auto* extrude = std::get_if<ExtrudeFeature>(&data)) {
+        return &extrude->profiles;
+    }
+    auto* revolve = std::get_if<RevolveFeature>(&data);
+    return revolve != nullptr ? &revolve->profiles : nullptr;
 }
 
 std::optional<gp_Pln> planeOf(const TopoDS_Face& face)
@@ -476,6 +515,54 @@ std::optional<gp_Ax1> holeAxis(const std::vector<Body>& bodies, const TopoRef& r
     }
     const std::optional<gp_Dir> outward = geometry::faceNormal(hit->face, at);
     return outward ? std::optional<gp_Ax1>(gp_Ax1(at, outward->Reversed())) : std::nullopt;
+}
+
+std::optional<ProfilePick> profilePick(const SketchState& state, std::size_t profile)
+{
+    const TopoDS_Face& face = state.profiles.at(profile);
+    const std::optional<sketch::Vec2> inside = sketch::interiorPoint(face, state.plane);
+    if (!inside) {
+        return std::nullopt;
+    }
+    return ProfilePick(*inside, sketch::outerCurves(face, state.solved, state.plane));
+}
+
+std::vector<std::optional<std::size_t>> resolveProfiles(const SketchState& state, const std::vector<ProfilePick>& picks)
+{
+    std::vector<std::vector<sketch::Id>> loops;
+    if (std::ranges::any_of(picks, [](const ProfilePick& pick) { return !pick.curves.empty(); })) {
+        loops.reserve(state.profiles.size());
+        for (const TopoDS_Face& face : state.profiles) {
+            loops.push_back(sketch::outerCurves(face, state.solved, state.plane));
+        }
+    }
+    std::vector<std::optional<std::size_t>> found;
+    found.reserve(picks.size());
+    for (const ProfilePick& pick : picks) {
+        found.push_back(pick.curves.empty() ? sketch::profileAt(state.profiles, state.plane, pick.point)
+                                            : followCurves(state, loops, pick));
+    }
+    return found;
+}
+
+void keyProfiles(Document& document, const Model& model)
+{
+    for (const Feature& feature : document.features()) {
+        ProfileRef* ref = profilesOf(document.find(feature.id)->data);
+        const auto state = ref != nullptr ? model.sketches.find(ref->sketch) : model.sketches.end();
+        if (state == model.sketches.end()) {
+            continue;
+        }
+        const SketchState& shown = state->second;
+        for (ProfilePick& pick : ref->seeds) {
+            if (!pick.curves.empty()) {
+                continue;
+            }
+            if (const std::optional<std::size_t> index = sketch::profileAt(shown.profiles, shown.plane, pick.point)) {
+                pick.curves = sketch::outerCurves(shown.profiles[*index], shown.solved, shown.plane);
+            }
+        }
+    }
 }
 
 geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,

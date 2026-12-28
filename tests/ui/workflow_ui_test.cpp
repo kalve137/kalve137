@@ -55,6 +55,9 @@ TEST_F(WorkflowTest, SketchesARectangleAndExtrudesIt)
     ASSERT_EQ(state["bodies"].size(), 1U) << state.dump(2);
     EXPECT_NEAR(state["bodies"][0]["volume"].get<double>(), 40.0 * 20.0 * 15.0, 1e-6) << state.dump(2);
     EXPECT_EQ(state["bodies"][0]["faces"], 6);
+    const auto& made = std::get<core::ExtrudeFeature>(ui->session().document().features().back().data);
+    ASSERT_EQ(made.profiles.seeds.size(), 1U);
+    EXPECT_EQ(made.profiles.seeds.front().curves.size(), 4U) << "the pick names the sides of its profile";
     ui->save("body");
 }
 

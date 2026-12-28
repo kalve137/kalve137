@@ -203,6 +203,38 @@ TEST_F(DesignSessionTest, ADesignStartsFromItsOwnVisibility)
     EXPECT_EQ(shown, (std::vector<std::pair<bool, bool>>{{true, false}, {false, true}}));
 }
 
+TEST(DesignSessionProfiles, AnOlderPickGainsCurvesAtTheNextEdit)
+{
+    core::Document older;
+    core::SketchFeature circle;
+    const sketch::Id center = circle.sketch.addPoint({0, 0});
+    const sketch::Id outline = circle.sketch.addCircle(center, 2.0);
+    const core::FeatureId sketch = older.add(std::move(circle));
+    core::ExtrudeFeature pad;
+    pad.profiles = {sketch, {{{0, 0}}}};
+    const core::FeatureId extrude = older.add(std::move(pad));
+    DesignSession session;
+    session.reset(std::move(older), {});
+    const auto curves = [&] {
+        return std::get<core::ExtrudeFeature>(session.document().find(extrude)->data).profiles.seeds.front().curves;
+    };
+    EXPECT_TRUE(curves().empty());
+    EXPECT_FALSE(session.isDirty());
+
+    session.edit(QStringLiteral("Move Circle"), [&](core::Document& document) {
+        std::get<core::SketchFeature>(document.find(sketch)->data).sketch.point(center)->pos = {30, 0};
+    });
+    EXPECT_EQ(curves(), std::vector<sketch::Id>{outline});
+    EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
+
+    session.undo();
+    EXPECT_TRUE(curves().empty());
+    EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
+    session.redo();
+    EXPECT_EQ(curves(), std::vector<sketch::Id>{outline});
+    EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
+}
+
 TEST(DesignSessionParameters, OneEditIsOneUndoStep)
 {
     DesignSession session;

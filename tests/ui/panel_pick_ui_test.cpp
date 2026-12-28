@@ -254,6 +254,10 @@ TEST_F(PanelPickPairTest, ShowsThePickedProfileUntilThePanelCloses)
     ui->trigger("Extrude");
     ASSERT_TRUE(ui->state()["featurePanel"]);
     EXPECT_EQ(ui->viewport()->sketchLook().highlighted.size(), 1U);
+    ui->click(gp_Pnt(-15, -5, 0));
+    EXPECT_TRUE(ui->viewport()->sketchLook().highlighted.empty()) << "a second click drops the pick";
+    ui->click(gp_Pnt(-15, -5, 0));
+    EXPECT_EQ(ui->viewport()->sketchLook().highlighted.size(), 1U);
     ui->key(Qt::Key_Escape);
     ASSERT_FALSE(ui->state()["featurePanel"]);
     EXPECT_TRUE(ui->viewport()->sketchLook().highlighted.empty());

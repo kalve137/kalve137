@@ -310,7 +310,7 @@ bool openGhostExtrude(MainWindow& window)
     session->edit(QStringLiteral("Bench ghost"), [&](core::Document& document) {
         const core::FeatureId sketchId = document.add(std::move(profile));
         core::ExtrudeFeature data;
-        data.profiles = {.sketch = sketchId, .seeds = {{cx, cy}}};
+        data.profiles = {.sketch = sketchId, .seeds = {{{cx, cy}}}};
         data.extent = core::ExtrudeExtent::Symmetric;
         data.distance = std::max({2.0 * std::abs(zmin), 2.0 * std::abs(zmax), kMinGhostDepth});
         extrude = document.add(std::move(data));

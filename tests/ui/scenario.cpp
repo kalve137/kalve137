@@ -42,7 +42,7 @@ core::Document blockDocument()
     s.addConstraint(sketch::ConstraintKind::Horizontal, {s.addLine(c, d)});
     s.addConstraint(sketch::ConstraintKind::Vertical, {s.addLine(d, a)});
     core::ExtrudeFeature pad;
-    pad.profiles = {document.add(std::move(base)), {{0.0, 0.0}}};
+    pad.profiles = {document.add(std::move(base)), {{{0.0, 0.0}}}};
     pad.distance = kBlockHeight;
     pad.bodyName = document.takeBodyName();
     document.add(std::move(pad));

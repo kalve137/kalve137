@@ -112,7 +112,7 @@ Design blockThenSketchThenBody()
     s.addLine(c, d);
     s.addLine(d, a);
     core::ExtrudeFeature pad;
-    pad.profiles = {design.doc.add(std::move(base)), {{40.0, 0.0}}};
+    pad.profiles = {design.doc.add(std::move(base)), {{{40.0, 0.0}}}};
     pad.distance = 10.0;
     pad.bodyName = design.doc.takeBodyName();
     design.later = design.doc.add(std::move(pad));
