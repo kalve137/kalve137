@@ -90,6 +90,8 @@ add_library(kalve137_app STATIC
     shell/toolbar_fit.h
     shell/version_dialog.cpp
     shell/version_dialog.h
+    shell/view_cube_style.cpp
+    shell/view_cube_style.h
     sketch/badge_placement.cpp
     sketch/badge_placement.h
     sketch/constraint_badge.cpp
@@ -149,8 +151,6 @@ add_library(kalve137_app STATIC
     view/view_controls.h
     view/view_cube_arrows.cpp
     view/view_cube_arrows.h
-    view/view_cube_style.cpp
-    view/view_cube_style.h
     view/view_overlay.cpp
     view/view_overlay.h
     view/view_projection.cpp
