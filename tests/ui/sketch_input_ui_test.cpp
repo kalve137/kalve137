@@ -23,6 +23,7 @@
 #include <QRect>
 #include <QRectF>
 #include <QSignalSpy>
+#include <QString>
 #include <QWidget>
 
 #include <gtest/gtest.h>
@@ -423,6 +424,37 @@ TEST_F(SketchInputTest, ActiveSketchFollowsTheCameraHereAndOnOpenGl)
     view.setViewportStyle(canvas.viewportStyle());
     view.setScene(canvas.scene());
     check(view, "opengl");
+}
+
+TEST_F(SketchInputTest, CubeClickTurnsTheViewAndLeavesTheSketchAlone)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketch::Vec2 label;
+    app::SketchEditor* editor = openInputSketch(*ui, label);
+    ASSERT_NE(editor, nullptr);
+    ui->settle();
+    const std::size_t points = editor->shownSketch().points().size();
+    const std::size_t curves = editor->shownSketch().curves().size();
+    for (const char* tool : {"Line", "Circle"}) {
+        ui->trigger("Home");
+        ui->settle();
+        ui->trigger(tool);
+        const QString hint = editor->hint();
+        const camera::Vec3 before = ui->viewport()->camera().direction();
+        const QPointF cube = ui->viewCubeRect().center() + QPointF(0.0, -30.0);
+        ui->click(cube);
+        ui->settle();
+        EXPECT_GT(camera::distance(before, ui->viewport()->camera().direction()), 0.1) << tool;
+        ui->doubleClick(ui->viewCubeRect().center());
+        ui->settle();
+        EXPECT_EQ(editor->shownSketch().points().size(), points) << tool;
+        EXPECT_EQ(editor->shownSketch().curves().size(), curves) << tool;
+        EXPECT_EQ(editor->hint(), hint) << tool << " got no first point";
+        EXPECT_EQ(ui->state()["sketch"], 1) << tool;
+        ui->key(Qt::Key_Escape);
+    }
 }
 
 } // namespace

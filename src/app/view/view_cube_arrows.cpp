@@ -4,13 +4,14 @@
 #include "app/view/view_cube_arrows.h"
 
 #include "app/theme/theme.h"
-
-#include "viewer/occt_view_widget.h"
+#include "app/view/camera_commands.h"
+#include "app/view/view_projection.h"
 
 #include <QAbstractButton>
 #include <QCursor>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPainterPathStroker>
@@ -142,9 +143,11 @@ private:
 
 } // namespace
 
-ViewCubeArrows::ViewCubeArrows(viewer::OcctViewWidget* view) : QObject(view), m_view(view)
+ViewCubeArrows::ViewCubeArrows(const ViewProjection& projection, CameraCommands& commands)
+    : QObject(projection.canvas()), m_canvas(projection.canvas()), m_commands(&commands)
 {
-    using viewer::ViewTurn;
+    using camera::ViewTurn;
+    QWidget* view = m_canvas;
     add(new StepArrow({0, 1}, view), ViewTurn::Up, tr("Turn Up"));
     add(new StepArrow({0, -1}, view), ViewTurn::Down, tr("Turn Down"));
     add(new StepArrow({1, 0}, view), ViewTurn::Left, tr("Turn Left"));
@@ -153,52 +156,54 @@ ViewCubeArrows::ViewCubeArrows(viewer::OcctViewWidget* view) : QObject(view), m_
     add(new RollArrow(false, view), ViewTurn::RollCounterclockwise, tr("Roll Counterclockwise"));
 
     view->installEventFilter(this);
-    connect(view, &viewer::OcctViewWidget::pointerMoved, this, [this] { refresh(); });
-    connect(view, &viewer::OcctViewWidget::rendered, this, [this] { refresh(); }, Qt::QueuedConnection);
-    refresh();
+    connect(&projection, &ViewProjection::changed, this, [this] { refresh(QCursor::pos()); }, Qt::QueuedConnection);
+    refresh(QCursor::pos());
 }
 
 bool ViewCubeArrows::eventFilter(QObject* watched, QEvent* event)
 {
     const QEvent::Type type = event->type();
+    if (type == QEvent::MouseMove && watched == m_canvas) {
+        refresh(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+    }
     if (type == QEvent::Enter || type == QEvent::Leave || type == QEvent::Resize || type == QEvent::Show) {
-        QMetaObject::invokeMethod(this, [this] { refresh(); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] { refresh(QCursor::pos()); }, Qt::QueuedConnection);
     }
     return QObject::eventFilter(watched, event);
 }
 
-void ViewCubeArrows::add(QAbstractButton* button, viewer::ViewTurn turn, const QString& name)
+void ViewCubeArrows::add(QAbstractButton* button, camera::ViewTurn turn, const QString& name)
 {
     button->setAccessibleName(name);
     button->setFocusPolicy(Qt::NoFocus);
     button->hide();
     button->installEventFilter(this);
-    connect(button, &QAbstractButton::clicked, m_view, [view = m_view, turn] { view->turnView(turn); });
+    connect(button, &QAbstractButton::clicked, m_commands, [this, turn] { m_commands->turnView(turn); });
     m_arrows.push_back({button, turn});
 }
 
 void ViewCubeArrows::place() const
 {
-    const QRectF cube = m_view->viewCubeRect();
+    const QRectF cube = m_commands->viewCubeRect();
     const QPointF center = cube.center();
     const double halfSize = cube.width() / 2;
     for (const Arrow& arrow : m_arrows) {
         QPointF at;
         switch (arrow.turn) {
-        case viewer::ViewTurn::Up:
+        case camera::ViewTurn::Up:
             at = {center.x(), cube.top() - kArrowDistance};
             break;
-        case viewer::ViewTurn::Down:
+        case camera::ViewTurn::Down:
             at = {center.x(), cube.bottom() + kArrowDistance};
             break;
-        case viewer::ViewTurn::Left:
+        case camera::ViewTurn::Left:
             at = {cube.left() - kArrowDistance, center.y()};
             break;
-        case viewer::ViewTurn::Right:
+        case camera::ViewTurn::Right:
             at = {cube.right() + kArrowDistance, center.y()};
             break;
-        case viewer::ViewTurn::RollClockwise:
-        case viewer::ViewTurn::RollCounterclockwise:
+        case camera::ViewTurn::RollClockwise:
+        case camera::ViewTurn::RollCounterclockwise:
             static_cast<RollArrow*>(arrow.button)->place(center, halfSize);
             continue;
         }
@@ -208,9 +213,9 @@ void ViewCubeArrows::place() const
     }
 }
 
-void ViewCubeArrows::refresh() const
+void ViewCubeArrows::refresh(QPoint pointer) const
 {
-    const bool show = wanted();
+    const bool show = wanted(pointer);
     if (show) {
         place();
     }
@@ -219,9 +224,9 @@ void ViewCubeArrows::refresh() const
     }
 }
 
-bool ViewCubeArrows::wanted() const
+bool ViewCubeArrows::wanted(QPoint pointer) const
 {
-    if (!m_view->isVisible() || !m_view->isActiveWindow() || !m_view->facesStandardView()) {
+    if (!m_canvas->isVisible() || !m_canvas->isActiveWindow() || !m_commands->facesStandardView()) {
         return false;
     }
     const bool onArrow =
@@ -229,10 +234,10 @@ bool ViewCubeArrows::wanted() const
     if (!onArrow && QGuiApplication::mouseButtons() != Qt::NoButton) {
         return false;
     }
-    const QPoint pointer = m_view->mapFromGlobal(QCursor::pos());
-    const QRectF zone =
-        m_view->viewCubeRect().adjusted(-kArrowHoverMargin, -kArrowHoverMargin, kArrowHoverMargin, kArrowHoverMargin);
-    return m_view->rect().contains(pointer) && zone.contains(pointer);
+    const QPoint local = m_canvas->mapFromGlobal(pointer);
+    const QRectF zone = m_commands->viewCubeRect().adjusted(-kArrowHoverMargin, -kArrowHoverMargin, kArrowHoverMargin,
+                                                            kArrowHoverMargin);
+    return m_canvas->rect().contains(local) && zone.contains(local);
 }
 
 } // namespace kalve137::app

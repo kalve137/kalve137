@@ -42,26 +42,39 @@ constexpr double kWheelNotch = 120.0;
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
     event->accept();
-    if (m_leftCaptured && event->button() == Qt::LeftButton) {
+    const bool left = event->button() == Qt::LeftButton;
+    if (left && pressViewCube(event->position(), false)) {
+        return;
+    }
+    if (left && m_leftCaptured) {
         emit capturedPress(event->position(), event->modifiers());
         return;
     }
-    emit mousePressed(event->position(), event->button(), event->buttons(), event->modifiers());
+    emit mousePressed(event->position(), event->button(), buttonsPastViewCube(event->buttons()), event->modifiers());
 }
 
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
     event->accept();
-    if (m_leftCaptured && event->button() == Qt::LeftButton) {
+    const bool left = event->button() == Qt::LeftButton;
+    if (left && releaseViewCube(event->position())) {
+        return;
+    }
+    if (left && m_leftCaptured) {
         emit capturedRelease(event->position());
         return;
     }
-    emit mouseReleased(event->position(), event->button(), event->buttons(), event->modifiers());
+    emit mouseReleased(event->position(), event->button(), buttonsPastViewCube(event->buttons()), event->modifiers());
 }
 
 void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (m_leftCaptured && event->button() == Qt::LeftButton) {
+    const bool left = event->button() == Qt::LeftButton;
+    if (left && pressViewCube(event->position(), true)) {
+        event->accept();
+        return;
+    }
+    if (left && m_leftCaptured) {
         event->accept();
         emit capturedDoubleClick(event->position());
         return;
@@ -72,15 +85,18 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
     event->accept();
-    const bool overCube =
-        hoverViewCube(event->buttons() == Qt::NoButton ? std::optional(event->position()) : std::nullopt);
+    if (m_cubePress && !event->buttons().testFlag(Qt::LeftButton)) {
+        m_cubePress->held = false;
+    }
+    const Qt::MouseButtons buttons = buttonsPastViewCube(event->buttons());
+    const bool overCube = hoverViewCube(buttons == Qt::NoButton ? std::optional(event->position()) : std::nullopt);
     if (std::exchange(m_overCube, overCube) != overCube && overCube) {
         emit mouseLeft();
     }
-    if (overCube) {
+    if (overCube || (buttons == Qt::NoButton && event->buttons() != Qt::NoButton)) {
         return;
     }
-    emit mouseMoved(event->position(), event->buttons(), event->modifiers());
+    emit mouseMoved(event->position(), buttons, event->modifiers());
 }
 
 void Viewport::wheelEvent(QWheelEvent* event)

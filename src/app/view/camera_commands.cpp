@@ -45,6 +45,11 @@ CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* v
             [this](const QVariant& value) { show(m_transition.at(value.toDouble() * m_transition.seconds())); });
     m_navigation = new ViewportNavigation(*m_viewport, *this);
     connect(m_navigation, &ViewportNavigation::menuRequested, this, &CameraCommands::menuRequested);
+    connect(m_animation, &QVariantAnimation::stateChanged, m_viewport, [this](QAbstractAnimation::State state) {
+        m_viewport->setViewCubeHoverPaused(state == QAbstractAnimation::Running);
+    });
+    connect(m_viewport, &render::Viewport::viewCubePressed, this, &CameraCommands::centerOnSurface);
+    connect(m_viewport, &render::Viewport::viewCubeClicked, this, &CameraCommands::faceCube);
     connect(m_viewport, &render::Viewport::resized, this, &CameraCommands::syncViewport);
 }
 
@@ -122,7 +127,7 @@ void CameraCommands::saveView()
         return;
     }
     if (isReady()) {
-        m_savedView = isAnimating() ? m_transition.end() : m_camera;
+        m_savedView = target();
     }
 }
 
@@ -141,11 +146,7 @@ void CameraCommands::restoreSavedView()
     if (!saved || !isReady() || !saved->isUsable()) {
         return;
     }
-    change(Move::Animate, [&saved](camera::Camera& camera) {
-        const double aspect = camera.aspect();
-        camera = *saved;
-        camera.setAspect(aspect);
-    });
+    flyTo(*saved);
 }
 
 void CameraCommands::dropSavedView()
@@ -202,13 +203,75 @@ void CameraCommands::level()
     if (!isReady()) {
         return;
     }
-    camera::Camera leveled = isAnimating() ? m_transition.end() : m_camera;
+    camera::Camera leveled = target();
     if (!camera::level(leveled, leveled.center())) {
         return;
     }
-    change(Move::Animate, [&leveled](camera::Camera& camera) {
+    flyTo(leveled);
+}
+
+QRectF CameraCommands::viewCubeRect() const
+{
+    return m_viewport == nullptr ? m_view->viewCubeRect() : m_viewport->viewCubeRect();
+}
+
+bool CameraCommands::facesStandardView() const
+{
+    return m_viewport == nullptr ? m_view->facesStandardView() : isReady() && camera::facesStandardView(target());
+}
+
+void CameraCommands::turnView(camera::ViewTurn way)
+{
+    if (m_viewport == nullptr) {
+        m_view->turnView(way);
+        return;
+    }
+    if (!facesStandardView()) {
+        return;
+    }
+    camera::Camera end = target();
+    camera::turn(end, way);
+    flyTo(end);
+}
+
+void CameraCommands::centerOnSurface()
+{
+    const std::optional<camera::Viewport> size = viewport();
+    if (!isReady() || !size || isAnimating() ||
+        camera::showsAll(m_camera, m_viewport->fitBounds(kEmptySceneHalfSize))) {
+        return;
+    }
+    const SnapshotNavigationScene scene(*m_viewport);
+    const std::optional<camera::Vec3> surface = scene.pick(m_camera, *size, {size->width / 2, size->height / 2}, false);
+    camera::centerAtDepthOf(m_camera, surface ? *surface : scene.gravityPoint(m_camera, *size));
+}
+
+void CameraCommands::faceCube(const camera::Vec3& back)
+{
+    if (!isReady()) {
+        return;
+    }
+    centerOnSurface();
+    const std::optional<camera::Box> bounds = m_viewport->fitBounds(kEmptySceneHalfSize);
+    camera::Camera end = target();
+    const bool overview = camera::showsAll(end, bounds);
+    camera::faceDirection(end, back);
+    if (overview || !camera::showsAny(end, bounds)) {
+        fitTo(end);
+    }
+    flyTo(end);
+}
+
+const camera::Camera& CameraCommands::target() const
+{
+    return isAnimating() ? m_transition.end() : m_camera;
+}
+
+void CameraCommands::flyTo(const camera::Camera& end)
+{
+    change(Move::Animate, [end](camera::Camera& camera) {
         const double aspect = camera.aspect();
-        camera = leveled;
+        camera = end;
         camera.setAspect(aspect);
     });
 }

@@ -80,6 +80,7 @@ constexpr int kOrbitTimeoutMs = 120000;
 constexpr double kPercentile = 0.95;
 constexpr double kBytesPerMegabyte = 1024.0 * 1024.0;
 constexpr double kFirstPressStep = 20.0;
+constexpr double kCubeClickZoom = 4.0;
 
 struct ColdBuild {
     double ms = 0.0;
@@ -200,6 +201,42 @@ std::optional<double> firstPress(MainWindow& window)
     return frame ? std::optional(ms) : std::nullopt;
 }
 
+struct CubeClick {
+    double pressMs = 0.0;
+    double clickMs = 0.0;
+};
+
+std::optional<CubeClick> cubeClick(MainWindow& window, double zoom)
+{
+    render::Viewport* view = window.viewport();
+    if (view == nullptr) {
+        return std::nullopt;
+    }
+    CameraCommands& commands = *window.cameraCommands();
+    const camera::Camera saved = commands.camera();
+    commands.navigate(
+        [&](camera::Camera& camera, const camera::Viewport&) { return camera.setScale(saved.scale() / zoom); });
+    const QPointF cube = view->viewCubeRect().center();
+    QApplication::processEvents();
+    view->benchFrame();
+    QElapsedTimer timer;
+    timer.start();
+    sendMouse(*view, QEvent::MouseButtonPress, cube, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    const double pressMs = elapsedMs(timer);
+    QApplication::processEvents();
+    view->benchFrame();
+    timer.restart();
+    sendMouse(*view, QEvent::MouseButtonRelease, cube, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    const std::optional<double> frame = view->benchFrame();
+    const double clickMs = elapsedMs(timer);
+    const bool turning = commands.isAnimating();
+    commands.navigate([&](camera::Camera& camera, const camera::Viewport&) {
+        camera = saved;
+        return true;
+    });
+    return frame && turning ? std::optional(CubeClick{.pressMs = pressMs, .clickMs = clickMs}) : std::nullopt;
+}
+
 Orbit orbit(MainWindow& window)
 {
     if (render::Viewport* view = window.viewport()) {
@@ -263,6 +300,8 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     const bool ghost = sketch == nullptr && openGhostExtrude(window);
 
     const std::optional<double> pressMs = firstPress(window);
+    const std::optional<CubeClick> fitClick = cubeClick(window, 1.0);
+    const std::optional<CubeClick> zoomedClick = cubeClick(window, kCubeClickZoom);
     const Orbit timed = orbit(window);
     const std::optional<std::pair<double, double>> redrawMs =
         sketch != nullptr ? timeSketchRedraw(window, *sketch) : std::nullopt;
@@ -319,6 +358,13 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     }
     if (pressMs) {
         result.insert("first_press_ms", *pressMs);
+    }
+    if (fitClick) {
+        result.insert("cube_click_fit_ms", fitClick->clickMs);
+    }
+    if (zoomedClick) {
+        result.insert("cube_press_zoomed_ms", zoomedClick->pressMs);
+        result.insert("cube_click_zoomed_ms", zoomedClick->clickMs);
     }
     return writeResult(result, out);
 }

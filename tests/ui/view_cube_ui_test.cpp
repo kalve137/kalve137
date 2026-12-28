@@ -7,11 +7,17 @@
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
 #include "app/view/view_cube_arrows.h"
+#include "camera/camera.h"
+#include "camera/views.h"
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
+#include <QAbstractButton>
+#include <QApplication>
 #include <QColor>
 #include <QImage>
+#include <QList>
+#include <QMouseEvent>
 #include <QPoint>
 #include <QPointF>
 #include <QRect>
@@ -213,6 +219,50 @@ TEST_F(ViewCubeTest, HoverOverTheCubeKeepsTheModelBehindItQuiet)
     EXPECT_EQ(leaves.count(), 1);
     ui->move(ui->centerOf(ui->canvas()));
     EXPECT_EQ(moves.count(), 1);
+}
+
+TEST_F(ViewCubeTest, ArrowsShowNearTheCubeAndTurnWithoutZooming)
+{
+    const auto camera = [this] {
+        return ui->viewport() != nullptr ? ui->viewport()->camera() : ui->view().currentCamera();
+    };
+    const auto point = [this](QPointF at) {
+        QMouseEvent event(QEvent::MouseMove, at, ui->canvas()->mapToGlobal(at), Qt::NoButton, Qt::NoButton, {});
+        QApplication::sendEvent(ui->canvas(), &event);
+    };
+    ui->trigger("Open Sample");
+    const auto arrow = [this](const char* name) {
+        const QList<QAbstractButton*> buttons = ui->canvas()->findChildren<QAbstractButton*>();
+        const auto found =
+            std::ranges::find_if(buttons, [&](const auto* button) { return button->accessibleName() == name; });
+        return found == buttons.end() ? nullptr : *found;
+    };
+    for (const char* name :
+         {"Turn Up", "Turn Down", "Turn Left", "Turn Right", "Roll Clockwise", "Roll Counterclockwise"}) {
+        QAbstractButton* button = arrow(name);
+        ASSERT_NE(button, nullptr) << name;
+        ui->trigger("Home");
+        ui->settle();
+        const QRectF cube = ui->viewCubeRect();
+        const QPointF beside(cube.center().x(), cube.top() - app::kArrowHoverMargin + 2.0);
+        point(beside);
+        EXPECT_TRUE(button->isHidden()) << name << " in the home view";
+        ui->trigger("Front");
+        ui->settle();
+        point(beside);
+        EXPECT_FALSE(button->isHidden()) << name;
+        point(beside - QPointF(0.0, 4.0));
+        EXPECT_TRUE(button->isHidden()) << name << " outside the hover zone";
+        const camera::Camera before = camera();
+        button->click();
+        ui->settle();
+        const camera::Camera after = camera();
+        EXPECT_NEAR(after.scale(), before.scale(), 1e-9 * before.scale()) << name;
+        EXPECT_TRUE(camera::facesStandardView(after)) << name;
+        EXPECT_GT(camera::distance(after.up(), before.up()) + camera::distance(after.direction(), before.direction()),
+                  1.0)
+            << name;
+    }
 }
 
 TEST_F(ViewCubeTest, LowerTurnArrowFitsUnderTheCubeAtEveryWidth)

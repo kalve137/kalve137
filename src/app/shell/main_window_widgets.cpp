@@ -633,7 +633,7 @@ void MainWindow::createOverlays()
         connect(overlay, &ViewOverlay::placed, m_viewport,
                 [this, navBar] { m_viewport->setNavBarArea(navBar->geometry()); });
     }
-    new ViewCubeArrows(m_view);
+    new ViewCubeArrows(*m_viewProjection, *m_cameraCommands);
 }
 
 void MainWindow::updateActions()

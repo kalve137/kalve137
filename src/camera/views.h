@@ -23,6 +23,8 @@ bool facesStandardView(const Camera& camera);
 void turn(Camera& camera, ViewTurn way);
 bool level(Camera& camera, const Vec3& pivot);
 
+bool centerAtDepthOf(Camera& camera, const Vec3& point);
+
 bool showsAll(const Camera& camera, const std::optional<Box>& bounds);
 bool showsAny(const Camera& camera, const std::optional<Box>& bounds);
 

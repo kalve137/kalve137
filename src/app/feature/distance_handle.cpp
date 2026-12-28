@@ -9,6 +9,7 @@
 #include "app/theme/theme.h"
 #include "app/view/view_projection.h"
 
+#include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "viewer/grid.h"
 
@@ -357,6 +358,9 @@ std::optional<render::HandleItem> DistanceHandle::item() const
 
 bool DistanceHandle::hits(QPointF pos) const
 {
+    if (m_projection.viewport() != nullptr && m_projection.viewport()->isOverViewCube(pos)) {
+        return false;
+    }
     if (m_shown && headOn()) {
         const QPointF off = pos - m_projection.toScreen(tip());
         return std::hypot(off.x(), off.y()) <= kRingHitPixels;

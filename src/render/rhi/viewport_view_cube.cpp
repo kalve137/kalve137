@@ -56,7 +56,55 @@ bool Viewport::hoverViewCube(std::optional<QPointF> pointer)
     if (m_cubeHovered != before) {
         update();
     }
-    return m_cubeHovered.has_value();
+    return pointer && isOverViewCube(*pointer);
+}
+
+void Viewport::setViewCubeHoverPaused(bool paused)
+{
+    m_cubeHoverPaused = paused;
+    refreshViewCube();
+    update();
+}
+
+CubeView Viewport::shownViewCube() const
+{
+    return cubeView(m_camera, cubeCenter(height(), m_navBar));
+}
+
+std::optional<std::size_t> Viewport::viewCubeFacetAt(QPointF position) const
+{
+    return m_cubeStyle ? cubeFacetAt(shownViewCube(), {position.x(), position.y()}) : std::nullopt;
+}
+
+bool Viewport::pressViewCube(QPointF position, bool again)
+{
+    const std::optional<std::size_t> facet = viewCubeFacetAt(position);
+    if (!facet && !(again && m_cubePress)) {
+        m_cubePress.reset();
+        return false;
+    }
+    m_cubePress = {.view = shownViewCube(), .facet = facet};
+    if (facet) {
+        emit viewCubePressed();
+    }
+    return true;
+}
+
+bool Viewport::releaseViewCube(QPointF position)
+{
+    if (!m_cubePress || !m_cubePress->held) {
+        return false;
+    }
+    m_cubePress->held = false;
+    if (m_cubePress->facet && cubeFacetAt(m_cubePress->view, {position.x(), position.y()}) == m_cubePress->facet) {
+        emit viewCubeClicked(cubeFacets().at(*m_cubePress->facet).normal);
+    }
+    return true;
+}
+
+Qt::MouseButtons Viewport::buttonsPastViewCube(Qt::MouseButtons buttons) const
+{
+    return m_cubePress && m_cubePress->held ? buttons & ~Qt::MouseButtons(Qt::LeftButton) : buttons;
 }
 
 void Viewport::refreshViewCube()
@@ -64,8 +112,8 @@ void Viewport::refreshViewCube()
     ViewCubeGeometry geometry;
     m_cubeHovered.reset();
     if (m_cubeStyle) {
-        const CubeView view = cubeView(m_camera, cubeCenter(height(), m_navBar));
-        if (m_cubePointer) {
+        const CubeView view = shownViewCube();
+        if (m_cubePointer && !m_cubeHoverPaused) {
             m_cubeHovered = cubeFacetAt(view, {m_cubePointer->x(), m_cubePointer->y()});
         }
         geometry = placeViewCube(view, *m_cubeStyle, m_cubeHovered);
