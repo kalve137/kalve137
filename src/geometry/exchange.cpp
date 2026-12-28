@@ -8,6 +8,7 @@
 #include "log/log.h"
 
 #include <APIHeaderSection_MakeHeader.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -35,6 +36,7 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_TShape.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
@@ -42,9 +44,11 @@
 
 #include <cstddef>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace kalve137::geometry {
 
@@ -78,6 +82,8 @@ struct Xcaf {
 
 Xcaf newXcaf()
 {
+    static std::once_flag automaticNamesOff;
+    std::call_once(automaticNamesOff, [] { XCAFDoc_ShapeTool::SetAutoNaming(false); });
     Xcaf xcaf;
     xcaf.document = new TDocStd_Document("MDTV-XCAF");
     XCAFApp_Application::GetApplication()->InitDocument(xcaf.document);
@@ -131,12 +137,15 @@ FaceColors faceColorsOf(const Xcaf& xcaf, const TDF_Label& label, const TopoDS_S
     return colors;
 }
 
-void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, const std::string& name,
+void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, const std::string& ownName,
                   const std::optional<Color>& color, const std::vector<std::string>& path, StepContent& content)
 {
+    const std::string name = ownName.empty() ? path.back() : ownName;
+    std::vector<std::string> inner = path;
+    if (!ownName.empty()) {
+        inner.push_back(ownName);
+    }
     if (XCAFDoc_ShapeTool::IsAssembly(label)) {
-        std::vector<std::string> inner = path;
-        inner.push_back(name);
         NCollection_Sequence<TDF_Label> components;
         XCAFDoc_ShapeTool::GetComponents(label, components);
         for (int i = 1; i <= components.Length(); ++i) {
@@ -153,8 +162,8 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
             if (!partColor) {
                 partColor = colorOf(xcaf, referred);
             }
-            collectParts(xcaf, referred, location * XCAFDoc_ShapeTool::GetLocation(component),
-                         partName.empty() ? name : partName, partColor ? partColor : color, inner, content);
+            collectParts(xcaf, referred, location * XCAFDoc_ShapeTool::GetLocation(component), partName,
+                         partColor ? partColor : color, inner, content);
         }
         return;
     }
@@ -163,10 +172,6 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
     int solids = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
         ++solids;
-    }
-    std::vector<std::string> folder = path;
-    if (solids > 1) {
-        folder.push_back(name);
     }
     int index = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
@@ -186,8 +191,38 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
             solidName = name + " " + std::to_string(index);
         }
         content.parts.push_back({solidName, it.Current().Moved(location), solidColor,
-                                 faceColorsOf(xcaf, label, it.Current(), solidColor), folder});
+                                 faceColorsOf(xcaf, label, it.Current(), solidColor), solids > 1 ? inner : path});
     }
+}
+
+struct Product {
+    const StepPart* first;
+    TopoDS_Shape shape;
+    FaceColors faceColors;
+};
+
+using Products = std::map<const TopoDS_TShape*, std::vector<Product>>;
+
+const Product& productOf(const StepPart& part, Products& products)
+{
+    std::vector<Product>& sameSolid = products[part.shape.TShape().get()];
+    const bool inFolder = !part.path.empty();
+    for (const Product& product : sameSolid) {
+        const StepPart& first = *product.first;
+        if (inFolder && !first.path.empty() && first.name == part.name && first.color == part.color &&
+            first.faceColors == part.faceColors) {
+            return product;
+        }
+    }
+    Product product{&part, inFolder ? part.shape.Located(TopLoc_Location()) : part.shape, part.faceColors};
+    if (!sameSolid.empty()) {
+        product.shape = BRepBuilderAPI_Copy(product.shape, false).Shape();
+        product.faceColors = FaceColors::fromIndices(product.shape, part.faceColors.toIndices(part.shape));
+    }
+    if (!inFolder) {
+        product.shape = compound({product.shape});
+    }
+    return sameSolid.emplace_back(std::move(product));
 }
 
 class CallbackProgress : public Message_ProgressIndicator {
@@ -258,9 +293,10 @@ void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& 
         }
         return parent;
     };
+    Products products;
     for (const StepPart& part : parts) {
         const TDF_Label assembly = assemblyAt(part.path);
-        const TopoDS_Shape shape = assembly.IsNull() ? part.shape : part.shape.Located(TopLoc_Location());
+        const auto& [first, shape, faceColors] = productOf(part, products);
         const TDF_Label label = xcaf.shapes->AddShape(shape, false);
         setName(label, part.name);
         if (part.color) {
@@ -269,7 +305,7 @@ void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& 
                 XCAFDoc_ColorGen);
         }
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-            const std::optional<Color> color = part.faceColors.find(TopoDS::Face(it.Current()));
+            const std::optional<Color> color = faceColors.find(TopoDS::Face(it.Current()));
             if (!color) {
                 continue;
             }
@@ -344,7 +380,11 @@ StepContent readStep(const std::filesystem::path& path, const ProgressCallback& 
     StepContent content;
     for (int i = 1; i <= roots.Length(); ++i) {
         const TDF_Label& root = roots.Value(i);
-        collectParts(xcaf, root, TopLoc_Location(), nameOf(root), colorOf(xcaf, root), {}, content);
+        std::string name = nameOf(root);
+        if (name.empty()) {
+            name = roots.Length() == 1 ? utf8(path.stem()) : utf8(path.stem()) + " " + std::to_string(i);
+        }
+        collectParts(xcaf, root, TopLoc_Location(), name, colorOf(xcaf, root), {}, content);
     }
     if (content.parts.empty()) {
         throw std::runtime_error(content.skippedSurfaces > 0

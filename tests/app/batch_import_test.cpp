@@ -39,18 +39,6 @@ QJsonObject readResult(const std::filesystem::path& work)
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 
-TEST(StepImport, NamesUnnamedPartsAfterTheFile)
-{
-    const auto single = kalve137::app::importFeature("bracket.step", {{"", makeBox(1.0, 1.0, 1.0), {}, {}, {}}});
-    EXPECT_EQ(single.source, "bracket.step");
-    EXPECT_EQ(single.parts.at(0).name, "bracket");
-
-    const auto several = kalve137::app::importFeature(
-        "rig.stp", {{"Base", makeBox(1.0, 1.0, 1.0), {}, {}, {}}, {"", makeBox(2.0, 2.0, 2.0), {}, {}, {}}});
-    EXPECT_EQ(several.parts.at(0).name, "Base");
-    EXPECT_EQ(several.parts.at(1).name, "rig 2");
-}
-
 TEST(StepImport, MeshesPartsAtTheDisplayDeflection)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-import-mesh";

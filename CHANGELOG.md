@@ -66,6 +66,8 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Clicking a dimension label edits it without moving mouse first
 - Autosave no longer risks a damaged recovery file when shapes change while it writes
 - STEP import says how many surface pieces it skipped, and a file with only surfaces says so
+- STEP export keeps names and colors of moved and copied bodies, without an extra folder around a body called SOLID
+- STEP import names unnamed parts after their folder or file instead of SOLID or COMPOUND
 
 ## [0.1.0] - 2026-11-11
 
