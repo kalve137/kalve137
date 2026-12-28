@@ -247,6 +247,20 @@ struct HandleDraw {
     bool empty() const { return arrows.empty() && guides.empty() && outlines.empty(); }
 };
 
+struct CubeLabel {
+    std::size_t text = 0;
+    camera::ScreenPoint at;
+    camera::ScreenPoint right;
+    camera::ScreenPoint down;
+    VertexColor color{};
+};
+
+struct CubeLayer {
+    std::uint32_t triangleEnd = 0;
+    std::uint32_t labelEnd = 0;
+};
+inline constexpr std::size_t kCubeLayers = 3;
+
 struct SketchDraw {
     std::uint64_t revision = 0;
     std::span<const DatumLine> curves;

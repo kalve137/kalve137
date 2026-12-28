@@ -40,6 +40,8 @@ add_library(kalve137_render STATIC
     style.h
     thread_pool.cpp
     thread_pool.h
+    view_cube.cpp
+    view_cube.h
 )
 target_include_directories(kalve137_render PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kalve137_render PUBLIC kalve137_camera kalve137_snapshot Threads::Threads)
