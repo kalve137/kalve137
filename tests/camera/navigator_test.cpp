@@ -7,9 +7,11 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <utility>
 
 using namespace kalve137::camera;
 
@@ -187,5 +189,130 @@ TEST(Navigator, ConstrainedOrbitLevelsARolledView)
         const ScreenPoint after = camera.project(*pivot, kViewport);
         EXPECT_NEAR(after.x, press.x, 1.0) << "pivot stays put on screen";
         EXPECT_NEAR(after.y, press.y, 1.0) << "pivot stays put on screen";
+    }
+}
+
+TEST(Navigator, OneFingerOrbitsAroundTheGravityPoint)
+{
+    Navigator navigator;
+    Navigation navigation;
+    navigation.orbitAroundCursor = false;
+    navigator.setNavigation(navigation);
+    Camera camera = started(Projection::Orthographic);
+    const Vec3 direction = camera.direction();
+    const double reach = distance(camera.center(), Vec3{});
+    navigator.touchDown(1, {400.0, 300.0});
+    navigator.flush(camera, kViewport, EmptyScene());
+    navigator.touchMove(1, {403.0, 301.0});
+    navigator.flush(camera, kViewport, EmptyScene());
+    EXPECT_LT(distance(camera.direction(), direction), 1e-12) << "small moves stay under the threshold";
+    navigator.touchMove(1, {480.0, 300.0});
+    ASSERT_TRUE(navigator.flush(camera, kViewport, EmptyScene()));
+    EXPECT_GT(distance(camera.direction(), direction), 0.1);
+    EXPECT_NEAR(distance(camera.center(), Vec3{}), reach, 1e-6);
+    EXPECT_FALSE(navigator.touchUp(1)) << "a drag is no tap";
+}
+
+TEST(Navigator, TwoFingersPanAndPinchZooms)
+{
+    Navigator navigator;
+    Camera camera = started(Projection::Orthographic);
+    const Vec3 direction = camera.direction();
+    navigator.touchDown(1, {300.0, 300.0});
+    navigator.touchDown(2, {500.0, 300.0});
+    navigator.flush(camera, kViewport, EmptyScene());
+
+    const Vec3 center = camera.center();
+    const double scale = camera.scale();
+    navigator.touchMove(1, {340.0, 300.0});
+    navigator.touchMove(2, {540.0, 300.0});
+    ASSERT_TRUE(navigator.flush(camera, kViewport, EmptyScene()));
+    EXPECT_GT(distance(camera.center(), center), 1.0);
+    EXPECT_DOUBLE_EQ(camera.scale(), scale) << "same spread is a pure pan";
+    EXPECT_LT(distance(camera.direction(), direction), 1e-12);
+
+    navigator.touchMove(1, {240.0, 300.0});
+    navigator.touchMove(2, {640.0, 300.0});
+    ASSERT_TRUE(navigator.flush(camera, kViewport, EmptyScene()));
+    EXPECT_LT(camera.scale(), scale * 0.9) << "spreading zooms in";
+    const double spread = camera.scale();
+    navigator.touchMove(1, {400.0, 300.0});
+    navigator.touchMove(2, {480.0, 300.0});
+    ASSERT_TRUE(navigator.flush(camera, kViewport, EmptyScene()));
+    EXPECT_GT(camera.scale(), spread * 1.1) << "pinching zooms out";
+    EXPECT_LT(distance(camera.direction(), direction), 1e-12) << "two fingers never orbit";
+    EXPECT_FALSE(navigator.touchUp(2));
+    EXPECT_FALSE(navigator.touchUp(1));
+    EXPECT_EQ(navigator.touches(), 0U);
+}
+
+TEST(Navigator, TapReportsWhereTheFingerLifted)
+{
+    Navigator navigator;
+    Camera camera = started(Projection::Orthographic);
+    const Camera before = camera;
+    navigator.touchDown(7, {210.4, 120.6});
+    navigator.touchMove(7, {212.0, 121.0});
+    navigator.flush(camera, kViewport, EmptyScene());
+    const std::optional<Pixel> tap = navigator.touchUp(7);
+    ASSERT_TRUE(tap);
+    EXPECT_EQ(*tap, (Pixel{210, 120}));
+    EXPECT_LT(distance(camera.direction(), before.direction()), 1e-12);
+    EXPECT_EQ(camera.scale(), before.scale());
+
+    navigator.touchDown(1, {100.0, 100.0});
+    navigator.touchDown(2, {200.0, 100.0});
+    navigator.touchUp(2);
+    EXPECT_FALSE(navigator.touchUp(1)) << "a second finger ends the tap";
+}
+
+TEST(Navigator, TouchInputRejectsBadPointsAndCancels)
+{
+    Navigator navigator;
+    navigator.touchDown(1, {std::numeric_limits<double>::quiet_NaN(), 10.0});
+    navigator.touchDown(2, {-5.0, 10.0});
+    EXPECT_EQ(navigator.touches(), 0U);
+    navigator.touchDown(3, {10.0, 10.0});
+    navigator.touchMove(3, {std::numeric_limits<double>::infinity(), 10.0});
+    navigator.touchDown(3, {50.0, 50.0});
+    EXPECT_EQ(navigator.touches(), 1U);
+    navigator.touchCancel();
+    EXPECT_EQ(navigator.touches(), 0U);
+    EXPECT_FALSE(navigator.hasPending());
+    EXPECT_FALSE(navigator.touchUp(3));
+}
+
+TEST(Navigator, TapLeavesNothingToApply)
+{
+    Navigator navigator;
+    Camera camera = started(Projection::Orthographic);
+    const WallScene scene;
+    navigator.touchDown(1, {400.0, 300.0});
+    EXPECT_FALSE(navigator.flush(camera, kViewport, scene)) << "a finger that lands starts no orbit";
+    navigator.touchMove(1, {401.0, 301.0});
+    EXPECT_FALSE(navigator.flush(camera, kViewport, scene));
+    EXPECT_FALSE(navigator.orbitPivot());
+    EXPECT_TRUE(navigator.touchUp(1));
+    EXPECT_FALSE(navigator.flush(camera, kViewport, scene));
+}
+
+TEST(Navigator, TouchPivotLastsAsLongAsTheOneFingerOrbit)
+{
+    const std::pair<const char*, std::function<void(Navigator&)>> ends[] = {
+        {"lift", [](Navigator& navigator) { navigator.touchUp(1); }},
+        {"second finger", [](Navigator& navigator) { navigator.touchDown(2, {200.0, 200.0}); }},
+        {"cancel", [](Navigator& navigator) { navigator.touchCancel(); }},
+    };
+    for (const auto& [name, end] : ends) {
+        Navigator navigator;
+        Camera camera = started(Projection::Orthographic);
+        const WallScene scene;
+        navigator.touchDown(1, {400.0, 300.0});
+        navigator.touchMove(1, {440.0, 300.0});
+        ASSERT_TRUE(navigator.flush(camera, kViewport, scene)) << name;
+        EXPECT_TRUE(navigator.orbitPivot()) << name;
+        end(navigator);
+        navigator.flush(camera, kViewport, scene);
+        EXPECT_FALSE(navigator.orbitPivot()) << name;
     }
 }

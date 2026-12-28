@@ -50,6 +50,7 @@ CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* v
     });
     connect(m_viewport, &render::Viewport::viewCubePressed, this, &CameraCommands::centerOnSurface);
     connect(m_viewport, &render::Viewport::viewCubeClicked, this, &CameraCommands::faceCube);
+    connect(m_navigation, &ViewportNavigation::tapped, this, &CameraCommands::tapped);
     connect(m_viewport, &render::Viewport::resized, this, &CameraCommands::syncViewport);
 }
 

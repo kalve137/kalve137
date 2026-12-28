@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QOffscreenSurface>
 #include <QResizeEvent>
+#include <QTouchEvent>
 #include <QWheelEvent>
 #include <QtGui/qtguiglobal.h>
 #include <rhi/qrhi.h>
@@ -39,9 +40,52 @@ namespace kalve137::render {
 
 constexpr double kWheelNotch = 120.0;
 
+bool Viewport::event(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: {
+        const auto& touch = static_cast<const QTouchEvent&>(*event);
+        if (!takesTouch(touch)) {
+            if (!isEnabled()) {
+                emit touchCanceled();
+            }
+            event->ignore();
+            return QRhiWidget::event(event);
+        }
+        event->accept();
+        m_touchSeen = true;
+        emit touched(touch.points());
+        return true;
+    }
+    case QEvent::TouchCancel:
+        event->accept();
+        emit touchCanceled();
+        return true;
+    default:
+        return QRhiWidget::event(event);
+    }
+}
+
+bool Viewport::takesTouch(const QTouchEvent& event) const
+{
+    const bool onChild =
+        event.type() == QEvent::TouchBegin && childAt(event.points().front().position().toPoint()) != nullptr;
+    return isEnabled() && event.device()->type() == QInputDevice::DeviceType::TouchScreen && !onChild;
+}
+
+bool Viewport::fromTouch(const QMouseEvent& event) const
+{
+    return m_touchSeen && event.source() == Qt::MouseEventSynthesizedBySystem;
+}
+
 void Viewport::mousePressEvent(QMouseEvent* event)
 {
     event->accept();
+    if (fromTouch(*event)) {
+        return;
+    }
     const bool left = event->button() == Qt::LeftButton;
     if (left && pressViewCube(event->position(), false)) {
         return;
@@ -56,6 +100,9 @@ void Viewport::mousePressEvent(QMouseEvent* event)
 void Viewport::mouseReleaseEvent(QMouseEvent* event)
 {
     event->accept();
+    if (fromTouch(*event)) {
+        return;
+    }
     const bool left = event->button() == Qt::LeftButton;
     if (left && releaseViewCube(event->position())) {
         return;
@@ -69,6 +116,10 @@ void Viewport::mouseReleaseEvent(QMouseEvent* event)
 
 void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (fromTouch(*event)) {
+        event->accept();
+        return;
+    }
     const bool left = event->button() == Qt::LeftButton;
     if (left && pressViewCube(event->position(), true)) {
         event->accept();
@@ -85,6 +136,9 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent* event)
 void Viewport::mouseMoveEvent(QMouseEvent* event)
 {
     event->accept();
+    if (fromTouch(*event)) {
+        return;
+    }
     if (m_cubePress && !event->buttons().testFlag(Qt::LeftButton)) {
         m_cubePress->held = false;
     }

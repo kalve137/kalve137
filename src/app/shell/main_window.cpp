@@ -187,6 +187,13 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         });
     }
     connect(m_cameraCommands, &CameraCommands::menuRequested, this, &MainWindow::showMarkingMenu);
+    if (m_viewportPicker != nullptr) {
+        connect(m_cameraCommands, &CameraCommands::tapped, this, [this](QPointF position) {
+            if (!m_viewport->isLeftButtonCaptured()) {
+                m_viewportPicker->clickAt(position, Qt::NoModifier);
+            }
+        });
+    }
     connect(m_picks, &PickSource::selectionChanged, this, &MainWindow::onViewSelection);
     connect(m_picks, &PickSource::hoverChanged, this, &MainWindow::onViewHover);
     connect(m_view, &viewer::OcctViewWidget::menuRequested, this, &MainWindow::showMarkingMenu);
