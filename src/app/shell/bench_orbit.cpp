@@ -190,6 +190,8 @@ std::optional<double> firstPress(MainWindow& window)
     const QPointF moved = middle + QPointF(kFirstPressStep, 0.0);
     QApplication::processEvents();
     view->benchFrame();
+    view->setCamera(view->camera());
+    const std::uint64_t idPasses = view->idPasses();
     QElapsedTimer timer;
     timer.start();
     sendMouse(*view, QEvent::MouseButtonPress, middle, button, button, modifiers);
@@ -198,7 +200,7 @@ std::optional<double> firstPress(MainWindow& window)
     const double ms = elapsedMs(timer);
     sendMouse(*view, QEvent::MouseButtonRelease, moved, button, Qt::NoButton, modifiers);
     commands.setNavigation(saved);
-    return frame ? std::optional(ms) : std::nullopt;
+    return frame && view->idPasses() > idPasses ? std::optional(ms) : std::nullopt;
 }
 
 struct CubeClick {
