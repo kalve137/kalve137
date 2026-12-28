@@ -59,10 +59,18 @@ bool ShapeStore::holds(const std::string& key) const
     return std::filesystem::is_regular_file(pathOf(key), error);
 }
 
+std::string ShapeStore::read(const std::string& key) const
+{
+    if (!holds(key)) {
+        throw std::runtime_error("The design is missing its stored shape " + key);
+    }
+    return m_folder.empty() ? m_memory.at(key) : readFile(pathOf(key));
+}
+
 void ShapeStore::write(const std::string& key, const std::string& bytes)
 {
     if (m_folder.empty()) {
-        m_memory.emplace(key, bytes);
+        m_memory.insert_or_assign(key, bytes);
     } else {
         std::filesystem::create_directories(m_folder);
         writeFileAtomically(pathOf(key), bytes);
@@ -77,7 +85,7 @@ std::string ShapeStore::put(const TopoDS_Shape& shape)
     }
     const std::string bytes = geometry::toBinaryBrep(shape);
     std::string key = keyOf(bytes);
-    if (!holds(key)) {
+    if (!holds(key) || read(key) != bytes) {
         write(key, bytes);
     }
     m_keys[shape] = key;
@@ -86,18 +94,9 @@ std::string ShapeStore::put(const TopoDS_Shape& shape)
 
 TopoDS_Shape ShapeStore::get(const std::string& key)
 {
-    std::string bytes;
-    if (m_folder.empty()) {
-        const auto found = m_memory.find(key);
-        if (found == m_memory.end()) {
-            throw std::runtime_error("The design is missing its stored shape " + key);
-        }
-        bytes = found->second;
-    } else {
-        if (!holds(key)) {
-            throw std::runtime_error("The design is missing its stored shape " + key);
-        }
-        bytes = readFile(pathOf(key));
+    const std::string bytes = read(key);
+    if (keyOf(bytes) != key) {
+        throw std::runtime_error("The stored shape is damaged");
     }
     TopoDS_Shape shape = geometry::fromBinaryBrep(bytes);
     m_keys[shape] = key;

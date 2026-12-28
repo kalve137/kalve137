@@ -92,6 +92,62 @@ TEST_F(ShapeStoreTest, RoundTripsAShape)
     EXPECT_THROW(fresh.get("missing"), std::runtime_error);
 }
 
+struct Damage {
+    std::string name;
+    std::string bytes;
+};
+
+std::vector<Damage> damagesOf(const std::string& intact)
+{
+    constexpr std::size_t kHeader = 64;
+    constexpr std::size_t kHole = 512;
+    const std::size_t middle = intact.size() / 2;
+    std::string header = intact;
+    header.replace(kHeader, kHeader, kHeader, 'x');
+    std::string hole = intact;
+    hole.replace(middle, kHole, kHole, '\0');
+    std::string flipped = intact;
+    flipped[middle] = static_cast<char>(flipped[middle] ^ 1);
+    return {{"cut in half", intact.substr(0, middle)},
+            {"empty", ""},
+            {"overwritten near the start", header},
+            {"zeros in the middle", hole},
+            {"one byte changed", flipped}};
+}
+
+TEST_F(ShapeStoreTest, DamagedShapesAreRefusedAndRepairedByTheNextSave)
+{
+    const TopoDS_Shape box = geometry::makeBox(10.0, 20.0, 30.0);
+    ShapeStore shapes(shapeFolder(m_design));
+    const std::string key = shapes.put(box);
+    const std::filesystem::path file = shapeFolder(m_design) / (key + ".brep");
+    const std::string intact = readFile(file);
+    ASSERT_GT(intact.size(), 2048u);
+
+    for (const Damage& damage : damagesOf(intact)) {
+        SCOPED_TRACE(damage.name);
+        ASSERT_NE(damage.bytes, intact);
+        writeFileAtomically(file, damage.bytes);
+        ShapeStore reopened(shapeFolder(m_design));
+        try {
+            reopened.get(key);
+            ADD_FAILURE() << "the damaged shape loaded";
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "The stored shape is damaged");
+        }
+
+        ShapeStore saving(shapeFolder(m_design));
+        EXPECT_EQ(saving.put(box), key);
+        EXPECT_EQ(saving.writes(), 1u);
+        EXPECT_EQ(readFile(file), intact);
+        EXPECT_NEAR(geometry::volume(saving.get(key)), 6000.0, 1e-6);
+    }
+
+    ShapeStore untouched(shapeFolder(m_design));
+    EXPECT_EQ(untouched.put(box), key);
+    EXPECT_EQ(untouched.writes(), 0u);
+}
+
 TEST_F(ShapeStoreTest, SavingAgainWritesNoShapes)
 {
     const Document doc = importOf(3);

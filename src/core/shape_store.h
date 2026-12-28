@@ -36,6 +36,7 @@ public:
 private:
     std::filesystem::path pathOf(const std::string& key) const;
     bool holds(const std::string& key) const;
+    std::string read(const std::string& key) const;
     void write(const std::string& key, const std::string& bytes);
 
     std::filesystem::path m_folder;
