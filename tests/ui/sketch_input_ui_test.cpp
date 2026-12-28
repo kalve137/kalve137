@@ -17,8 +17,11 @@
 #include "ui_test.h"
 #include "viewer/occt_view_widget.h"
 
+#include <QApplication>
 #include <QColor>
+#include <QEvent>
 #include <QImage>
+#include <QLineEdit>
 #include <QPoint>
 #include <QPointF>
 #include <QRect>
@@ -308,6 +311,12 @@ bool drawsStroke(UiDriver& ui, const gp_Pnt& from, const gp_Pnt& to)
     });
 }
 
+void leaveCanvas(UiDriver& ui)
+{
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(ui.canvas(), &leave);
+}
+
 QColor hoverColor()
 {
     return app::theme::palette().chrome.accent.lighter(130);
@@ -328,6 +337,74 @@ TEST_F(SketchInputTest, HoverColorsTheLineUnderTheCursorAndDropsItOnLeave)
     EXPECT_TRUE(paintsNear(*ui, line, hoverColor()));
     ui->move(ui->at(empty));
     EXPECT_FALSE(paintsNear(*ui, line, hoverColor()));
+    if (ui->viewport() == nullptr) {
+        return;
+    }
+    ui->move(ui->at(line));
+    ui->move(ui->viewCubeRect().center());
+    EXPECT_FALSE(paintsNear(*ui, line, hoverColor())) << "straight onto the cube";
+    ui->move(ui->at(line));
+    EXPECT_TRUE(paintsNear(*ui, line, hoverColor()));
+    leaveCanvas(*ui);
+    EXPECT_FALSE(paintsNear(*ui, line, hoverColor())) << "out of the canvas";
+}
+
+TEST_F(SketchInputTest, LeavingTheCanvasKeepsAPreviewADragAndADimensionEdit)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketch::Vec2 label;
+    app::SketchEditor* editor = openInputSketch(*ui, label);
+    ASSERT_NE(editor, nullptr);
+    ui->trigger("Top");
+    ui->trigger("Fit All");
+    ui->settle(kRescaleSettleMs);
+    const gp_Pnt line(10.0, -15.0, 0.0);
+
+    ui->trigger("Line");
+    ui->click(gp_Pnt(-20.0, 30.0, 0.0));
+    ui->move(ui->at(line));
+    const render::SketchPreview preview = ui->viewport()->sketchPreview();
+    ASSERT_FALSE(preview.strokes.empty());
+    const QString hint = editor->hint();
+    leaveCanvas(*ui);
+    EXPECT_EQ(ui->viewport()->sketchPreview(), preview);
+    EXPECT_EQ(editor->hint(), hint) << "line keeps its first point";
+    ui->key(Qt::Key_Escape);
+    ui->key(Qt::Key_Escape);
+
+    const auto pinCenter = [&] {
+        const sketch::Sketch& shown = editor->shownSketch();
+        for (const auto& [id, curve] : shown.curves()) {
+            if (curve.kind == sketch::CurveKind::Circle && std::abs(curve.radius - 5.0) < 1e-6) {
+                return shown.point(curve.points[0])->pos;
+            }
+        }
+        return sketch::Vec2{};
+    };
+    const gp_Pnt pin(50.0, 0.0, 0.0);
+    ui->move(ui->at(pin));
+    ui->press(ui->at(pin));
+    ui->move(ui->at(gp_Pnt(54.0, 6.0, 0.0)), Qt::LeftButton);
+    const render::ActiveSketch dragged = ui->viewport()->activeSketch();
+    leaveCanvas(*ui);
+    EXPECT_EQ(ui->viewport()->activeSketch().strokes.size(), dragged.strokes.size());
+    const gp_Pnt target(56.0, 12.0, 0.0);
+    ui->move(ui->at(target), Qt::LeftButton);
+    ui->release(ui->at(target));
+    EXPECT_NEAR(pinCenter().x, target.X(), 1.0) << "drag goes on after the pointer left";
+    EXPECT_NEAR(pinCenter().y, target.Y(), 1.0);
+
+    ui->doubleClick(ui->at(gp_Pnt(label.x, label.y, 0.0)));
+    ASSERT_EQ(ui->focused()->objectName(), "dimensionEditor");
+    ui->type("44");
+    ui->move(ui->at(line));
+    leaveCanvas(*ui);
+    auto* field = dynamic_cast<QLineEdit*>(ui->focused());
+    ASSERT_NE(field, nullptr) << "editor stays open";
+    EXPECT_EQ(field->text(), QStringLiteral("44"));
+    ui->key(Qt::Key_Escape);
 }
 
 TEST_F(SketchInputTest, AHoverAfterAnEditOrUndoDrawsTheSketchAsItIsNow)
