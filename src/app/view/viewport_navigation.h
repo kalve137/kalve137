@@ -5,6 +5,8 @@
 
 #include "camera/navigator.h"
 
+#include <QEventPoint>
+#include <QList>
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
@@ -41,8 +43,10 @@ public:
 
 signals:
     void menuRequested(QPoint globalPosition);
+    void tapped(QPointF position);
 
 private:
+    void touch(const QList<QEventPoint>& points);
     void press(QPointF position, Qt::MouseButton button, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
     void release(QPointF position, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
     void move(QPointF position, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);

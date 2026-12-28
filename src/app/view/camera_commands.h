@@ -9,6 +9,7 @@
 
 #include <QObject>
 #include <QPoint>
+#include <QPointF>
 #include <QRectF>
 
 #include <Bnd_Box.hxx>
@@ -66,6 +67,7 @@ public:
 
 signals:
     void menuRequested(QPoint globalPosition);
+    void tapped(QPointF position);
 
 private:
     void level();

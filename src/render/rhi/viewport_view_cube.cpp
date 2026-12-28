@@ -102,6 +102,11 @@ bool Viewport::releaseViewCube(QPointF position)
     return true;
 }
 
+bool Viewport::tapViewCube(QPointF position)
+{
+    return pressViewCube(position, false) && releaseViewCube(position);
+}
+
 Qt::MouseButtons Viewport::buttonsPastViewCube(Qt::MouseButtons buttons) const
 {
     return m_cubePress && m_cubePress->held ? buttons & ~Qt::MouseButtons(Qt::LeftButton) : buttons;

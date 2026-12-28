@@ -255,6 +255,7 @@ Viewport::Viewport(GraphicsApi api, QWidget* parent) : QRhiWidget(parent), m_api
     setApi(widgetApi(api));
     setSampleCount(kSamples);
     setMouseTracking(true);
+    setAttribute(Qt::WA_AcceptTouchEvents);
     m_message = new QLabel(this);
     styleNotice(*m_message, api, StartProblem::NoDevice);
     m_message->hide();

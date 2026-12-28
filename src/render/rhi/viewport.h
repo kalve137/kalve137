@@ -19,6 +19,8 @@
 #include "snapshot/body.h"
 #include "snapshot/sketch.h"
 
+#include <QEventPoint>
+#include <QList>
 #include <QPointF>
 #include <QRect>
 #include <QRectF>
@@ -35,6 +37,7 @@
 class QLabel;
 class QRhiCommandBuffer;
 class QRhiRenderTarget;
+class QTouchEvent;
 
 namespace kalve137::render {
 
@@ -127,6 +130,7 @@ public:
     void setNavBarArea(const QRectF& area);
     QRectF viewCubeRect() const;
     bool isOverViewCube(QPointF position) const { return viewCubeFacetAt(position).has_value(); }
+    bool tapViewCube(QPointF position);
     void setViewCubeHoverPaused(bool paused);
     ViewCubeDraw viewCubeDraw() const;
     void setTextFamily(const QString& family);
@@ -168,6 +172,8 @@ signals:
                        Qt::KeyboardModifiers modifiers);
     void mouseMoved(QPointF position, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
     void wheelTurned(QPointF position, double notches);
+    void touched(const QList<QEventPoint>& points);
+    void touchCanceled();
     void capturedPress(QPointF position, Qt::KeyboardModifiers modifiers);
     void capturedRelease(QPointF position);
     void capturedDoubleClick(QPointF position);
@@ -179,6 +185,7 @@ protected:
     void render(QRhiCommandBuffer* buffer) override;
     void releaseResources() override;
     void resizeEvent(QResizeEvent* event) override;
+    bool event(QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
@@ -217,6 +224,8 @@ private:
     QRhiTexture* resolvedTexture() const;
     void fail();
     void placeMessage();
+    bool takesTouch(const QTouchEvent& event) const;
+    bool fromTouch(const QMouseEvent& event) const;
 
     GraphicsApi m_api;
     ViewportStyle m_style;
@@ -283,6 +292,7 @@ private:
     bool m_failed = false;
     bool m_leftCaptured = false;
     bool m_overCube = false;
+    bool m_touchSeen = false;
 };
 
 } // namespace kalve137::render
