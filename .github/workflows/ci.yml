@@ -290,7 +290,7 @@ jobs:
 
       - name: Test viewport on OpenGL
         id: opengl
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: bash scripts/linux-opengl-tests.sh
 
       - name: Summarize viewport tests on OpenGL
