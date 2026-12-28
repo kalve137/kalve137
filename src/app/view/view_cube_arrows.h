@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "app/theme/theme.h"
 #include "viewer/view_turn.h"
 
 #include <QObject>
@@ -16,6 +17,10 @@ class OcctViewWidget;
 }
 
 namespace kalve137::app {
+
+inline constexpr int kArrowHitSize = theme::kRowIconSize + theme::kSpaceS;
+inline constexpr int kArrowDistance = theme::kSpaceXl + theme::kSpaceXs;
+inline constexpr int kArrowHoverMargin = 40;
 
 class ViewCubeArrows : public QObject {
     Q_OBJECT

@@ -116,6 +116,7 @@ Comparison compare(const QImage& gpu, const render::Image& cpu)
 
 QImage grabbed(render::Viewport& canvas)
 {
+    const ViewCubeHidden cubeOff(canvas);
     return canvas.grabFramebuffer().convertToFormat(QImage::Format_ARGB32);
 }
 

@@ -253,13 +253,26 @@ struct CubeLabel {
     camera::ScreenPoint right;
     camera::ScreenPoint down;
     VertexColor color{};
+
+    bool operator==(const CubeLabel&) const = default;
 };
 
 struct CubeLayer {
     std::uint32_t triangleEnd = 0;
     std::uint32_t labelEnd = 0;
+
+    bool operator==(const CubeLayer&) const = default;
 };
 inline constexpr std::size_t kCubeLayers = 3;
+
+struct ViewCubeDraw {
+    std::uint64_t revision = 0;
+    std::span<const OverlayVertex> triangles;
+    std::span<const CubeLabel> labels;
+    std::array<CubeLayer, kCubeLayers> layers{};
+
+    bool empty() const { return triangles.empty() && labels.empty(); }
+};
 
 struct SketchDraw {
     std::uint64_t revision = 0;
@@ -305,6 +318,7 @@ struct DrawList {
     ActiveSketchDraw activeSketch;
     AnnotationDraw annotations;
     HandleDraw handles;
+    ViewCubeDraw viewCube;
 };
 
 using Encoded = std::array<float, 3>;

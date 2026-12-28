@@ -47,6 +47,7 @@ void Viewport::record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target)
         const camera::Viewport port = viewport();
         m_grid.update(m_camera, port, m_scene.origin);
         refreshDatums();
+        refreshViewCube();
         DrawList list = m_chunks.draw(frame());
         list.grid = m_grid.draw(m_camera, port);
         list.datums = datumDraw();
@@ -55,6 +56,7 @@ void Viewport::record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target)
         list.activeSketch = activeSketchDraw();
         list.annotations = annotationDraw();
         list.handles = handleDraw();
+        list.viewCube = viewCubeDraw();
         if (!m_bodies->prepare(list, updates)) {
             fail();
         }

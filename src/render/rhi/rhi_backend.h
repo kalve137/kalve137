@@ -5,7 +5,9 @@
 
 #include "render/draw_list.h"
 #include "render/pick_id.h"
+#include "render/view_cube.h"
 
+#include <QRectF>
 #include <QSize>
 #include <QString>
 
@@ -201,7 +203,36 @@ private:
         Owned<QRhiShaderResourceBindings> guideBindings;
         Owned<QRhiShaderResourceBindings> outlineBindings;
     };
-    enum class Input { Lines, Positions, OverlayLines, OverlayFill, DatumLines, Markers, Annotations, Handles, None };
+    struct CubeText {
+        QRectF ink;
+        double top = 0.0;
+    };
+    struct ViewCubeGpu {
+        std::uint64_t revision = 0;
+        double ratio = 0.0;
+        std::array<CubeText, kCubeTexts.size()> texts;
+        std::array<CubeLayer, kCubeLayers> layers{};
+        Geometry triangles;
+        Geometry labels;
+        Owned<QRhiBuffer> uniforms;
+        Owned<QRhiSampler> sampler;
+        Owned<QRhiTexture> image;
+        Owned<QRhiShaderResourceBindings> fillBindings;
+        Owned<QRhiShaderResourceBindings> labelLayout;
+        Owned<QRhiShaderResourceBindings> labelBindings;
+    };
+    enum class Input {
+        Lines,
+        Positions,
+        OverlayLines,
+        OverlayFill,
+        DatumLines,
+        Markers,
+        Annotations,
+        Handles,
+        CubeLabels,
+        None
+    };
     enum class Depth { Off, LessOrEqual, Greater, Write, Reset };
     enum class Blend { Opaque, Mask, Constant, Alpha, Hidden };
     struct PipelineSpec {
@@ -259,6 +290,11 @@ private:
     bool refreshHandles(const HandleDraw& handles, QRhiResourceUpdateBatch* updates);
     void drawHandles(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
     void drawOutlines(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
+    bool createViewCubeShared();
+    bool createViewCubePipelines(QRhiRenderPassDescriptor* pass, int samples);
+    bool uploadViewCubeTexts(double ratio, QRhiResourceUpdateBatch* updates);
+    bool refreshViewCube(const ViewCubeDraw& cube, const Frame& frame, QRhiResourceUpdateBatch* updates);
+    void drawViewCube(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
     void drawFill(QRhiCommandBuffer* buffer, QRhiGraphicsPipeline* pipeline, QRhiShaderResourceBindings* bindings,
                   const Geometry& fill, const QRhiViewport& viewport) const;
     bool upload(const void* data, std::size_t bytes, std::size_t count, Geometry& geometry,
@@ -320,6 +356,9 @@ private:
     Owned<QRhiGraphicsPipeline> m_handleGuides;
     Owned<QRhiGraphicsPipeline> m_handleOutlines;
     HandleGpu m_handles;
+    Owned<QRhiGraphicsPipeline> m_viewCubeFills;
+    Owned<QRhiGraphicsPipeline> m_viewCubeLabels;
+    ViewCubeGpu m_viewCube;
     QString m_textFamily = QStringLiteral("Roboto");
     std::unique_ptr<GlyphAtlas> m_atlas;
     AnnotationGpu m_annotations;
@@ -365,6 +404,7 @@ private:
     bool m_cornersUploaded = false;
     bool m_toldPickLimit = false;
     bool m_annotationsFailed = false;
+    bool m_viewCubeFailed = false;
     std::uint64_t m_meshUploads = 0;
     std::uint64_t m_paletteUploads = 0;
 };

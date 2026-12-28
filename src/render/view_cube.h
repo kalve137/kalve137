@@ -63,6 +63,8 @@ struct ViewCubeGeometry {
     std::vector<OverlayVertex> triangles;
     std::vector<CubeLabel> labels;
     std::array<CubeLayer, kCubeLayers> layers{};
+
+    bool operator==(const ViewCubeGeometry&) const = default;
 };
 
 const std::vector<CubeFacet>& cubeFacets();

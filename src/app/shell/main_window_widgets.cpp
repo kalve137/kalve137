@@ -30,6 +30,7 @@
 #include "app/view/sketch_snapshots.h"
 #include "app/view/view_controls.h"
 #include "app/view/view_cube_arrows.h"
+#include "app/view/view_cube_style.h"
 #include "app/view/view_overlay.h"
 #include "app/view/view_projection.h"
 #include "app/view/viewport_picker.h"
@@ -626,7 +627,12 @@ void MainWindow::createOverlays()
     connect(m_sketchPalette, &SketchPalette::lookAtRequested, this, &MainWindow::lookAtSketch);
     connect(m_sketchPalette, &SketchPalette::gridSettingsRequested, this, &MainWindow::showGridSettings);
 
-    overlay->pin(m_viewControls->createNavBar(nullptr), Qt::AlignBottom | Qt::AlignHCenter, kNavBarMargin);
+    QFrame* navBar = m_viewControls->createNavBar(nullptr);
+    overlay->pin(navBar, Qt::AlignBottom | Qt::AlignHCenter, kNavBarMargin);
+    if (m_viewport != nullptr) {
+        connect(overlay, &ViewOverlay::placed, m_viewport,
+                [this, navBar] { m_viewport->setNavBarArea(navBar->geometry()); });
+    }
     new ViewCubeArrows(m_view);
 }
 
@@ -900,6 +906,7 @@ void MainWindow::applyViewportStyle()
         .visualStyle = visual(m_preferences.visualStyle),
         .pixelRatio = devicePixelRatioF(),
     });
+    m_viewport->setViewCube(viewCubeStyle());
     syncViewportGrid();
     if (m_scene != nullptr) {
         m_viewport->setDatums(m_scene->datums());

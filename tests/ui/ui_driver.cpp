@@ -668,6 +668,11 @@ QImage UiDriver::canvasImage()
     return m_view != nullptr ? m_view->grabFramebuffer() : m_viewport->grabFramebuffer();
 }
 
+QRectF UiDriver::viewCubeRect() const
+{
+    return m_view != nullptr ? m_view->viewCubeRect() : m_viewport->viewCubeRect();
+}
+
 void UiDriver::sendMouse(QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons,
                          Qt::KeyboardModifiers modifiers)
 {

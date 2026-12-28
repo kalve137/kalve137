@@ -125,7 +125,7 @@ bool RhiBackend::createShared()
     }
     m_markers.idBindings = idBindingsFor(m_layoutTexture.get(), m_markers.pick.get());
     const bool complete =
-        createSketchShared() && createHandleShared() && m_markers.depthBindings != nullptr &&
+        createSketchShared() && createHandleShared() && createViewCubeShared() && m_markers.depthBindings != nullptr &&
         m_markers.topBindings != nullptr && m_markers.idBindings != nullptr && layout != nullptr &&
         m_idLayout != nullptr && m_grid.washBindings != nullptr && m_grid.lineBindings != nullptr &&
         m_haloBindings != nullptr && m_maskBindings != nullptr && m_goldBindings != nullptr &&
@@ -229,6 +229,8 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_handleArrows.reset();
     m_handleGuides.reset();
     m_handleOutlines.reset();
+    m_viewCubeFills.reset();
+    m_viewCubeLabels.reset();
     if (!createShared()) {
         K137_ERROR(Viewer, "Viewport could not create its shared GPU resources");
         return false;
@@ -284,9 +286,10 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
                                 pass, samples, m_active.lineBindings.get());
     m_annotationQuads =
         make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::Off, 0, 0.0F, Blend::Alpha});
-    return createHandlePipelines(pass, samples) && m_annotationQuads != nullptr && m_activeFills != nullptr &&
-           m_activeLines != nullptr && m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr &&
-           m_halo != nullptr && m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
+    return createHandlePipelines(pass, samples) && createViewCubePipelines(pass, samples) &&
+           m_annotationQuads != nullptr && m_activeFills != nullptr && m_activeLines != nullptr &&
+           m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr && m_halo != nullptr &&
+           m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
            m_hiddenFaces.at(1) != nullptr && m_hiddenEdges != nullptr && m_overlayFill != nullptr &&
            m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_gridWash != nullptr &&
            m_gridLines != nullptr && m_datumFill != nullptr && m_datumLines != nullptr && m_originFill != nullptr &&
@@ -679,6 +682,11 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
         K137_ERROR(Viewer, "Viewport could not create GPU resources for its badges and labels, it draws "
                            "without them");
     }
+    if (!m_viewCubeFailed && !refreshViewCube(list.viewCube, list.frame, updates)) {
+        m_viewCubeFailed = true;
+        m_viewCube.layers = {};
+        K137_ERROR(Viewer, "Viewport could not create GPU resources for its view cube, it draws without it");
+    }
     m_hiddenPass = list.highlight.hidden;
     m_wireFill = list.highlight.wireFill;
     const std::optional<PixelRect> bounds = m_post != nullptr ? haloBounds(list) : std::nullopt;
@@ -783,6 +791,7 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
     drawLines(buffer, m_markerTop.get(), m_markers.topBindings.get(), m_markers.top, viewport);
     drawLines(buffer, m_annotationQuads.get(), m_annotations.bindings.get(), m_annotations.quads, viewport);
     drawHandles(buffer, viewport);
+    drawViewCube(buffer, viewport);
 }
 
 void RhiBackend::drawGrid(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const

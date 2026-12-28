@@ -4,7 +4,10 @@
 #include "ui_test.h"
 
 #include "app/session/preferences.h"
+#include "app/shell/main_window.h"
 #include "app/theme/theme.h"
+#include "app/view/view_cube_arrows.h"
+#include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QColor>
@@ -13,6 +16,8 @@
 #include <QPointF>
 #include <QRect>
 #include <QRgb>
+#include <QSignalSpy>
+#include <QWidget>
 
 #include <gtest/gtest.h>
 
@@ -42,6 +47,9 @@ constexpr int kLabelGap = 8;
 constexpr int kHoverLabelPixels = 20;
 constexpr QPointF kFrontOffset(-0.33, 0.15);
 constexpr int kFlightMilliseconds = 800;
+constexpr int kNarrowestWindow = 400;
+constexpr int kWidestWindow = 1600;
+constexpr int kWidthStep = 20;
 
 double luminance(QRgb rgb)
 {
@@ -77,9 +85,9 @@ struct CubeShot {
 
 CubeShot shootCube(UiDriver& ui, const std::string& name)
 {
-    const QRect cube = ui.view().viewCubeRect().toAlignedRect();
+    const QRect cube = ui.viewCubeRect().toAlignedRect();
     const QRect area = cube.adjusted(-kMargin, -kMargin, kMargin, kMargin);
-    const QPoint corner = ui.view().mapTo(ui.view().window(), area.topLeft());
+    const QPoint corner = ui.canvas()->mapTo(ui.canvas()->window(), area.topLeft());
     const std::filesystem::path folder = ui.save(name).parent_path();
     CubeShot shot{ui.shot().copy(QRect(corner, area.size())).convertToFormat(QImage::Format_RGB32),
                   QRect(QPoint(kMargin, kMargin), cube.size())};
@@ -141,11 +149,11 @@ int holesIn(const QImage& image, QRgb fill)
 
 void expectReadableCube(UiDriver& ui, const app::theme::Palette& palette, const std::string& theme)
 {
-    if (!drawsReferenceColors(ui.view())) {
+    if (ui.viewport() == nullptr && !drawsReferenceColors(ui.view())) {
         GTEST_SKIP() << "Old view's cube colors need OpenGL 3.2";
     }
     ui.trigger("Open Sample");
-    ui.move(ui.centerOf(&ui.view()));
+    ui.move(ui.centerOf(ui.canvas()));
     const CubeShot rest = shootCube(ui, theme);
     const Facets facets = facetsOf(rest);
     EXPECT_GE(static_cast<int>(facets.colors.size()), kVisibleFacets) << theme;
@@ -156,7 +164,7 @@ void expectReadableCube(UiDriver& ui, const app::theme::Palette& palette, const 
         EXPECT_GE(contrast(label, rgb), kTextFloor) << theme << " label " << hex(label) << " on facet " << hex(rgb);
     }
 
-    const QRectF cube = ui.view().viewCubeRect();
+    const QRectF cube = ui.viewCubeRect();
     ui.move(cube.center() + QPointF(kFrontOffset.x() * cube.width(), kFrontOffset.y() * cube.height()));
     const CubeShot hovered = shootCube(ui, theme + " hover");
     const QRgb gold = palette.chrome.accentFill.rgb() & RGB_MASK;
@@ -169,7 +177,7 @@ void expectReadableCube(UiDriver& ui, const app::theme::Palette& palette, const 
     EXPECT_GE(goldPixels, kFacetPixels) << theme << " hover gold " << hex(gold) << " is blended";
     EXPECT_GE(holesIn(hovered.image, gold), kHoverLabelPixels) << theme << " hovered label doesn't read on the gold";
     EXPECT_GE(contrast(palette.chrome.onAccentFill.rgb(), gold), kTextFloor) << theme;
-    ui.move(ui.centerOf(&ui.view()));
+    ui.move(ui.centerOf(ui.canvas()));
 
     ui.trigger("Bottom");
     ui.settle(kFlightMilliseconds);
@@ -188,6 +196,48 @@ TEST_F(ViewCubeTest, FacetsLabelsAndHoverReadInLight)
     preferences.save(app::Preferences::load());
     ui = std::make_unique<UiDriver>();
     expectReadableCube(*ui, app::theme::kLightPalette, "light");
+}
+
+TEST_F(ViewCubeTest, HoverOverTheCubeKeepsTheModelBehindItQuiet)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    ui->move(ui->centerOf(ui->canvas()));
+    const QSignalSpy moves(ui->viewport(), &render::Viewport::mouseMoved);
+    const QSignalSpy leaves(ui->viewport(), &render::Viewport::mouseLeft);
+    const QPointF center = ui->viewCubeRect().center();
+    ui->move(center);
+    ui->move(center + QPointF(1.0, 1.0));
+    EXPECT_EQ(moves.count(), 0);
+    EXPECT_EQ(leaves.count(), 1);
+    ui->move(ui->centerOf(ui->canvas()));
+    EXPECT_EQ(moves.count(), 1);
+}
+
+TEST_F(ViewCubeTest, LowerTurnArrowFitsUnderTheCubeAtEveryWidth)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const auto* bar = ui->window().findChild<QWidget*>("navBar");
+    ASSERT_NE(bar, nullptr);
+    int switches = 0;
+    double lastGap = 0.0;
+    for (int width = kNarrowestWindow; width <= kWidestWindow; width += kWidthStep) {
+        ui->window().resize(width, ui->window().minimumHeight());
+        ui->settle();
+        const QRectF cube = ui->viewCubeRect();
+        QRectF arrow(0.0, 0.0, app::kArrowHitSize, app::kArrowHitSize);
+        arrow.moveCenter({cube.center().x(), cube.bottom() + app::kArrowDistance});
+        EXPECT_LE(arrow.bottom(), ui->canvas()->height()) << width;
+        EXPECT_LE(cube.bottom() + app::kArrowHoverMargin, ui->canvas()->height()) << width;
+        EXPECT_FALSE(arrow.intersects(QRectF(bar->geometry()))) << width;
+        const double gap = ui->canvas()->height() - cube.bottom();
+        switches += gap != lastGap && width != kNarrowestWindow ? 1 : 0;
+        lastGap = gap;
+    }
+    EXPECT_EQ(switches, 1);
 }
 
 } // namespace

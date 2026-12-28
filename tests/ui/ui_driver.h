@@ -74,6 +74,7 @@ public:
     render::Viewport* viewport() { return m_viewport; }
     QWidget* canvas() const;
     QImage canvasImage();
+    QRectF viewCubeRect() const;
     app::DesignSession& session() { return *m_session; }
     const core::Document& document() const;
 

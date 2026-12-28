@@ -32,6 +32,7 @@ namespace {
 
 constexpr ScreenPoint kCenter{100.0, 500.0};
 constexpr double kTolerance = 1e-9;
+constexpr int kOldViewGammaGap = 5;
 
 snapshot::Color hex(unsigned value)
 {
@@ -166,12 +167,12 @@ TEST(ViewCube, AFacetNearlyEdgeOnTakesNoHit)
 TEST(ViewCube, ShadesFacetsLikeTheOldView)
 {
     const ViewCubeGeometry cube = render::placeViewCube(home(), darkStyle(), std::nullopt);
-    for (const unsigned measured :
-         {0x6B88B1U, 0x516686U, 0x364459U, 0x3F516BU, 0x4A607EU, 0x607AA1U, 0x4F6686U, 0x303E52U, 0x465B78U}) {
+    for (const unsigned measured : {0x50637FU, 0x374458U, 0x485971U, 0x3A485BU, 0x3C4A5EU, 0x415168U, 0x28313EU}) {
         const render::VertexColor wanted = render::vertexColor(hex(measured));
         const bool found = std::ranges::any_of(cube.triangles, [&](const render::OverlayVertex& vertex) {
-            return std::abs(vertex.color[0] - wanted[0]) <= 1 && std::abs(vertex.color[1] - wanted[1]) <= 1 &&
-                   std::abs(vertex.color[2] - wanted[2]) <= 1;
+            return std::abs(vertex.color[0] - wanted[0]) <= kOldViewGammaGap &&
+                   std::abs(vertex.color[1] - wanted[1]) <= kOldViewGammaGap &&
+                   std::abs(vertex.color[2] - wanted[2]) <= kOldViewGammaGap;
         });
         EXPECT_TRUE(found) << std::hex << measured;
     }

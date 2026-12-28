@@ -18,6 +18,7 @@ void RhiBackend::setTextFamily(const QString& family)
     if (m_atlas != nullptr) {
         m_atlas->setFamily(family);
     }
+    m_viewCube.ratio = 0.0;
 }
 
 bool RhiBackend::uploadAtlas(QRhiResourceUpdateBatch* updates)

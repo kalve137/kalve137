@@ -190,17 +190,13 @@ TEST_F(PreferencesTest, LightThemeShowsABodyASketchAndADialog)
     ui = std::make_unique<UiDriver>();
     ui->trigger("Open Sample");
     const std::filesystem::path folder = ui->save("light body").parent_path();
-    const bool oldView = ui->viewport() == nullptr;
     const auto saveCube = [&](const QRectF& cube, const std::string& name) {
         const QRect area = cube.toAlignedRect().adjusted(-kCubeMargin, -kCubeMargin, kCubeMargin, kCubeMargin);
-        const QPoint corner = ui->view().mapTo(ui->view().window(), area.topLeft());
+        const QPoint corner = ui->canvas()->mapTo(ui->canvas()->window(), area.topLeft());
         ui->shot().copy(QRect(corner, area.size())).save(QString::fromStdU16String((folder / name).u16string()));
     };
     const auto saveCubeHovers = [&](const std::string& theme) {
-        if (!oldView) {
-            return;
-        }
-        const QRectF cube = ui->view().viewCubeRect();
+        const QRectF cube = ui->viewCubeRect();
         saveCube(cube, theme + " view cube.png");
         const auto hover = [&](const QPointF& offset, const std::string& part) {
             ui->move(cube.center() + QPointF(offset.x() * cube.width(), offset.y() * cube.height()));

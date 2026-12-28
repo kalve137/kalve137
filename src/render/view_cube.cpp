@@ -143,10 +143,8 @@ private:
     {
         const double reach = std::max(0.0, dot(normal, m_light));
         const auto channel = [&](float encoded) {
-            const auto linear = static_cast<double>(toLinear(encoded));
-            const auto own = static_cast<double>(toSrgb(static_cast<float>(linear * material.glow)));
-            const auto lit = static_cast<double>(toSrgb(static_cast<float>(linear * material.diffuse)));
-            return static_cast<float>(std::min(1.0, (material.ambient * own) + (lit * reach)));
+            const double light = (material.ambient * material.glow) + (material.diffuse * reach);
+            return std::min(1.0F, toSrgb(toLinear(encoded) * static_cast<float>(light)));
         };
         return vertexColor({channel(color.red), channel(color.green), channel(color.blue)});
     }
