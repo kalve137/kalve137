@@ -14,6 +14,7 @@
 #include <QImage>
 #include <QInputDevice>
 #include <QMessageBox>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QPointingDevice>
@@ -122,7 +123,9 @@ public:
     TouchSequence touch(QInputDevice::DeviceType type = QInputDevice::DeviceType::TouchScreen);
     TouchSequence touch(QWidget& target);
     void tap(QPointF pos);
-
+    void scroll(QPointF pos, QPoint angleDelta, QPoint pixelDelta, Qt::ScrollPhase phase, bool inverted = false,
+                Qt::KeyboardModifiers modifiers = {});
+    void nativeGesture(Qt::NativeGestureType type, QPointF pos, double value, QPointF delta = {});
     QPointF centerOf(const QWidget* widget) const;
     QPointF inView(const QWidget* widget, QPoint local) const;
     QPointF timelineChip(core::FeatureId id) const;

@@ -1028,6 +1028,23 @@ void UiDriver::tap(QPointF pos)
     settle();
 }
 
+void UiDriver::scroll(QPointF pos, QPoint angleDelta, QPoint pixelDelta, Qt::ScrollPhase phase, bool inverted,
+                      Qt::KeyboardModifiers modifiers)
+{
+    QWheelEvent event(pos, canvas()->mapToGlobal(pos), pixelDelta, angleDelta, Qt::NoButton, modifiers, phase, inverted,
+                      Qt::MouseEventNotSynthesized, touchDevice(QInputDevice::DeviceType::TouchPad));
+    QApplication::sendEvent(canvas(), &event);
+    settle();
+}
+
+void UiDriver::nativeGesture(Qt::NativeGestureType type, QPointF pos, double value, QPointF delta)
+{
+    QNativeGestureEvent event(type, touchDevice(QInputDevice::DeviceType::TouchPad), 2, pos, pos,
+                              canvas()->mapToGlobal(pos), value, delta);
+    QApplication::sendEvent(canvas(), &event);
+    settle();
+}
+
 QWidget* UiDriver::focused() const
 {
     QWidget* widget = m_window->focusWidget();

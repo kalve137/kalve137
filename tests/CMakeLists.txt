@@ -165,6 +165,7 @@ add_executable(kalve137_uitests
     ui/sketch_pair_ui_test.cpp
     ui/sketch_project_ui_test.cpp
     ui/touch_ui_test.cpp
+    ui/trackpad_ui_test.cpp
     ui/ui_driver.cpp
     ui/ui_driver.h
     ui/ui_main.cpp
@@ -272,6 +273,7 @@ set(viewport_tests
     BadgePairTest.*
     ProjectPairTest.*
     TouchTest.*
+    TrackpadTest.*
 )
 list(JOIN ui_serial ":" ui_serial_filter)
 list(JOIN viewport_tests ":" viewport_filter)
