@@ -123,6 +123,7 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
         connect(viewport, &render::Viewport::capturedDoubleClick, this, &SketchEditor::onDoubleClick);
         connect(viewport, &render::Viewport::mouseMoved, this,
                 [this](QPointF pos, Qt::MouseButtons buttons, Qt::KeyboardModifiers) { onMove(pos, buttons); });
+        connect(viewport, &render::Viewport::mouseLeft, this, &SketchEditor::dropHover);
         connect(viewport, &render::Viewport::cameraChanged, this, &SketchEditor::onCameraChanged);
         return;
     }
@@ -764,6 +765,14 @@ void SketchEditor::onMove(QPointF pos, Qt::MouseButtons buttons)
         redrawHover();
     }
     redrawPreview();
+}
+
+void SketchEditor::dropHover()
+{
+    if (m_hover != 0) {
+        m_hover = 0;
+        redrawHover();
+    }
 }
 
 void SketchEditor::onDoubleClick(QPointF pos)

@@ -191,6 +191,7 @@ private:
     void onRelease(QPointF pos);
     void onMove(QPointF pos, Qt::MouseButtons buttons);
     void onDoubleClick(QPointF pos);
+    void dropHover();
     void onSessionChanged();
 
     static bool drawsGeometry(Tool tool);
