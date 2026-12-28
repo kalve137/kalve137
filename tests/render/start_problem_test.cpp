@@ -34,5 +34,15 @@ TEST(StartProblem, OpenGlNeedsThreePointTwoOrEsThree)
     EXPECT_EQ(startProblem(openGl(2, 0, true)), StartProblem::TooOld);
 }
 
+TEST(SoftwareDevice, IsWhatTheDeviceReports)
+{
+    EXPECT_TRUE(isSoftwareDevice(true, QStringLiteral("Microsoft Basic Render Driver")));
+    EXPECT_TRUE(isSoftwareDevice(false, QStringLiteral("Mesa llvmpipe (LLVM 20.1.2, 256 bits) 4.5 (Core Profile)")));
+    EXPECT_TRUE(isSoftwareDevice(false, QStringLiteral("Mesa softpipe 3.3 (Core Profile)")));
+    EXPECT_FALSE(isSoftwareDevice(false, QStringLiteral("NVIDIA GeForce RTX 4080 Laptop GPU")));
+    EXPECT_FALSE(isSoftwareDevice(false, QStringLiteral("Intel Mesa Intel(R) Graphics (ADL-N) 4.6 (Core Profile)")));
+    EXPECT_FALSE(isSoftwareDevice(false, QString()));
+}
+
 } // namespace
 } // namespace kalve137::render

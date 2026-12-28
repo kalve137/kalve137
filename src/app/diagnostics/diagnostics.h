@@ -28,7 +28,7 @@ struct Crash {
 std::optional<Crash> takePendingCrash();
 std::optional<Crash> latestCrash();
 
-void setGlInfo(const QString& info);
+void setGraphicsInfo(const QString& info);
 QString systemInfo();
 
 } // namespace kalve137::app::diagnostics

@@ -828,12 +828,14 @@ void MainWindow::showSkippedSurfaces(int count)
     statusBar()->addPermanentWidget(m_skippedDismiss);
     m_skippedSurfaces->show();
     m_skippedDismiss->show();
+    updateSoftwareNotice();
 }
 
 void MainWindow::hideSkippedSurfaces()
 {
     statusBar()->removeWidget(m_skippedSurfaces);
     statusBar()->removeWidget(m_skippedDismiss);
+    updateSoftwareNotice();
 }
 
 void MainWindow::exportStep()

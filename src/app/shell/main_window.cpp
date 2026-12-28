@@ -157,6 +157,17 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_skippedDismiss->setText(tr("Dismiss"));
     m_skippedDismiss->hide();
     connect(m_skippedDismiss, &QToolButton::clicked, this, &MainWindow::hideSkippedSurfaces);
+    m_softwareNotice = new QLabel(tr("Drawing runs without the graphics card and may be slow."), this);
+    m_softwareNotice->setObjectName(QStringLiteral("softwareNotice"));
+    m_softwareNotice->hide();
+    m_softwareDismiss = new QToolButton(this);
+    m_softwareDismiss->setObjectName(QStringLiteral("softwareDismiss"));
+    m_softwareDismiss->setText(tr("Dismiss"));
+    m_softwareDismiss->hide();
+    connect(m_softwareDismiss, &QToolButton::clicked, this, [this] {
+        m_softwareDismissed = true;
+        updateSoftwareNotice();
+    });
     m_openPoll = new QTimer(this);
     m_openPoll->setInterval(kOpenPollMs);
     connect(m_openPoll, &QTimer::timeout, this,
@@ -186,10 +197,11 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
+        connect(m_viewport, &render::Viewport::deviceChanged, this, &MainWindow::showDevice);
         connect(m_view, &viewer::OcctViewWidget::gridChanged, this, &MainWindow::syncViewportGrid);
     } else {
         connect(m_view, &viewer::OcctViewWidget::ready, this, [this] {
-            diagnostics::setGlInfo(m_view->glInfo());
+            diagnostics::setGraphicsInfo(m_view->glInfo());
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
@@ -285,6 +297,31 @@ MainWindow::~MainWindow()
 void MainWindow::showViewportScene(snapshot::Scene scene)
 {
     m_viewport->setScene(withBodyOpacity(std::move(scene), m_scene->pickMode()));
+}
+
+void MainWindow::showDevice()
+{
+    diagnostics::setGraphicsInfo(QStringLiteral("Graphics: %1 on %2, %3x samples%4")
+                                     .arg(m_viewport->backendName(), m_viewport->deviceName())
+                                     .arg(m_viewport->sampleCount())
+                                     .arg(m_viewport->isSoftware() ? QStringLiteral(", software") : QString()));
+    m_softwareDismissed = false;
+    updateSoftwareNotice();
+}
+
+void MainWindow::updateSoftwareNotice()
+{
+    const bool shown =
+        m_viewport != nullptr && m_viewport->isSoftware() && !m_softwareDismissed && m_skippedSurfaces->isHidden();
+    if (shown && m_softwareNotice->isHidden()) {
+        statusBar()->addPermanentWidget(m_softwareNotice);
+        statusBar()->addPermanentWidget(m_softwareDismiss);
+        m_softwareNotice->show();
+        m_softwareDismiss->show();
+    } else if (!shown) {
+        statusBar()->removeWidget(m_softwareNotice);
+        statusBar()->removeWidget(m_softwareDismiss);
+    }
 }
 
 void MainWindow::showPickModeOpacity()

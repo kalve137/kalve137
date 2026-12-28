@@ -1,16 +1,31 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "scenario.h"
 #include "viewport_ui_support.h"
 
+#include "app/diagnostics/diagnostics.h"
+#include "app/session/design_session.h"
+#include "app/session/step_import.h"
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
+#include "geometry/shapes.h"
 #include "render/graphics_api.h"
 #include "render/rhi/viewport.h"
 
+#include <QByteArray>
+#include <QImage>
 #include <QLabel>
 #include <QMenuBar>
+#include <QStatusBar>
 #include <QTest>
+#include <QToolButton>
+#include <QtLogging>
+
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
 
 namespace kalve137::uitest {
 namespace {
@@ -22,6 +37,75 @@ constexpr render::GraphicsApi kUnavailableApi = render::GraphicsApi::Metal;
 #else
 constexpr render::GraphicsApi kUnavailableApi = render::GraphicsApi::Direct3D11;
 #endif
+constexpr int kNarrowWindowWidth = 640;
+constexpr const char* kPreferSoftware = "QSG_RHI_PREFER_SOFTWARE_RENDERER";
+const QString kSoftwareText = QStringLiteral("Drawing runs without the graphics card and may be slow.");
+
+class VariableSet {
+public:
+    VariableSet(const char* name, const QByteArray& value)
+        : m_name(name), m_wasSet(qEnvironmentVariableIsSet(name)), m_before(qgetenv(name))
+    {
+        value.isEmpty() ? qunsetenv(name) : qputenv(name, value);
+    }
+    VariableSet(const VariableSet&) = delete;
+    VariableSet& operator=(const VariableSet&) = delete;
+    ~VariableSet() { m_wasSet ? qputenv(m_name, m_before) : qunsetenv(m_name); }
+
+private:
+    const char* m_name;
+    bool m_wasSet;
+    QByteArray m_before;
+};
+
+#if defined(_WIN32)
+constexpr const char* kAdapter = "QT_D3D_ADAPTER_INDEX";
+
+class FirstAdapterMissing {
+public:
+    FirstAdapterMissing()
+    {
+        g_failures = 0;
+        g_next = qInstallMessageHandler(onMessage);
+    }
+    FirstAdapterMissing(const FirstAdapterMissing&) = delete;
+    FirstAdapterMissing& operator=(const FirstAdapterMissing&) = delete;
+    ~FirstAdapterMissing() { qInstallMessageHandler(g_next); }
+
+    void breakNext() const { qputenv(kAdapter, "99"); }
+
+    static inline int g_failures = 0;
+
+private:
+    static void onMessage(QtMsgType type, const QMessageLogContext& context, const QString& message)
+    {
+        if (message == QStringLiteral("No adapter")) {
+            ++g_failures;
+            qunsetenv(kAdapter);
+        }
+        g_next(type, context, message);
+    }
+
+    static inline QtMessageHandler g_next = nullptr;
+};
+#endif
+
+QString softwareNotice(const app::MainWindow& window)
+{
+    const auto* notice = window.findChild<QLabel*>("softwareNotice");
+    return notice != nullptr && notice->isVisible() ? notice->text() : QString();
+}
+
+void expectWholeInBar(const QStatusBar& bar, std::initializer_list<const char*> names)
+{
+    for (const char* name : names) {
+        const auto* part = bar.findChild<QWidget*>(name);
+        ASSERT_NE(part, nullptr) << name;
+        EXPECT_TRUE(part->isVisible()) << name;
+        EXPECT_TRUE(bar.rect().contains(part->geometry())) << name << " leaves a narrow window";
+        EXPECT_GE(part->width(), part->sizeHint().width()) << name << " is cut off in a narrow window";
+    }
+}
 
 TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageInAPaintedWindow)
 {
@@ -60,6 +144,110 @@ TEST_F(ViewportTest, AnOpenGlBelowThreePointTwoShowsTheRequirementOnce)
     EXPECT_TRUE(notice->text().contains(QStringLiteral("OpenGL 3.2 or OpenGL ES 3.0"))) << notice->text().toStdString();
     EXPECT_TRUE(notice->text().contains(QStringLiteral("--view new")));
 }
+
+TEST_F(ViewportTest, ASoftwareRendererDrawsABodyAndSaysSoUntilDismissed)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const VariableSet software(kPreferSoftware, "1");
+    ui.reset();
+    ui = std::make_unique<UiDriver>();
+    render::Viewport& canvas = *ui->viewport();
+    if (!canvas.isSoftware()) {
+        GTEST_SKIP() << "No software renderer to force, draws on " << canvas.deviceName().toStdString();
+    }
+    EXPECT_EQ(softwareNotice(ui->window()), kSoftwareText);
+    EXPECT_TRUE(app::diagnostics::systemInfo().contains(canvas.deviceName()));
+
+    const QImage empty = grabbed(canvas);
+    block(*ui);
+    homeView(*ui);
+    {
+        const GridHidden noGrid(canvas);
+        const ViewCubeHidden noCube(canvas);
+        expectShown(canvas, empty, "block in software");
+    }
+
+    const QStatusBar& bar = *ui->window().statusBar();
+    const QSize wide = ui->window().size();
+    for (const app::theme::Scheme scheme : {app::theme::Scheme::Dark, app::theme::Scheme::Light}) {
+        app::theme::setScheme(scheme);
+        const std::string theme = scheme == app::theme::Scheme::Dark ? "dark" : "light";
+        ui->save(theme + " software");
+        ui->window().resize(kNarrowWindowWidth, wide.height());
+        ui->settle(kSettleMs);
+        ASSERT_EQ(ui->window().width(), kNarrowWindowWidth);
+        expectWholeInBar(bar, {"softwareNotice", "softwareDismiss"});
+        ui->save(theme + " software narrow");
+        ui->window().resize(wide);
+        ui->settle(kSettleMs);
+    }
+    app::theme::setScheme(app::theme::Scheme::Dark);
+
+    ui->window().resize(kNarrowWindowWidth, wide.height());
+    ui->window().addImport(
+        "mixed.step",
+        {.parts = {{"Box", geometry::makeBox(10.0, 10.0, 10.0), std::nullopt}}, .meshes = {}, .skippedSurfaces = 2});
+    ui->settle(kSettleMs);
+    expectWholeInBar(bar, {"skippedSurfaces", "skippedDismiss"});
+    EXPECT_EQ(softwareNotice(ui->window()), QString()) << "Both notices don't fit a narrow window";
+    ui->click(bar.findChild<QToolButton*>("skippedDismiss"));
+    EXPECT_EQ(softwareNotice(ui->window()), kSoftwareText) << "The notice outlasts the one about the import";
+
+    ui->click(bar.findChild<QToolButton*>("softwareDismiss"));
+    EXPECT_EQ(softwareNotice(ui->window()), QString());
+    ui->session().markSaved({});
+    ui->trigger("New Design");
+    EXPECT_EQ(softwareNotice(ui->window()), QString()) << "A dismissed notice came back";
+}
+
+TEST_F(ViewportTest, AGraphicsCardShowsNoSoftwareNotice)
+{
+    if (ui->viewport() == nullptr) {
+        const VariableSet software(kPreferSoftware, "1");
+        ui.reset();
+        ui = std::make_unique<UiDriver>();
+        EXPECT_EQ(softwareNotice(ui->window()), QString()) << "The old view has its own renderer";
+        return;
+    }
+    const VariableSet hardware(kPreferSoftware, {});
+    ui.reset();
+    ui = std::make_unique<UiDriver>();
+    if (ui->viewport()->isSoftware()) {
+        GTEST_SKIP() << "No graphics card here, draws on " << ui->viewport()->deviceName().toStdString();
+    }
+    EXPECT_EQ(softwareNotice(ui->window()), QString());
+    EXPECT_TRUE(app::diagnostics::systemInfo().contains(ui->viewport()->deviceName()));
+}
+
+#if defined(_WIN32)
+TEST_F(ViewportTest, AGraphicsCardThatFailsToStartLeavesTheSoftwareRenderer)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    allowProblem("No adapter");
+    allowProblem("No graphics card could start");
+    const VariableSet hardwareFirst(kPreferSoftware, {});
+    const VariableSet original(kAdapter, {});
+    const FirstAdapterMissing missing;
+    missing.breakNext();
+    app::MainWindow window({.view = app::ViewKind::New, .graphicsApi = render::GraphicsApi::Direct3D11});
+    ASSERT_NE(window.viewport(), nullptr) << "The start check gave up without trying software";
+    EXPECT_EQ(FirstAdapterMissing::g_failures, 1);
+    missing.breakNext();
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(kWindowSize);
+    window.show();
+    ASSERT_TRUE(QTest::qWaitFor([&window] { return window.viewport()->isReady(); }));
+    QTest::qWait(kSettleMs);
+    EXPECT_EQ(FirstAdapterMissing::g_failures, 2);
+    EXPECT_TRUE(window.viewport()->isSoftware()) << window.viewport()->deviceName().toStdString();
+    EXPECT_FALSE(window.viewport()->hasFailed());
+    EXPECT_EQ(softwareNotice(window), kSoftwareText);
+}
+#endif
 
 } // namespace
 } // namespace kalve137::uitest

@@ -66,9 +66,9 @@ QString apiName(GraphicsApi api)
     return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
 
-DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* params)
+DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* params, QRhi::Flags flags = {})
 {
-    const std::unique_ptr<QRhi> rhi(QRhi::create(implementation, params));
+    const std::unique_ptr<QRhi> rhi(QRhi::create(implementation, params, flags));
     DeviceProbe result;
     if (rhi == nullptr) {
         return result;
@@ -90,6 +90,18 @@ DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* param
     return result;
 }
 
+#if defined(Q_OS_WIN)
+DeviceProbe probeDirect3D(QRhi::Implementation implementation, QRhiInitParams* params)
+{
+    const DeviceProbe hardware = probeWith(implementation, params);
+    if (hardware.created) {
+        return hardware;
+    }
+    K137_WARN(Viewer, "No graphics card could start, trying the software renderer");
+    return probeWith(implementation, params, QRhi::PreferSoftwareRenderer);
+}
+#endif
+
 DeviceProbe probe(GraphicsApi api)
 {
     switch (api) {
@@ -97,7 +109,7 @@ DeviceProbe probe(GraphicsApi api)
 #if defined(Q_OS_WIN)
     {
         QRhiD3D11InitParams params;
-        return probeWith(QRhi::D3D11, &params);
+        return probeDirect3D(QRhi::D3D11, &params);
     }
 #else
         return {};
@@ -106,7 +118,7 @@ DeviceProbe probe(GraphicsApi api)
 #if defined(Q_OS_WIN)
     {
         QRhiD3D12InitParams params;
-        return probeWith(QRhi::D3D12, &params);
+        return probeDirect3D(QRhi::D3D12, &params);
     }
 #else
         return {};
@@ -219,6 +231,12 @@ StartProblem checkStart(GraphicsApi api)
 bool canStart(GraphicsApi api)
 {
     return startProblem(probe(api)) == StartProblem::None;
+}
+
+bool isSoftwareDevice(bool cpuDevice, const QString& name)
+{
+    return cpuDevice || name.contains(QStringLiteral("llvmpipe"), Qt::CaseInsensitive) ||
+           name.contains(QStringLiteral("softpipe"), Qt::CaseInsensitive);
 }
 
 QLabel* makeFailureNotice(GraphicsApi api, StartProblem problem, QWidget* parent)
@@ -891,11 +909,15 @@ std::optional<double> Viewport::benchFrame()
 void Viewport::initialize(QRhiCommandBuffer*)
 {
     m_idsFailed = false;
-    if (m_backend.isEmpty()) {
+    const QRhiDriverInfo driver = rhi()->driverInfo();
+    const QString device = QString::fromUtf8(driver.deviceName);
+    if (m_backend.isEmpty() || device != m_device) {
         m_backend = QString::fromLatin1(rhi()->backendName());
-        m_device = QString::fromUtf8(rhi()->driverInfo().deviceName);
+        m_device = device;
+        m_software = isSoftwareDevice(driver.deviceType == QRhiDriverInfo::CpuDevice, device);
         K137_INFO(Viewer, "Viewport draws with {} on {} at {}x samples", m_backend.toStdString(),
                   m_device.toStdString(), sampleCount());
+        QMetaObject::invokeMethod(this, &Viewport::deviceChanged, Qt::QueuedConnection);
     }
     if (m_bodies == nullptr) {
         m_bodies = std::make_unique<RhiBackend>(rhi());

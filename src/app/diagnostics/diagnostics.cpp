@@ -30,7 +30,7 @@ constexpr const char* kEnvLevels = "KALVE137_LOG";
 constexpr const char* kPendingMarker = "pending.txt";
 constexpr const char* kCategoryPrefix = "kalve137.";
 
-QString g_glInfo;
+QString g_graphicsInfo;
 
 log::Level defaultLevel()
 {
@@ -236,9 +236,9 @@ std::optional<Crash> latestCrash()
     return crashAt(newest.replace_extension());
 }
 
-void setGlInfo(const QString& info)
+void setGraphicsInfo(const QString& info)
 {
-    g_glInfo = info;
+    g_graphicsInfo = info;
     for (const QString& line : info.split('\n')) {
         K137_INFO(Viewer, "  {}", line.toStdString());
     }
@@ -264,8 +264,8 @@ QString systemInfo()
                          .arg(screen->devicePixelRatio());
         }
     }
-    if (!g_glInfo.isEmpty()) {
-        lines << g_glInfo.split('\n');
+    if (!g_graphicsInfo.isEmpty()) {
+        lines << g_graphicsInfo.split('\n');
     }
     return lines.join('\n');
 }

@@ -26,6 +26,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Concentric constraints show a badge in sketches
 - On macOS, `.k137` files show Kalve 137 icon and open in it from Finder
 - Designs save element visibility state
+- New view starts without a usable graphics card, drawing in software, and status bar says so
 
 ### Changed
 
