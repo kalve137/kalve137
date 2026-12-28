@@ -13,8 +13,6 @@ namespace kalve137::render {
 
 namespace {
 
-constexpr double kLightFromUp = 0.6;
-constexpr double kLightFromRight = 0.35;
 constexpr float kByte = 255.0F;
 constexpr float kLinearLimit = 0.04045F;
 constexpr float kEncodedLimit = 0.0031308F;

@@ -62,6 +62,7 @@ add_executable(kalve137_tests
     render/start_problem_test.cpp
     render/test_meshes.h
     render/transparency_test.cpp
+    render/view_cube_test.cpp
     sketch/build_test.cpp
     sketch/dimension_test.cpp
     sketch/draft_test.cpp

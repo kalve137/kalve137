@@ -91,6 +91,28 @@ inline constexpr std::uint32_t kDashPattern = 0xFFC0U;
 inline constexpr std::uint32_t kDotDashPattern = 0xFF18U;
 inline constexpr std::uint32_t kDotPattern = 0xCCCCU;
 
+inline constexpr double kLightFromUp = 0.6;
+inline constexpr double kLightFromRight = 0.35;
+
+inline constexpr double kCubeSide = 47.0;
+inline constexpr double kCubeFacetFraction = 0.55;
+inline constexpr double kCubeHalfSize = kCubeSide * (0.5 + kCubeFacetFraction);
+inline constexpr double kCubeCenterLeft = 100.0;
+inline constexpr double kCubeCenterBottom = 100.0;
+inline constexpr double kCubeRaisedBottom = 150.0;
+inline constexpr double kCubeReach = 122.0;
+inline constexpr double kCubeAxisPadding = 6.0;
+inline constexpr double kCubeAxisLength = (2.0 * kCubeHalfSize) + kCubeAxisPadding;
+inline constexpr double kCubeAxisRadius = 1.4;
+inline constexpr double kCubeAxisHeadLength = kCubeAxisLength / 5.0;
+inline constexpr double kCubeAxisHeadRadius = 3.2;
+inline constexpr double kCubeAxisLabelAt = kCubeAxisLength + kCubeAxisHeadLength;
+inline constexpr double kCubeAxisGlow = 0.25;
+inline constexpr double kCubeAxisAmbient = 0.35;
+inline constexpr double kCubeLabelPixels = 12.0;
+inline constexpr double kCubeAxisLabelPixels = 15.0;
+inline constexpr double kCubeEdgeOnDegrees = 10.0;
+
 struct ViewportStyle {
     snapshot::Color background;
     snapshot::Color body{0.64F, 0.68F, 0.73F};
