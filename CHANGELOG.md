@@ -68,6 +68,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - STEP import says how many surface pieces it skipped, and a file with only surfaces says so
 - STEP export keeps names and colors of moved and copied bodies, without an extra folder around a body called SOLID
 - STEP import names unnamed parts after their folder or file instead of SOLID or COMPOUND
+- A damaged shape file is refused with a message instead of crashing Kalve 137
 
 ## [0.1.0] - 2026-11-11
 
