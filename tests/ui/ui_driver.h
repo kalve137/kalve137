@@ -10,17 +10,22 @@
 #include <nlohmann/json.hpp>
 
 #include <QEvent>
+#include <QEventPoint>
 #include <QImage>
+#include <QInputDevice>
 #include <QMessageBox>
 #include <QPointF>
 #include <QPointer>
+#include <QPointingDevice>
 #include <QString>
 #include <QWidget>
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QAbstractButton;
@@ -61,6 +66,26 @@ qint64 timeBudgetMs(qint64 baseMs);
 bool fullChecks();
 void slowBecause(const char* reason);
 
+class TouchSequence {
+public:
+    TouchSequence(QWidget& target, const QPointingDevice& device);
+
+    TouchSequence& press(int id, QPointF pos);
+    TouchSequence& move(int id, QPointF pos);
+    TouchSequence& release(int id, QPointF pos);
+    bool commit();
+    void cancel();
+
+private:
+    TouchSequence& add(int id, QEventPoint::State state, QPointF pos);
+
+    QWidget* m_target;
+    const QPointingDevice* m_device;
+    std::map<int, QPointF> m_active;
+    std::map<int, std::pair<QEventPoint::State, QPointF>> m_changes;
+    ulong m_timestamp = 0;
+};
+
 class UiDriver {
 public:
     UiDriver();
@@ -94,6 +119,9 @@ public:
     void drag(QPointF from, QPointF to, Qt::MouseButton button = Qt::LeftButton, Qt::KeyboardModifiers modifiers = {},
               int steps = 8);
     void wheel(QPointF pos, int notches);
+    TouchSequence touch(QInputDevice::DeviceType type = QInputDevice::DeviceType::TouchScreen);
+    TouchSequence touch(QWidget& target);
+    void tap(QPointF pos);
 
     QPointF centerOf(const QWidget* widget) const;
     QPointF inView(const QWidget* widget, QPoint local) const;

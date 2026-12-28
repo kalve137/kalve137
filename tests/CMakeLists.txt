@@ -164,6 +164,7 @@ add_executable(kalve137_uitests
     ui/shell_cavity_ui_test.cpp
     ui/sketch_pair_ui_test.cpp
     ui/sketch_project_ui_test.cpp
+    ui/touch_ui_test.cpp
     ui/ui_driver.cpp
     ui/ui_driver.h
     ui/ui_main.cpp
@@ -199,6 +200,7 @@ target_link_libraries(kalve137_uitests PRIVATE
     kalve137_viewer
     GTest::gtest
     nlohmann_json::nlohmann_json
+    Qt6::GuiPrivate
     Qt6::Test
     $<$<PLATFORM_ID:Windows>:dbghelp>
 )
@@ -269,6 +271,7 @@ set(viewport_tests
     SketchInputTest.*
     BadgePairTest.*
     ProjectPairTest.*
+    TouchTest.*
 )
 list(JOIN ui_serial ":" ui_serial_filter)
 list(JOIN viewport_tests ":" viewport_filter)

@@ -31,6 +31,24 @@ constexpr double kDirectionTolerance = 1e-9;
 
 } // namespace
 
+QPointF onCube(UiDriver& ui, const camera::Vec3& normal)
+{
+    const QPointF center = ui.viewCubeRect().center();
+    const render::CubeView view = render::cubeView(ui.viewport()->camera(), {center.x(), center.y()});
+    for (const render::CubeFacet& facet : render::cubeFacets()) {
+        if (camera::distance(facet.normal, camera::normalized(normal)) < 1e-6) {
+            camera::Vec3 middle;
+            for (const camera::Vec3& corner : facet.corners) {
+                middle = middle + corner;
+            }
+            const camera::ScreenPoint at = view.at(middle / static_cast<double>(facet.corners.size()));
+            return {at.x, at.y};
+        }
+    }
+    ADD_FAILURE() << "no facet";
+    return {};
+}
+
 void waitForCamera(app::CameraCommands& commands)
 {
     EXPECT_TRUE(QTest::qWaitFor([&] { return !commands.isAnimating(); }, kTransitionWaitMs));

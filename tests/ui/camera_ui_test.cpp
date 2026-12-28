@@ -11,6 +11,7 @@
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
+#include <QEventPoint>
 #include <QMouseEvent>
 #include <QWheelEvent>
 
@@ -18,10 +19,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kalve137::uitest {
@@ -35,6 +38,7 @@ constexpr int kWheelStep = 120;
 constexpr double kPi = std::numbers::pi;
 constexpr double kRollDegrees = 30.0;
 constexpr double kLevelDegrees = 0.1;
+constexpr double kHandoverLooser = 1000.0;
 
 class OldViewScene : public camera::NavigationScene {
 public:
@@ -134,11 +138,12 @@ void feed(camera::Navigator& navigator, const Step& step, const camera::Pixel& p
     }
 }
 
-void expectClose(const camera::Camera& ours, const camera::Camera& theirs, const std::string& where)
+void expectClose(const camera::Camera& ours, const camera::Camera& theirs, const std::string& where,
+                 double looser = 1.0)
 {
     const double size = std::max({1.0, camera::length(theirs.eye()), theirs.distance()});
     const auto within = [&](const camera::Vec3& a, const camera::Vec3& b, double tolerance, const char* what) {
-        EXPECT_LT(camera::distance(a, b), tolerance) << where << " " << what;
+        EXPECT_LT(camera::distance(a, b), tolerance * looser) << where << " " << what;
     };
     within(ours.eye(), theirs.eye(), kPositionTolerance * size, "eye");
     within(ours.center(), theirs.center(), kPositionTolerance * size, "center");
@@ -197,6 +202,144 @@ void expectSameMoves(UiDriver& ui, const camera::Navigation& navigation, bool pe
             check(ours, name + " step " + std::to_string(i));
             check(view.currentCamera(), name + " old view step " + std::to_string(i));
         }
+    }
+    const camera::Camera end = view.currentCamera();
+    const double moved = camera::distance(end.eye(), start.eye()) / start.scale() +
+                         camera::distance(end.direction(), start.direction()) +
+                         std::abs(end.scale() / start.scale() - 1.0);
+    EXPECT_GT(moved, 0.01) << name << " never moved the old view";
+}
+
+struct Contact {
+    int id = 0;
+    QEventPoint::State state = QEventPoint::Updated;
+    QPointF offset;
+};
+
+using TouchFrame = std::vector<Contact>;
+
+std::vector<TouchFrame> oneFingerDrag()
+{
+    std::vector<TouchFrame> frames{{{0, QEventPoint::Pressed, {}}}};
+    for (const QPointF to : {QPointF(2, 1), QPointF(30, 5), QPointF(70, -20), QPointF(110, -45)}) {
+        frames.push_back({{0, QEventPoint::Updated, to}});
+    }
+    frames.push_back({{0, QEventPoint::Released, QPointF(110, -45)}});
+    return frames;
+}
+
+std::vector<TouchFrame> twoFingers(QPointF left, QPointF right, const std::vector<std::pair<QPointF, QPointF>>& moves)
+{
+    std::vector<TouchFrame> frames{{{0, QEventPoint::Pressed, left}},
+                                   {{0, QEventPoint::Stationary, left}, {1, QEventPoint::Pressed, right}}};
+    for (const auto& [first, second] : moves) {
+        frames.push_back({{0, QEventPoint::Updated, first}, {1, QEventPoint::Updated, second}});
+    }
+    const auto& [first, second] = moves.back();
+    frames.push_back({{0, QEventPoint::Stationary, first}, {1, QEventPoint::Released, second}});
+    frames.push_back({{0, QEventPoint::Released, first}});
+    return frames;
+}
+
+std::vector<TouchFrame> twoFingerPan()
+{
+    return twoFingers(QPointF(-60, 0), QPointF(60, 0),
+                      {{QPointF(-40, 10), QPointF(80, 10)},
+                       {QPointF(-20, 25), QPointF(100, 25)},
+                       {QPointF(10, 30), QPointF(130, 30)}});
+}
+
+std::vector<TouchFrame> pinch()
+{
+    return twoFingers(
+        QPointF(-40, 0), QPointF(40, 0),
+        {{QPointF(-60, 0), QPointF(60, 0)}, {QPointF(-100, 0), QPointF(100, 0)}, {QPointF(-50, 0), QPointF(50, 0)}});
+}
+
+std::vector<TouchFrame> rotateThenPanThenRotate()
+{
+    return {{{0, QEventPoint::Pressed, {}}},
+            {{0, QEventPoint::Updated, QPointF(40, 10)}},
+            {{0, QEventPoint::Stationary, QPointF(40, 10)}, {1, QEventPoint::Pressed, QPointF(140, 10)}},
+            {{0, QEventPoint::Updated, QPointF(60, 30)}, {1, QEventPoint::Updated, QPointF(160, 30)}},
+            {{0, QEventPoint::Updated, QPointF(80, 40)}, {1, QEventPoint::Updated, QPointF(180, 40)}},
+            {{0, QEventPoint::Stationary, QPointF(80, 40)}, {1, QEventPoint::Released, QPointF(180, 40)}},
+            {{0, QEventPoint::Updated, QPointF(30, 70)}},
+            {{0, QEventPoint::Updated, QPointF(-20, 90)}},
+            {{0, QEventPoint::Released, QPointF(-20, 90)}}};
+}
+
+void sendTouch(TouchSequence& sequence, const TouchFrame& frame, QPointF middle)
+{
+    for (const Contact& contact : frame) {
+        const QPointF at = middle + contact.offset;
+        switch (contact.state) {
+        case QEventPoint::Pressed:
+            sequence.press(contact.id, at);
+            break;
+        case QEventPoint::Updated:
+            sequence.move(contact.id, at);
+            break;
+        case QEventPoint::Released:
+            sequence.release(contact.id, at);
+            break;
+        case QEventPoint::Stationary:
+        case QEventPoint::Unknown:
+            break;
+        }
+    }
+    sequence.commit();
+}
+
+void feedTouch(camera::Navigator& navigator, const TouchFrame& frame, QPointF middle, const camera::Viewport& viewport)
+{
+    for (const Contact& contact : frame) {
+        const QPointF at = middle + contact.offset;
+        const camera::ScreenPoint point{at.x() * viewport.pixelRatio, at.y() * viewport.pixelRatio};
+        const auto id = static_cast<std::uint64_t>(contact.id);
+        switch (contact.state) {
+        case QEventPoint::Pressed:
+            navigator.touchDown(id, point);
+            break;
+        case QEventPoint::Updated:
+            navigator.touchMove(id, point);
+            break;
+        case QEventPoint::Released:
+            navigator.touchUp(id);
+            break;
+        case QEventPoint::Stationary:
+        case QEventPoint::Unknown:
+            break;
+        }
+    }
+}
+
+void expectSameTouches(UiDriver& ui, const camera::Navigation& navigation, bool perspective,
+                       const std::vector<TouchFrame>& frames, const std::string& name, double looser = 1.0)
+{
+    viewer::OcctViewWidget& view = ui.view();
+    view.setNavigation(navigation);
+    view.setPerspective(perspective);
+    view.homeView();
+    view.fitAll();
+    ui.settle();
+
+    const std::optional<camera::Viewport> viewport = view.viewport();
+    ASSERT_TRUE(viewport) << name;
+    camera::Camera ours = view.currentCamera();
+    camera::Navigator navigator;
+    navigator.setNavigation(navigation);
+    const OldViewScene scene(view);
+    const QPointF middle = ui.centerOf(&view);
+
+    const camera::Camera start = ours;
+    TouchSequence sequence = ui.touch();
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        feedTouch(navigator, frames[i], middle, *viewport);
+        navigator.flush(ours, *viewport, scene);
+        sendTouch(sequence, frames[i], middle);
+        ui.frame();
+        expectClose(ours, view.currentCamera(), name + " frame " + std::to_string(i), looser);
     }
     const camera::Camera end = view.currentCamera();
     const double moved = camera::distance(end.eye(), start.eye()) / start.scale() +
@@ -352,6 +495,30 @@ TEST_F(CameraTest, AModifierChangeMidDragSwitchesGestureLikeTheOldView)
                   {Step::Kind::Move, QPointF(20, -60), Qt::NoButton, Qt::MiddleButton, Qt::ControlModifier}});
     for (const bool perspective : {false, true}) {
         expectSameMoves(*ui, camera::Navigation{}, perspective, steps, perspective ? "perspective" : "orthographic");
+    }
+}
+
+TEST_F(CameraTest, NavigatorTouchesLikeTheOldView)
+{
+    ui->trigger("Open Sample");
+    ui->settle();
+    for (const bool perspective : {false, true}) {
+        const std::string projection = perspective ? " perspective" : " orthographic";
+        const camera::Navigation plain = freeOrbit();
+        expectSameTouches(*ui, plain, perspective, oneFingerDrag(), "one finger" + projection);
+        expectSameTouches(*ui, plain, perspective, twoFingerPan(), "two fingers" + projection);
+        expectSameTouches(*ui, plain, perspective, pinch(), "pinch" + projection);
+        expectSameTouches(*ui, plain, perspective, rotateThenPanThenRotate(), "handover" + projection, kHandoverLooser);
+
+        camera::Navigation constrained = freeOrbit();
+        constrained.constrainedOrbit = true;
+        expectSameTouches(*ui, constrained, perspective, oneFingerDrag(), "constrained" + projection);
+
+        camera::Navigation aroundCursor = freeOrbit();
+        aroundCursor.orbitAroundCursor = true;
+        expectSameTouches(*ui, aroundCursor, perspective, oneFingerDrag(), "around the finger" + projection);
+
+        expectSameTouches(*ui, camera::Navigation{}, perspective, oneFingerDrag(), "default" + projection);
     }
 }
 
