@@ -184,6 +184,41 @@ TEST(CommonVolume, LeavesBothBodiesAsTheyWere)
     }
 }
 
+TEST(Modeling, TouchesFindsContactAndNothingElse)
+{
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    const TopoDS_Shape pin = makeCylinder(gp_Pnt(5.0, 5.0, 0.0), 3.0, 10.0);
+    meshBody(pin);
+    const TopoDS_Shape hollow = shell(makeBox(40.0, 40.0, 40.0), {}, 2.0, true);
+    const auto at = [](double x, double y, double z, double size = 10.0) { return boxAt(gp_Pnt(x, y, z), size); };
+    struct Case {
+        const char* what;
+        TopoDS_Shape body;
+        TopoDS_Shape tool;
+        bool touches;
+    };
+    const std::vector<Case> cases{
+        {"face to face", box, at(10, 2, 2), true},
+        {"edge to edge", box, at(10, 10, 0), true},
+        {"corner to corner", box, at(10, 10, 10), true},
+        {"through each other", box, at(5, 5, 5), true},
+        {"tool inside the body", box, at(4, 4, 4, 2), true},
+        {"body inside the tool", box, at(-5, -5, -5, 30), true},
+        {"within the touch distance", box, at(10.0 + 5e-7, 0, 0), true},
+        {"just apart", box, at(10.0 + 1e-5, 0, 0), false},
+        {"far apart", box, at(100, 0, 0), false},
+        {"flat on a round side", pin, at(8, 0, 0), true},
+        {"just off a round side", pin, at(8.0 + 1e-5, 0, 0), false},
+        {"boxes meet beside a round side", pin, at(7.5, 7.5, 0), false},
+        {"on the wall of a cavity", hollow, at(2, 10, 10), true},
+        {"free in a cavity", hollow, at(15, 15, 15), false},
+        {"far from an inside out body", box.Reversed(), at(100, 0, 0), false},
+    };
+    for (const Case& c : cases) {
+        EXPECT_EQ(touches(c.body, c.tool), c.touches) << c.what;
+    }
+}
+
 TEST(Modeling, ShellWithoutOpenFacesLeavesClosedCavity)
 {
     const TopoDS_Shape hollow = shell(makeBox(20.0, 40.0, 10.0), {}, 2.0, true);

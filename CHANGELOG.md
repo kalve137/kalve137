@@ -140,6 +140,8 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Holes keep their place without warning when height of plate changes and cut splits its face later
 - Feature on wall that is gone shows error instead of moving to wall of another body after they are joined
 - Features find their picks again on free-form faces and edges, such as on imported parts
+- Adding to body in large imported design no longer freezes window
+- Join no longer takes in far body that imported file stored inside out
 
 ## [0.1.0] - 2026-11-11
 

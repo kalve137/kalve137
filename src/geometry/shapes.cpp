@@ -15,7 +15,6 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRep_Tool.hxx>
-#include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <OSD_Parallel.hxx>
@@ -100,6 +99,14 @@ bool everySolidIsClosed(const TopoDS_Shape& shape)
     return true;
 }
 
+Bnd_Box boxAround(const TopoDS_Shape& shape, double reach)
+{
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    box.Enlarge(reach);
+    return box;
+}
+
 double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
 {
     const ShapeChangeLock lock;
@@ -113,11 +120,7 @@ double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b)
         if (!holdsSolid(a) || !holdsSolid(b)) {
             fail(kNotClosed);
         }
-        Bnd_Box boxA;
-        Bnd_Box boxB;
-        BRepBndLib::Add(a, boxA);
-        BRepBndLib::Add(b, boxB);
-        if (boxA.IsOut(boxB)) {
+        if (boxAround(a).IsOut(boxAround(b))) {
             return 0.0;
         }
         if (!everySolidIsClosed(a) || !everySolidIsClosed(b)) {
