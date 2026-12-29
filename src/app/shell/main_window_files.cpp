@@ -232,11 +232,17 @@ void MainWindow::restoreSession()
 
 void MainWindow::offerRecovery()
 {
-    std::optional<Recovery> recovery = Autosave::findRecovery();
+    FoundRecoveries found = Autosave::findRecoveries();
+    for (const UnreadableRecovery& unreadable : found.unreadable) {
+        reportFailure(this, tr("Recovery Failed"),
+                      tr("Changes to %1 could not be recovered and were kept in %2.")
+                          .arg(unreadable.name, QDir::toNativeSeparators(toQString(unreadable.file))));
+    }
+    std::optional<Recovery>& recovery = found.newest;
     if (!recovery) {
         return;
     }
-    const QString name = recovery->name.isEmpty() ? tr("Untitled") : recovery->name;
+    const QString name = recovery->name;
     QMessageBox box(this);
     box.setWindowTitle(tr("Recover Design"));
     box.setIcon(QMessageBox::Question);
@@ -264,8 +270,8 @@ void MainWindow::offerRecovery()
                     .failureTitle = tr("Recovery Failed"),
                     .doneMessage = tr("Recovered %1, save to keep it").arg(name),
                     .adopt = [this, kept](LoadedDesign& design) {
+                        m_autosave->takeOver(*kept);
                         m_session->adopt(design, true);
-                        Autosave::remove(*kept);
                     }};
     startOpening(std::move(opening),
                  [document = std::move(kept->document), source = kept->source](LoadProgress& progress) mutable {
@@ -364,6 +370,7 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
         }
     }
     try {
+        core::keepForeignShapes(path);
         core::saveDesign(m_session->document(), path, shapesOf(path));
     } catch (const std::exception& error) {
         reportFailure(this, tr("Save Failed"), error);
@@ -450,7 +457,11 @@ void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
             disconnect(connection);
         }
         connections->clear();
-        QTimer::singleShot(0, this, [this, path] { openDesignAt(path); });
+        QTimer::singleShot(0, this, [this, path] {
+            if (maybeSave()) {
+                openDesignAt(path);
+            }
+        });
     };
     if (centralWidget() == m_viewport) {
         connections->push_back(connect(m_viewport, &QRhiWidget::frameSubmitted, this, [open] { open(true); }));

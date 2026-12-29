@@ -13,6 +13,9 @@
 #include "app/shell/startup_options.h"
 #include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
+#include "core/history.h"
+#include "core/serialization.h"
+#include "core/shape_store.h"
 #include "geometry/exchange.h"
 #include "geometry/shapes.h"
 #include "render/rhi/viewport.h"
@@ -27,6 +30,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileOpenEvent>
 #include <QLabel>
@@ -41,6 +45,7 @@
 #include <QToolButton>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -159,6 +164,65 @@ void requestOpen(const std::filesystem::path& design)
 {
     QFileOpenEvent event(QString::fromStdU16String(design.u16string()));
     QCoreApplication::sendEvent(qApp, &event);
+}
+
+std::filesystem::path recoveryFolder()
+{
+    return std::filesystem::path(
+               QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).toStdU16String()) /
+           "recovery";
+}
+
+std::filesystem::path plantRecovery(const std::filesystem::path& design, const std::string& name)
+{
+    std::filesystem::create_directories(recoveryFolder());
+    std::filesystem::path recovery = recoveryFolder() / (name + ".k137");
+    std::filesystem::copy_file(design, recovery);
+    return recovery;
+}
+
+std::vector<std::filesystem::path> recoveries()
+{
+    std::vector<std::filesystem::path> found;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(recoveryFolder(), ec)) {
+        if (entry.path().extension() == ".k137") {
+            found.push_back(entry.path());
+        }
+    }
+    return found;
+}
+
+void answerRecovery(const QString& choice)
+{
+    answerDialog([choice](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        EXPECT_EQ(box->windowTitle(), QStringLiteral("Recover Design"));
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text() == choice) {
+                button->click();
+                return;
+            }
+        }
+        ADD_FAILURE() << "No " << choice.toStdString() << " button";
+        box->close();
+    });
+}
+
+QTimer* autosaveTimer(UiDriver& ui)
+{
+    return ui.window().findChild<app::Autosave*>()->findChild<QTimer*>();
+}
+
+void importBoxes(UiDriver& ui, int count)
+{
+    ui.session().edit(QStringLiteral("Import"), [count](core::Document& document) {
+        for (int i = 1; i <= count; ++i) {
+            document.add(
+                core::ImportFeature{"box.step", {{"Box", geometry::makeBox(kBoxSide * i, kBoxSide, kBoxSide)}}});
+        }
+    });
 }
 
 std::size_t displayedObjects(viewer::OcctViewWidget& view)
@@ -450,17 +514,13 @@ TEST_F(FilesTest, ClosingTheRecoveryPromptKeepsTheAutosave)
     ui->trigger("Save");
     ui.reset();
 
-    const std::filesystem::path folder =
-        std::filesystem::path(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).toStdU16String()) /
-        "recovery";
-    std::filesystem::create_directories(folder);
-    const std::filesystem::path recovery = folder / "manual-recovery.k137";
-    std::filesystem::copy_file(design, recovery);
+    const std::filesystem::path recovery = plantRecovery(design, "manual-recovery");
 
     const auto closeAndCheck = [](QWidget& widget) {
         auto* box = qobject_cast<QMessageBox*>(&widget);
         ASSERT_NE(box, nullptr);
         EXPECT_EQ(box->windowTitle(), QStringLiteral("Recover Design"));
+        EXPECT_EQ(box->text(), QStringLiteral("Kalve 137 closed before Untitled was saved."));
         EXPECT_NE(box->escapeButton(), nullptr) << "Close button is disabled without an escape button";
         EXPECT_EQ(box->defaultButton()->text(), QStringLiteral("Recover"));
         EXPECT_TRUE(paintsAccent(*box->defaultButton()));
@@ -473,18 +533,7 @@ TEST_F(FilesTest, ClosingTheRecoveryPromptKeepsTheAutosave)
     EXPECT_TRUE(ui->document().features().empty());
     ui.reset();
 
-    answerDialog([](QWidget& widget) {
-        auto* box = qobject_cast<QMessageBox*>(&widget);
-        ASSERT_NE(box, nullptr);
-        for (QAbstractButton* button : box->buttons()) {
-            if (button->text() == QStringLiteral("Discard")) {
-                button->click();
-                return;
-            }
-        }
-        ADD_FAILURE() << "No Discard button";
-        box->close();
-    });
+    answerRecovery("Discard");
     ui = std::make_unique<UiDriver>();
     EXPECT_EQ(pendingAnswers(), 0U);
     EXPECT_FALSE(std::filesystem::exists(recovery));
@@ -810,7 +859,7 @@ TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
     EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
 }
 
-TEST_F(FilesTest, RecoveringRemovesTheAutosaveOnceTheDesignIsBack)
+TEST_F(FilesTest, RecoveringKeepsTheAutosaveUntilTheDesignIsSaved)
 {
     block(*ui);
     const std::filesystem::path design = scratch() / "part.k137";
@@ -818,23 +867,184 @@ TEST_F(FilesTest, RecoveringRemovesTheAutosaveOnceTheDesignIsBack)
     ui->trigger("Save");
     ui.reset();
 
-    const std::filesystem::path folder =
-        std::filesystem::path(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).toStdU16String()) /
-        "recovery";
-    std::filesystem::create_directories(folder);
-    const std::filesystem::path recovery = folder / "manual-recovery.k137";
-    std::filesystem::copy_file(design, recovery);
+    const std::filesystem::path recovery = plantRecovery(design, "manual-recovery");
+    for (const char* start : {"first start", "start after a second crash"}) {
+        SCOPED_TRACE(start);
+        ui.reset();
+        answerRecovery("Recover");
+        ui = std::make_unique<UiDriver>();
+        ASSERT_TRUE(ui->window().waitUntilOpened());
 
-    answerDialog([](QWidget& widget) {
-        auto* box = qobject_cast<QMessageBox*>(&widget);
-        ASSERT_NE(box, nullptr);
-        box->defaultButton()->click();
-    });
+        EXPECT_EQ(pendingAnswers(), 0U);
+        EXPECT_TRUE(std::filesystem::exists(recovery));
+        EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+        EXPECT_TRUE(ui->state()["dirty"]);
+        const app::FoundRecoveries secondStart = app::Autosave::findRecoveries();
+        EXPECT_FALSE(secondStart.newest.has_value()) << "A second Kalve offers what the first one holds";
+        EXPECT_TRUE(secondStart.unreadable.empty());
+    }
+
+    answerFile(scratch() / "saved.k137");
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_TRUE(recoveries().empty()) << "Saved work is offered again";
+}
+
+TEST_F(FilesTest, AutosaveAfterRecoveringReplacesTheOldOneOnlyWhenComplete)
+{
+    importBoxes(*ui, 1);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+
+    const std::filesystem::path recovery = plantRecovery(design, "manual-recovery");
+    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "manual-recovery.shapes");
+    answerRecovery("Recover");
     ui = std::make_unique<UiDriver>();
     ASSERT_TRUE(ui->window().waitUntilOpened());
+    importBoxes(*ui, 2);
 
+    const auto autosave = [this] {
+        QTimer* timer = autosaveTimer(*ui);
+        timer->start(0);
+        EXPECT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    };
+    const std::filesystem::path blocker = recoveryFolder() / "manual-recovery.k137.saving";
+    std::filesystem::create_directories(blocker);
+    allowProblem("Autosave failed");
+    autosave();
+    ui.reset();
+    std::filesystem::remove(blocker);
+    EXPECT_EQ(recoveries(), std::vector{recovery});
+
+    answerRecovery("Recover");
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "A failed autosave cost the recovery";
+    importBoxes(*ui, 2);
+    autosave();
+    ui.reset();
+    EXPECT_EQ(recoveries(), std::vector{recovery}) << "The next start offers the same work twice";
+
+    answerRecovery("Recover");
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 3U) << ui->state().dump(2);
+
+    answerMessage(QMessageBox::Discard);
+    ui->trigger("New Design");
+    EXPECT_TRUE(recoveries().empty()) << "Discarded work is offered again";
+}
+
+TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
+{
+    importBoxes(*ui, 1);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+
+    const std::filesystem::path healthy = plantRecovery(design, "healthy");
+    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "healthy.shapes");
+    std::filesystem::last_write_time(healthy, std::filesystem::last_write_time(healthy) - std::chrono::hours(1));
+
+    std::ifstream saved(design);
+    nlohmann::json newer = nlohmann::json::parse(saved);
+    newer["version"] = 99;
+    const std::filesystem::path unreadable = recoveryFolder() / "newer.k137";
+    std::ofstream(unreadable) << newer.dump();
+    std::ofstream(recoveryFolder() / "newer.json") << R"({"name": "bracket", "source": ""})";
+    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "newer.shapes");
+
+    allowProblem("could not be read");
+    allowProblem("Recovery Failed");
+    QString title;
+    QString message;
+    answerDialog([&](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        title = box->windowTitle();
+        message = box->text();
+        box->close();
+    });
+    answerRecovery("Recover");
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     EXPECT_EQ(pendingAnswers(), 0U);
-    EXPECT_FALSE(std::filesystem::exists(recovery));
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "The older healthy recovery was not offered";
+
+    const std::filesystem::path kept = recoveryFolder() / "unreadable" / "newer.k137";
+    EXPECT_EQ(title, QStringLiteral("Recovery Failed"));
+    EXPECT_EQ(message, QStringLiteral("Changes to bracket could not be recovered and were kept in %1.")
+                           .arg(QDir::toNativeSeparators(QString::fromStdU16String(kept.u16string()))));
+    EXPECT_FALSE(std::filesystem::exists(unreadable));
+    ASSERT_TRUE(std::filesystem::exists(kept));
+    newer["version"] = core::kDesignFormatVersion;
+    std::ofstream(kept) << newer.dump();
+    core::ShapeStore shapes(core::shapeFolder(kept));
+    EXPECT_EQ(core::loadDesign(kept, shapes).features().size(), 1U) << "A Kalve that knows the format can't open it";
+
+    answerMessage(QMessageBox::Discard);
+    ui->trigger("New Design");
+    ui.reset();
+    ui = std::make_unique<UiDriver>();
+    ui->settle(kLateResultMs);
+    EXPECT_TRUE(std::filesystem::exists(kept));
+}
+
+TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
+{
+    const std::filesystem::path design = scratch() / "part.k137";
+    const std::filesystem::path renamed = scratch() / "renamed.k137";
+    importBoxes(*ui, 2);
+    answerFile(design);
+    ui->trigger("Save");
+    ui->trigger("New Design");
+    std::filesystem::rename(design, renamed);
+
+    importBoxes(*ui, 1);
+    answerFile(design);
+    ui->trigger("Save");
+    ui->session().setOriginVisible(true);
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    core::ShapeStore shapes(core::shapeFolder(design));
+    EXPECT_EQ(core::loadDesign(renamed, shapes).features().size(), 2U);
+
+    const std::filesystem::path other = scratch() / "other.k137";
+    ui->trigger("New Design");
+    importBoxes(*ui, 2);
+    answerFile(other);
+    ui->trigger("Save");
+    const std::filesystem::path unused = core::shapeFolder(other) / "0000000000000000-0.brep";
+    std::ofstream(unused) << "unused";
+    ui->trigger("New Design");
+    importBoxes(*ui, 1);
+    answerFile(other);
+    answerMessage(QMessageBox::Yes);
+    ui->trigger("Save As...");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_FALSE(std::filesystem::exists(unused)) << "Saving over a design stopped removing unused shapes";
+    const std::vector<core::Version> versions = core::versions(other);
+    ASSERT_EQ(versions.size(), 1U);
+    core::ShapeStore replaced(core::shapeFolder(other));
+    EXPECT_EQ(core::loadDesign(versions.front().path, replaced).features().size(), 2U);
+}
+
+TEST_F(FilesTest, ADesignGivenAtLaunchAsksBeforeReplacingChanges)
+{
+    block(*ui);
+    answerMessage(QMessageBox::Cancel);
+    ui->window().openDesignWhenShown(sample());
+    if (render::Viewport* canvas = ui->viewport()) {
+        emit canvas->frameSubmitted();
+    } else {
+        ui->window().centralWidget()->update();
+    }
+    ui->settle(kLateResultMs);
+    ui->window().waitUntilOpened();
+    EXPECT_EQ(pendingAnswers(), 0U);
     EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_TRUE(ui->state()["dirty"]);
 }
@@ -845,7 +1055,7 @@ TEST_F(FilesTest, AVisibilityChangeAloneIsKeptForRecovery)
     answerFile(scratch() / "part.k137");
     ui->trigger("Save");
     const core::BodyKey body = ui->session().model().bodies.front().key();
-    auto* timer = ui->window().findChild<app::Autosave*>()->findChild<QTimer*>();
+    QTimer* timer = autosaveTimer(*ui);
     ASSERT_NE(timer, nullptr);
     EXPECT_FALSE(timer->isActive());
     ui->session().setBodyVisible(body, false);
@@ -858,11 +1068,7 @@ TEST_F(FilesTest, AVisibilityChangeAloneIsKeptForRecovery)
     ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
     ui.reset();
 
-    answerDialog([](QWidget& widget) {
-        auto* box = qobject_cast<QMessageBox*>(&widget);
-        ASSERT_NE(box, nullptr);
-        box->defaultButton()->click();
-    });
+    answerRecovery("Recover");
     ui = std::make_unique<UiDriver>();
     ASSERT_TRUE(ui->window().waitUntilOpened());
     EXPECT_EQ(pendingAnswers(), 0U);

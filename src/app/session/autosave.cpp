@@ -29,6 +29,7 @@ constexpr int kIntervalMs = 30000;
 constexpr int kBusyRetryMs = 2000;
 const char* const kSourceKey = "source";
 const char* const kNameKey = "name";
+const char* const kUnreadableFolder = "unreadable";
 
 std::filesystem::path recoveryFolder()
 {
@@ -53,6 +54,28 @@ void removeFiles(const std::filesystem::path& file)
     std::filesystem::remove(file, error);
     std::filesystem::remove(withExtension(file, ".json"), error);
     std::filesystem::remove_all(withExtension(file, ".shapes"), error);
+}
+
+std::filesystem::path setAside(const std::filesystem::path& file)
+{
+    std::filesystem::path kept = file.parent_path() / kUnreadableFolder / file.filename();
+    const std::filesystem::path shapes = withExtension(file, ".shapes");
+    const std::filesystem::path keptShapes = core::shapeFolder(kept);
+    std::error_code error;
+    std::filesystem::create_directories(keptShapes.parent_path(), error);
+    if (std::filesystem::exists(shapes, error)) {
+        std::filesystem::rename(shapes, keptShapes, error);
+        if (error) {
+            return file;
+        }
+    }
+    std::filesystem::rename(file, kept, error);
+    if (error) {
+        std::filesystem::rename(keptShapes, shapes, error);
+        return file;
+    }
+    std::filesystem::rename(withExtension(file, ".json"), withExtension(kept, ".json"), error);
+    return kept;
 }
 
 } // namespace
@@ -92,6 +115,14 @@ void Autosave::discard()
     removeFiles(m_file);
 }
 
+void Autosave::takeOver(Recovery& recovery)
+{
+    discard();
+    m_file = recovery.file;
+    m_lock = std::move(recovery.lock);
+    m_shapes.setFolder(withExtension(m_file, ".shapes"));
+}
+
 void Autosave::waitForWrite()
 {
     if (m_writing.valid()) {
@@ -116,10 +147,7 @@ void Autosave::write()
         try {
             core::saveDesign(document, m_file, m_shapes);
             m_shapes.prune(core::peekDesign(m_file).shapes);
-            QFile file(toQString(withExtension(m_file, ".json")));
-            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                file.write(QJsonDocument(meta).toJson());
-            }
+            core::writeFileAtomically(withExtension(m_file, ".json"), QJsonDocument(meta).toJson().toStdString());
         } catch (const std::exception& error) {
             K137_WARN(Io, "Autosave failed: {}", error.what());
         }
@@ -138,9 +166,10 @@ std::shared_future<void> Autosave::writeCopy(const std::filesystem::path& file)
     return m_writing;
 }
 
-std::optional<Recovery> Autosave::findRecovery()
+FoundRecoveries Autosave::findRecoveries()
 {
-    std::optional<Recovery> newest;
+    FoundRecoveries found;
+    std::optional<Recovery>& newest = found.newest;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(recoveryFolder(), error)) {
         if (!entry.is_regular_file(error)) {
@@ -155,34 +184,45 @@ std::optional<Recovery> Autosave::findRecovery()
         if (entry.path().extension() != core::kDesignExtension) {
             continue;
         }
-        std::shared_ptr<QLockFile> lock = makeLock(entry.path());
+        std::unique_ptr<QLockFile> lock = makeLock(entry.path());
         if (!lock->tryLock(0)) {
             continue;
         }
-        const QDateTime savedAt = QFileInfo(toQString(entry.path())).lastModified();
+        const QFileInfo info(toQString(entry.path()));
+        if (!info.exists()) {
+            continue;
+        }
+        const QDateTime savedAt = info.lastModified();
         if (newest && newest->savedAt >= savedAt) {
             continue;
         }
         Recovery recovery;
-        try {
-            core::ShapeStore shapes(withExtension(entry.path(), ".shapes"));
-            recovery.document = core::loadDesign(entry.path(), shapes);
-        } catch (const std::exception&) {
-            removeFiles(entry.path());
-            continue;
-        }
         QFile file(toQString(withExtension(entry.path(), ".json")));
         if (file.open(QIODevice::ReadOnly)) {
             const QJsonObject meta = QJsonDocument::fromJson(file.readAll()).object();
             recovery.source = toPath(meta.value(kSourceKey).toString());
             recovery.name = meta.value(kNameKey).toString();
         }
+        if (recovery.name.isEmpty()) {
+            recovery.name = tr("Untitled");
+        }
+        file.close();
+        try {
+            core::ShapeStore shapes(withExtension(entry.path(), ".shapes"));
+            recovery.document = core::loadDesign(entry.path(), shapes);
+        } catch (const std::exception& failure) {
+            const std::filesystem::path kept = setAside(entry.path());
+            K137_WARN(Io, "Recovery {} could not be read and is kept in {}: {}", log::utf8(entry.path().filename()),
+                      log::utf8(kept), failure.what());
+            found.unreadable.push_back({recovery.name, kept});
+            continue;
+        }
         recovery.savedAt = savedAt;
         recovery.lock = std::move(lock);
         recovery.file = entry.path();
         newest = std::move(recovery);
     }
-    return newest;
+    return found;
 }
 
 void Autosave::remove(const Recovery& recovery)

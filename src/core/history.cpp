@@ -17,6 +17,8 @@ namespace kalve137::core {
 
 namespace {
 
+constexpr const char* kForeignShapesMark = "foreign";
+
 std::optional<int> versionNumber(const std::filesystem::path& file)
 {
     if (file.extension() != kDesignExtension) {
@@ -74,8 +76,21 @@ std::vector<Version> versions(const std::filesystem::path& design)
     return result;
 }
 
+void keepForeignShapes(const std::filesystem::path& design)
+{
+    const std::filesystem::path folder = shapeFolder(design);
+    std::error_code error;
+    if (!std::filesystem::exists(design, error) && std::filesystem::exists(folder, error)) {
+        writeFileAtomically(folder / kForeignShapesMark, {});
+    }
+}
+
 void pruneShapes(const std::filesystem::path& design)
 {
+    std::error_code error;
+    if (std::filesystem::exists(shapeFolder(design) / kForeignShapesMark, error)) {
+        return;
+    }
     std::vector<std::filesystem::path> files{design};
     for (const Version& version : versions(design)) {
         files.push_back(version.path);

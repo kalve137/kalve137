@@ -15,6 +15,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class QTimer;
 
@@ -27,8 +28,18 @@ struct Recovery {
     std::filesystem::path source;
     QString name;
     QDateTime savedAt;
-    std::shared_ptr<QLockFile> lock;
+    std::unique_ptr<QLockFile> lock;
     std::filesystem::path file;
+};
+
+struct UnreadableRecovery {
+    QString name;
+    std::filesystem::path file;
+};
+
+struct FoundRecoveries {
+    std::optional<Recovery> newest;
+    std::vector<UnreadableRecovery> unreadable;
 };
 
 class Autosave : public QObject {
@@ -39,9 +50,10 @@ public:
     ~Autosave() override;
 
     void discard();
+    void takeOver(Recovery& recovery);
     std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
-    static std::optional<Recovery> findRecovery();
+    static FoundRecoveries findRecoveries();
     static void remove(const Recovery& recovery);
 
 private:
