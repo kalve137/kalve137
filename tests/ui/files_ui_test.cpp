@@ -276,7 +276,11 @@ TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
     const QString two = QStringLiteral("2 parts are made of surfaces and can't be cut");
     EXPECT_EQ(surfaceNotice(ui->window()), two);
     EXPECT_EQ(bar.currentMessage(), QStringLiteral("Imported mixed.step"));
+    const auto* hint = bar.findChild<QLabel*>("statusHint");
+    EXPECT_FALSE(hint->isVisible()) << "The navigation hint shows under the message";
+    ui->save("import message");
     ASSERT_TRUE(QTest::qWaitFor([&bar] { return bar.currentMessage().isEmpty(); }, kStatusTimeoutMs));
+    EXPECT_TRUE(hint->isVisible()) << "The navigation hint stayed away after the message";
     EXPECT_EQ(surfaceNotice(ui->window()), two) << "The notice went with the status message";
 
     const QSize wide = ui->window().size();
@@ -537,6 +541,10 @@ TEST_F(FilesTest, OnlyActionsThatLeaveShapesAloneStayEnabledDuringAnOpen)
 
     const std::shared_ptr<HeldOpen> held = openHeld(*ui, sample());
     ASSERT_TRUE(QTest::qWaitFor([&held] { return held->running.load(); }, kStartupOpenMs));
+    const QStatusBar& bar = *ui->window().statusBar();
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Opening dodecahedron.k137..."));
+    EXPECT_FALSE(bar.findChild<QLabel*>("statusHint")->isVisible()) << "The navigation hint shows under the message";
+    ui->save("opening");
     const std::set<std::string> expected{"About Kalve 137",
                                          "Back",
                                          "Bottom",
