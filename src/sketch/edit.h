@@ -26,4 +26,6 @@ std::optional<Sketch> trim(const Sketch& sketch, Id curve, Vec2 pick);
 
 std::optional<Sketch> filletCorner(const Sketch& sketch, Id point, double radius);
 
+bool addsNothing(const Sketch& before, const Sketch& after);
+
 } // namespace kalve137::sketch

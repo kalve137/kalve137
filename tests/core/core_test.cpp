@@ -1004,6 +1004,29 @@ TEST(Serialization, OffsetRoundTripsWithItsSides)
     EXPECT_NEAR(totalVolume(recompute(loaded)), kBlockWithHoleVolume, 1e-3);
 }
 
+TEST(Serialization, AngleRoundTripsWithAndWithoutSides)
+{
+    ShapeStore shapes;
+    const nlohmann::json good = nlohmann::json::parse(toJson(blockWithHole(), shapes));
+    const auto expectKept = [&](const std::vector<int>& sides) {
+        nlohmann::json design = good;
+        nlohmann::json& s = design["features"][0]["data"]["sketch"];
+        nlohmann::json angle = {{"id", 900}, {"kind", "angle"}, {"value", 90.0}};
+        angle["refs"] = {s["curves"][0]["id"], s["curves"][1]["id"]};
+        if (!sides.empty()) {
+            angle["sides"] = sides;
+        }
+        s["constraints"].push_back(angle);
+        const nlohmann::json saved = nlohmann::json::parse(toJson(fromJson(design.dump(), shapes), shapes));
+        EXPECT_EQ(saved["features"][0]["data"]["sketch"]["constraints"].back(), angle);
+    };
+    expectKept({});
+    expectKept({-1, 1});
+    EXPECT_THROW(expectKept({1}), std::runtime_error);
+    EXPECT_THROW(expectKept({1, 1, 1}), std::runtime_error);
+    EXPECT_THROW(expectKept({1, 0}), std::runtime_error);
+}
+
 TEST(Serialization, RejectsDamagedOffsets)
 {
     ShapeStore shapes;

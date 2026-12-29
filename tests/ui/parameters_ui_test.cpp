@@ -573,6 +573,50 @@ TEST_F(ValueNamesTest, AnOpenedSketchShowsTheShapeItsParametersGive)
     EXPECT_EQ(ui->session().undoLabel(), undo);
 }
 
+TEST_F(ValueNamesTest, ABrokenSketchIsRepairedOneStepAtATime)
+{
+    sketch::Id across = 0;
+    sketch::Id slanted = 0;
+    sketch::Id spare = 0;
+    ui->session().edit(QStringLiteral("Dimensions"), [&](core::Document& document) {
+        document.remove(kExtrude);
+        sketch::Sketch& s = std::get<core::SketchFeature>(document.find(kSketch)->data).sketch;
+        const std::vector<sketch::Id> bottom = s.curves().begin()->second.points;
+        const sketch::Id top = s.addPoint(s.point(bottom[0])->pos + sketch::Vec2{20.0, 30.0});
+        s.addLine(bottom[0], top, true);
+        s.addLine(top, bottom[1], true);
+        across = s.addConstraint(sketch::ConstraintKind::Distance, {bottom[0], bottom[1]}, kBlockWidth);
+        slanted = s.addConstraint(sketch::ConstraintKind::Distance, {bottom[0], top}, std::hypot(20.0, 30.0));
+        spare = s.addConstraint(sketch::ConstraintKind::Distance, {top, bottom[1]}, std::hypot(20.0, 30.0));
+        EXPECT_FALSE(core::setFieldExpression(document, {kSketch, {}, across}, "w * 4"));
+    });
+    ui->doubleClick(ui->timelineChip(kSketch));
+    ASSERT_EQ(ui->state()["sketch"], kSketch) << ui->state().dump(2);
+    setW("50 mm");
+    EXPECT_EQ(ui->state()["features"][0]["message"],
+              "The sketch can't be solved, so it has the size from its last edit");
+
+    editDimension(*ui, spare, QStringLiteral("40"));
+    EXPECT_NEAR(constraint(spare)->value, 40.0, kTolerance) << "A step that doesn't repair all of it goes in";
+    EXPECT_EQ(ui->state()["features"][0]["health"], "warning");
+    ui->save("still broken");
+
+    ui->trigger("Line");
+    ui->click(gp_Pnt(-60, -30, 0));
+    ui->click(gp_Pnt(-60, -50, 0));
+    ui->key(Qt::Key_Escape);
+    ui->key(Qt::Key_Escape);
+    EXPECT_EQ(lastSketch(*ui)->curves().size(), 6U) << "New geometry waits for the repair";
+
+    const std::optional<QPointF> label = dimensionLabel(*ui, slanted);
+    ASSERT_TRUE(label.has_value());
+    ui->trigger("Select");
+    ui->click(*label);
+    ui->trigger("Delete");
+    EXPECT_EQ(constraint(slanted), nullptr);
+    EXPECT_EQ(ui->state()["features"][0]["health"], "ok") << ui->state().dump(2);
+}
+
 TEST_F(ValueNamesTest, TheCompleterOffersNamesAndInsertsTheChoice)
 {
     seed({{"wall", "2 mm"}});

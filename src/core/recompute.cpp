@@ -141,9 +141,9 @@ private:
                 byPlaceMessage(m_notes.byPlace, m_notes.byPlace == 1 ? "projected curve" : "projected curves"));
         }
         if (!state.solve.conflicting.empty()) {
-            problems.emplace_back("The sketch has conflicting constraints");
+            problems.emplace_back("The sketch has conflicting constraints, so it has the size from its last edit");
         } else if (!state.solve.solved) {
-            problems.emplace_back("The sketch can't be solved");
+            problems.emplace_back("The sketch can't be solved, so it has the size from its last edit");
         }
         m_model.sketches.insert_or_assign(feature.id, std::move(state));
         if (!problems.empty()) {

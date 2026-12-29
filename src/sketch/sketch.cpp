@@ -62,6 +62,11 @@ std::optional<Kind> kindOf(const Table& table, std::string_view name)
     return std::nullopt;
 }
 
+bool isSide(int side)
+{
+    return side == 1 || side == -1;
+}
+
 } // namespace
 
 double distance(Vec2 a, Vec2 b)
@@ -424,7 +429,11 @@ std::optional<std::string> validate(const Sketch& sketch)
             return std::format("{} constraint {} has no valid value", toString(constraint.kind), id);
         }
         if (constraint.kind != ConstraintKind::Offset) {
-            if (!constraint.sides.empty() || !constraint.joints.empty()) {
+            const bool sided = constraint.kind == ConstraintKind::Angle && constraint.sides.size() == 2;
+            if (sided && !std::ranges::all_of(constraint.sides, isSide)) {
+                return std::format("angle constraint {} has no valid sides", id);
+            }
+            if ((!sided && !constraint.sides.empty()) || !constraint.joints.empty()) {
                 return std::format("{} constraint {} has offset sides or joints", toString(constraint.kind), id);
             }
             continue;
@@ -442,7 +451,7 @@ std::optional<std::string> validate(const Sketch& sketch)
             if (source == nullptr || offset == nullptr || source->kind != offset->kind) {
                 return std::format("offset constraint {} pairs {} with {}", id, pair.source, pair.offset);
             }
-            if (pair.side != 1 && pair.side != -1) {
+            if (!isSide(pair.side)) {
                 return std::format("offset constraint {} has no valid side", id);
             }
             for (const Id curve : {pair.source, pair.offset}) {

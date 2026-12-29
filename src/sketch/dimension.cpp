@@ -46,14 +46,86 @@ std::optional<Vec2> footOnLine(Vec2 p, Vec2 a, Vec2 b)
     return a + ab * t;
 }
 
-std::optional<Vec2> corner(const Sketch& sketch, Id first, Id second)
+struct Leg {
+    Vec2 direction;
+    double reach = 0.0;
+    int side = 1;
+};
+
+Leg legFrom(Vec2 corner, const std::pair<Vec2, Vec2>& line)
 {
-    const auto l1 = lineEnds(sketch, first);
-    const auto l2 = lineEnds(sketch, second);
-    if (!l1 || !l2) {
+    const double start = distance(line.first, corner);
+    const double end = distance(line.second, corner);
+    return {.direction = unit(line.second - line.first), .reach = std::max(start, end), .side = start > end ? -1 : 1};
+}
+
+bool sameWay(const std::vector<int>& sides)
+{
+    return sides[0] == sides[1];
+}
+
+struct Crossing {
+    Vec2 corner;
+    Leg first;
+    Leg second;
+
+    std::vector<int> drawnSides() const { return {first.side, second.side}; }
+
+    std::vector<int> sidesAt(Vec2 at) const
+    {
+        const Vec2 out = at - corner;
+        const double turn = cross(first.direction, second.direction);
+        const double alongFirst = cross(out, second.direction) / turn;
+        const double alongSecond = cross(first.direction, out) / turn;
+        const auto sideOf = [](double along, int drawn) {
+            return std::abs(along) <= kMinLength ? drawn : (along < 0.0 ? -1 : 1);
+        };
+        return {sideOf(alongFirst, first.side), sideOf(alongSecond, second.side)};
+    }
+
+    bool labelMisses(const Constraint& constraint) const
+    {
+        return constraint.sides.empty() && constraint.labelOffset && !sameWay(drawnSides()) &&
+               !sameWay(sidesAt(corner + *constraint.labelOffset));
+    }
+
+    std::vector<int> heldSides(const Constraint& constraint) const
+    {
+        if (!constraint.sides.empty()) {
+            return constraint.sides;
+        }
+        const std::vector<int> drawn = drawnSides();
+        if (!sameWay(drawn) && constraint.labelOffset && !labelMisses(constraint)) {
+            return sidesAt(corner + *constraint.labelOffset);
+        }
+        return {drawn[0], drawn[0]};
+    }
+
+    AngleOpening opening(std::vector<int> sides) const
+    {
+        return {.corner = corner,
+                .first = first.direction * sides[0],
+                .second = second.direction * sides[1],
+                .reach = std::min(first.reach, second.reach),
+                .sides = std::move(sides)};
+    }
+};
+
+std::optional<Crossing> crossingOf(const Sketch& sketch, const Constraint& constraint)
+{
+    if (constraint.kind != ConstraintKind::Angle || constraint.refs.size() != 2) {
         return std::nullopt;
     }
-    return lineCorner(l1->first, l1->second, l2->first, l2->second);
+    const auto first = lineEnds(sketch, constraint.refs[0]);
+    const auto second = lineEnds(sketch, constraint.refs[1]);
+    if (!first || !second) {
+        return std::nullopt;
+    }
+    const std::optional<Vec2> corner = lineCorner(first->first, first->second, second->first, second->second);
+    if (!corner) {
+        return std::nullopt;
+    }
+    return Crossing{.corner = *corner, .first = legFrom(*corner, *first), .second = legFrom(*corner, *second)};
 }
 
 std::optional<Vec2> roundDirection(const Sketch& sketch, const Curve& curve)
@@ -120,6 +192,28 @@ std::optional<Vec2> lineCorner(Vec2 firstFrom, Vec2 firstTo, Vec2 secondFrom, Ve
         return std::nullopt;
     }
     return firstFrom + da * (cross(secondFrom - firstFrom, db) / cross(da, db));
+}
+
+bool holdsAngle(double degrees)
+{
+    return degrees >= kSmallestAngle && degrees <= kLargestAngle;
+}
+
+double AngleOpening::degrees() const
+{
+    return std::abs(std::atan2(cross(first, second), dot(first, second))) * 180.0 / std::numbers::pi;
+}
+
+std::optional<AngleOpening> angleOpening(const Sketch& sketch, const Constraint& constraint)
+{
+    const std::optional<Crossing> crossing = crossingOf(sketch, constraint);
+    return crossing ? std::optional(crossing->opening(crossing->heldSides(constraint))) : std::nullopt;
+}
+
+std::optional<AngleOpening> angleOpeningAt(const Sketch& sketch, const Constraint& constraint, Vec2 at)
+{
+    const std::optional<Crossing> crossing = crossingOf(sketch, constraint);
+    return crossing ? std::optional(crossing->opening(crossing->sidesAt(at))) : std::nullopt;
 }
 
 std::optional<std::pair<Vec2, Vec2>> measuredPoints(const Sketch& sketch, const Constraint& constraint)
@@ -190,8 +284,10 @@ std::optional<Vec2> dimensionAnchor(const Sketch& sketch, const Constraint& cons
         const Curve* curve = constraint.refs.empty() ? nullptr : sketch.curve(constraint.refs[0]);
         return curve != nullptr && !curve->points.empty() ? pointOf(sketch, curve->points[0]) : std::nullopt;
     }
-    case ConstraintKind::Angle:
-        return constraint.refs.size() == 2 ? corner(sketch, constraint.refs[0], constraint.refs[1]) : std::nullopt;
+    case ConstraintKind::Angle: {
+        const std::optional<Crossing> crossing = crossingOf(sketch, constraint);
+        return crossing ? std::optional(crossing->corner) : std::nullopt;
+    }
     case ConstraintKind::Coincident:
     case ConstraintKind::Horizontal:
     case ConstraintKind::Vertical:
@@ -211,6 +307,11 @@ std::optional<Vec2> labelPosition(const Sketch& sketch, const Constraint& constr
 {
     if (!constraint.labelOffset) {
         return std::nullopt;
+    }
+    if (const std::optional<Crossing> crossing = crossingOf(sketch, constraint);
+        crossing && crossing->labelMisses(constraint)) {
+        const AngleOpening opening = crossing->opening(crossing->heldSides(constraint));
+        return opening.corner + (unit(opening.first + opening.second) * length(*constraint.labelOffset));
     }
     const std::optional<Vec2> anchor = dimensionAnchor(sketch, constraint);
     return anchor ? std::optional(*anchor + *constraint.labelOffset) : std::nullopt;

@@ -239,6 +239,8 @@ private:
     void onInputsAccepted();
     bool anyHeld() const;
     std::optional<double> heldPositive(std::size_t index) const;
+    std::optional<double> lineAngle() const;
+    bool refusesLineAngle();
     std::optional<sketch::Vec2> chainDirection() const;
     sketch::Vec2 protractorReference() const;
     sketch::Vec2 draftLineEnd(sketch::Vec2 cursor) const;
@@ -269,9 +271,10 @@ private:
     void dragGroup(QPointF pos, sketch::Vec2 at);
     bool moveBy(sketch::Vec2 delta);
     void placeMoveInputs(const sketch::Sketch& s);
-    void previewTypedMove();
+    bool previewTypedMove();
     void acceptTypedMove();
 
+    bool isBroken() const { return !m_solve.solved || !m_solve.conflicting.empty(); }
     bool commit(const QString& label, sketch::Sketch candidate);
     void startDimension(sketch::ConstraintKind kind, std::vector<sketch::Id> refs, double value,
                         bool axisFromCursor = false);

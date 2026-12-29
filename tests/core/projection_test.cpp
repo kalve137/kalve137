@@ -542,7 +542,9 @@ TEST(Projection, WarningListsEveryProblem)
     const Model model = recompute(part.doc);
     ASSERT_EQ(healthOf(model, id), FeatureHealth::Warning);
     EXPECT_FALSE(model.sketches.at(id).solve.solved);
-    EXPECT_EQ(model.status.at(id).message, brokenProjectionsMessage(1) + ". The sketch has conflicting constraints");
+    EXPECT_EQ(model.status.at(id).message, brokenProjectionsMessage(1) +
+                                               ". The sketch has conflicting constraints, so it has the size from its "
+                                               "last edit");
 }
 
 TEST(Projection, HorizontalDistanceKeepsItsSideWhenTheModelMovesPastIt)

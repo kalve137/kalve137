@@ -3,6 +3,8 @@
 
 #include "core/parameter_table.h"
 
+#include "sketch/dimension.h"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -17,7 +19,6 @@ namespace {
 constexpr double kMinSize = 0.001;
 constexpr double kMaxLength = 100000.0;
 constexpr double kMaxTaper = 89.0;
-constexpr double kMaxSketchAngle = 180.0;
 constexpr double kMinFullAngle = 0.1;
 constexpr double kFullTurn = 360.0;
 constexpr double kMinConeAngle = 1.0;
@@ -34,6 +35,7 @@ struct Slot {
     double maximum = kMaxLength;
     bool keepSign = false;
     bool nonZero = false;
+    std::string_view hint;
 };
 
 Slot length(double& value, double minimum = kMinSize)
@@ -157,7 +159,9 @@ std::optional<Slot> slotOf(sketch::Constraint& constraint)
         return std::nullopt;
     }
     if (constraint.kind == sketch::ConstraintKind::Angle) {
-        return angle(constraint.value, kMinSize, kMaxSketchAngle);
+        Slot slot = angle(constraint.value, sketch::kSmallestAngle, sketch::kLargestAngle);
+        slot.hint = kSketchAngleHint;
+        return slot;
     }
     return length(constraint.value);
 }
@@ -219,9 +223,9 @@ std::optional<ExpressionError> refusal(const Slot& slot, double number, const st
     }
     if (!std::isfinite(number) || number < slot.minimum || number > slot.maximum ||
         (slot.nonZero && std::abs(number) < kMinSize)) {
+        const std::string hint = "Use a value from " + range + (slot.nonZero ? " other than 0" : "");
         return ExpressionError{"stamp", label + " can't be " + valueText(number, slot.quantity),
-                               slot.nonZero ? "Use a value from " + range + " other than 0"
-                                            : "Use a value from " + range};
+                               slot.hint.empty() ? hint : std::string(slot.hint)};
     }
     return std::nullopt;
 }

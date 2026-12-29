@@ -605,6 +605,27 @@ TEST(Parameters, InvalidStampsAreRefusedWithTheFieldAndValue)
     EXPECT_EQ(steep->message, "Extrude1 taper can't be 120 deg");
 }
 
+TEST(Parameters, AnAngleBetweenLinesStaysBelowAHalfTurn)
+{
+    Document doc;
+    ASSERT_FALSE(addParameter(doc, "A", "40 deg"));
+    SketchFeature data;
+    sketch::Sketch& s = data.sketch;
+    const sketch::Id corner = s.addPoint({0, 0});
+    const sketch::Id flat = s.addLine(corner, s.addPoint({10, 0}));
+    const sketch::Id slant = s.addLine(corner, s.addPoint({10, 10}));
+    const sketch::Id angle = s.addConstraint(sketch::ConstraintKind::Angle, {flat, slant}, 45.0);
+    const FeatureId sketchId = doc.add(std::move(data));
+    ASSERT_FALSE(setFieldExpression(doc, {sketchId, {}, angle}, "A"));
+    for (const char* refused : {"0 deg", "-30 deg", "180 deg", "200 deg"}) {
+        const std::optional<ExpressionError> error = setParameterExpression(doc, "A", refused);
+        ASSERT_TRUE(error) << refused;
+        EXPECT_EQ(error->message, "Sketch1 angle 40 deg can't be " + std::string(refused));
+        EXPECT_EQ(error->hint, "Angles go from above 0 to below 180");
+    }
+    EXPECT_FALSE(setParameterExpression(doc, "A", "179 deg"));
+}
+
 std::string repeated(int times, std::string_view open, std::string_view inner, std::string_view close = {})
 {
     std::string text;
