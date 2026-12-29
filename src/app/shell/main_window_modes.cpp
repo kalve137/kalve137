@@ -33,18 +33,19 @@ namespace {
 
 constexpr double kPreviewGridScale = 2.0;
 
-viewer::GridExtent previewGridExtent(const core::Model& model)
+render::GridExtent previewGridExtent(const core::Model& model)
 {
     Bnd_Box box;
     for (const core::Body& body : model.bodies) {
         BRepBndLib::Add(body.shape, box);
     }
     if (box.IsVoid()) {
-        return {gp::Origin(), CameraCommands::kEmptySceneHalfSize * kPreviewGridScale};
+        return {.center = {}, .radius = CameraCommands::kEmptySceneHalfSize * kPreviewGridScale};
     }
     const gp_Pnt low = box.CornerMin();
     const gp_Pnt high = box.CornerMax();
-    return {gp_Pnt((low.XYZ() + high.XYZ()) / 2.0), 0.5 * low.Distance(high) * kPreviewGridScale};
+    const gp_XYZ middle = (low.XYZ() + high.XYZ()) / 2.0;
+    return {.center = {middle.X(), middle.Y(), middle.Z()}, .radius = 0.5 * low.Distance(high) * kPreviewGridScale};
 }
 
 } // namespace
@@ -96,8 +97,9 @@ void MainWindow::startCreateSketch()
     }
     m_pickingPlane = true;
     updatePickMode();
-    m_view->setGridExtent(previewGridExtent(m_session->model()));
-    m_view->setGridLabels(m_preferences.sketchGridLabels);
+    render::GridSettings grid = m_grid;
+    grid.extent = previewGridExtent(m_session->model());
+    showGrid(grid, m_preferences.sketchGridLabels);
     updateStatus();
 }
 
@@ -108,9 +110,10 @@ void MainWindow::stopPickingPlane()
     }
     m_pickingPlane = false;
     updatePickMode();
-    m_view->setGridExtent(std::nullopt);
-    m_view->setGridLabels(false);
-    m_view->setGridPlane(core::originPlane(core::OriginPlane::XY));
+    render::GridSettings grid = m_grid;
+    grid.extent = std::nullopt;
+    grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
+    showGrid(grid, false);
     updateStatus();
 }
 
@@ -164,8 +167,9 @@ void MainWindow::beginSketch(core::FeatureId id)
     m_sketchEditor->begin(id);
     updatePickMode();
     refreshScene();
-    m_view->setGridPlane(plane);
-    m_view->setGridLabels(m_preferences.sketchGridLabels);
+    render::GridSettings grid = m_grid;
+    grid.plane = viewer::gridPlaneOf(plane);
+    showGrid(grid, m_preferences.sketchGridLabels);
     if (m_preferences.lookAtSketch) {
         if (!alreadySketching || !m_cameraCommands->hasSavedView()) {
             m_cameraCommands->saveView();
@@ -192,8 +196,9 @@ void MainWindow::finishSketch()
     }
     m_sketchEditor->end();
     updatePickMode();
-    m_view->setGridPlane(core::originPlane(core::OriginPlane::XY));
-    m_view->setGridLabels(false);
+    render::GridSettings grid = m_grid;
+    grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
+    showGrid(grid, false);
     refreshScene();
     updateActions();
     updateStatus();
@@ -249,7 +254,9 @@ void MainWindow::onViewHover()
     }
     const std::optional<Pick> hovered = m_picks->hovered();
     if (const std::optional<gp_Ax3> plane = hovered ? sketchPlaneOf(*hovered) : std::nullopt) {
-        m_view->setGridPlane(*plane);
+        render::GridSettings grid = m_grid;
+        grid.plane = viewer::gridPlaneOf(*plane);
+        showGrid(grid, m_gridLabels);
     }
 }
 

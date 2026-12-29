@@ -76,9 +76,10 @@ render::GridPlane gridPlaneOf(const gp_Ax3& plane)
             toVec(plane.Direction().XYZ())};
 }
 
-render::GridExtent gridExtentOf(const GridExtent& extent)
+gp_Ax3 axesOf(const render::GridPlane& plane)
 {
-    return {toVec(extent.center.XYZ()), extent.radius};
+    return {gp_Pnt(plane.origin.x, plane.origin.y, plane.origin.z),
+            gp_Dir(plane.normal.x, plane.normal.y, plane.normal.z), gp_Dir(plane.x.x, plane.x.y, plane.x.z)};
 }
 
 GridObject::GridObject(Part part) : m_part(part) {}

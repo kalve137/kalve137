@@ -28,6 +28,7 @@ TEST(Grid, PlaneKeepsTheAxesOfTheSketchPlane)
     EXPECT_EQ(plane.x, (kalve137::camera::Vec3{1.0, 0.0, 0.0}));
     EXPECT_EQ(plane.y, (kalve137::camera::Vec3{0.0, 0.0, 1.0}));
     EXPECT_EQ(plane.normal, (kalve137::camera::Vec3{0.0, -1.0, 0.0}));
+    EXPECT_EQ(gridPlaneOf(axesOf(plane)), plane);
 }
 
 } // namespace

@@ -907,39 +907,44 @@ void MainWindow::applyViewportStyle()
         .pixelRatio = devicePixelRatioF(),
     });
     m_viewport->setViewCube(viewCubeStyle());
-    syncViewportGrid();
+    render::GridSettings grid = m_grid;
+    grid.colors = {
+        .background = snapshotColor(colors.viewport.canvas),
+        .minor = snapshotColor(colors.viewport.gridMinor),
+        .major = snapshotColor(colors.viewport.gridMajor),
+        .axisX = snapshotColor(colors.viewport.axisX),
+        .axisY = snapshotColor(colors.viewport.axisY),
+        .axisZ = snapshotColor(colors.viewport.axisZ),
+    };
+    showGrid(grid, m_gridLabels);
     if (m_scene != nullptr) {
         m_viewport->setDatums(m_scene->datums());
         m_viewport->setSketchLook(sketchLook(*m_scene));
     }
 }
 
-void MainWindow::syncViewportGrid()
+void MainWindow::showGrid(const render::GridSettings& grid, bool labels)
 {
-    if (m_viewport == nullptr) {
+    const render::GridSettings before = std::exchange(m_grid, grid);
+    const bool labeled = std::exchange(m_gridLabels, labels);
+    if (m_viewport != nullptr) {
+        m_viewport->setGrid(m_grid);
         return;
     }
-    const theme::Palette& colors = theme::palette();
-    std::optional<render::GridExtent> extent;
-    if (m_view->gridExtent()) {
-        extent = viewer::gridExtentOf(*m_view->gridExtent());
+    if (m_hiddenView != nullptr) {
+        return;
     }
-    m_viewport->setGrid({
-        .visible = m_view->isGridVisible(),
-        .adaptive = m_view->isGridAdaptive(),
-        .spacing = m_view->gridSpacing(),
-        .plane = viewer::gridPlaneOf(m_view->gridPlane()),
-        .extent = extent,
-        .colors =
-            {
-                .background = snapshotColor(colors.viewport.canvas),
-                .minor = snapshotColor(colors.viewport.gridMinor),
-                .major = snapshotColor(colors.viewport.gridMajor),
-                .axisX = snapshotColor(colors.viewport.axisX),
-                .axisY = snapshotColor(colors.viewport.axisY),
-                .axisZ = snapshotColor(colors.viewport.axisZ),
-            },
-    });
+    m_view->setGridVisible(m_grid.visible);
+    m_view->setGridSpacing(m_grid.adaptive, m_grid.spacing);
+    if (m_grid.extent != before.extent) {
+        m_view->setGridExtent(m_grid.extent);
+    }
+    if (m_gridLabels != labeled) {
+        m_view->setGridLabels(m_gridLabels);
+    }
+    if (m_grid.plane != before.plane) {
+        m_view->setGridPlane(viewer::axesOf(m_grid.plane));
+    }
 }
 
 void MainWindow::savePreferences()
@@ -954,11 +959,11 @@ void MainWindow::applyPreferences()
     diagnostics::applyLevels(m_preferences.logLevels);
     m_cameraCommands->setNavigation(m_preferences.navigation);
     m_cameraCommands->setPerspective(m_preferences.perspective);
-    m_view->setGridVisible(m_preferences.showGrid);
-    m_view->setGridSpacing(m_preferences.gridAdaptive, m_preferences.gridSpacing);
-    if (m_sketchEditor->isActive()) {
-        m_view->setGridLabels(m_preferences.sketchGridLabels);
-    }
+    render::GridSettings grid = m_grid;
+    grid.visible = m_preferences.showGrid;
+    grid.adaptive = m_preferences.gridAdaptive;
+    grid.spacing = m_preferences.gridSpacing;
+    showGrid(grid, m_sketchEditor->isActive() ? m_preferences.sketchGridLabels : m_gridLabels);
     m_scene->setVisualStyle(m_preferences.visualStyle);
     applyViewportStyle();
     m_sketchEditor->setDisplay({m_preferences.sketchProfiles, m_preferences.sketchPoints,

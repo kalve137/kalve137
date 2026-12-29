@@ -55,17 +55,31 @@ TEST_F(HarnessTest, RendersTheWindowOffScreen)
 
 TEST_F(HarnessTest, FindsEveryOriginPlane)
 {
+    const render::Viewport* canvas = ui->viewport();
+    const auto expectGridOn = [&](core::OriginPlane plane, const char* step) {
+        const gp_Dir normal = core::originPlane(plane).Direction();
+        if (canvas != nullptr) {
+            const camera::Vec3 grid = canvas->grid().settings().plane.normal;
+            EXPECT_TRUE(gp_Dir(grid.x, grid.y, grid.z).IsParallel(normal, kParallelTolerance))
+                << core::toString(plane) << " " << step;
+        } else {
+            EXPECT_TRUE(ui->view().gridPlane().Direction().IsParallel(normal, kParallelTolerance))
+                << core::toString(plane) << " " << step;
+        }
+    };
+    expectGridOn(core::OriginPlane::XY, "at start");
     ui->trigger("Create Sketch");
     for (const auto plane : {core::OriginPlane::XY, core::OriginPlane::XZ, core::OriginPlane::YZ}) {
         ui->originPlane(plane);
-        const gp_Dir normal = core::originPlane(plane).Direction();
-        if (const render::Viewport* canvas = ui->viewport()) {
-            const camera::Vec3 grid = canvas->grid().settings().plane.normal;
-            EXPECT_TRUE(gp_Dir(grid.x, grid.y, grid.z).IsParallel(normal, kParallelTolerance)) << core::toString(plane);
-        } else {
-            EXPECT_TRUE(ui->view().gridPlane().Direction().IsParallel(normal, kParallelTolerance))
-                << core::toString(plane);
-        }
+        expectGridOn(plane, "hovered");
+    }
+    if (canvas != nullptr) {
+        EXPECT_TRUE(canvas->grid().settings().extent) << "grid ends near the part while picking";
+    }
+    ui->key(Qt::Key_Escape);
+    expectGridOn(core::OriginPlane::XY, "after cancel");
+    if (canvas != nullptr) {
+        EXPECT_FALSE(canvas->grid().settings().extent);
     }
 }
 

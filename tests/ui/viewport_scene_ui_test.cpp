@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "scenario.h"
 #include "viewport_ui_support.h"
 
 #include "../render/test_meshes.h"
@@ -27,8 +28,10 @@
 
 #include <QImage>
 
+#include <AIS_InteractiveContext.hxx>
 #include <AIS_InteractiveObject.hxx>
 #include <TopLoc_Location.hxx>
+#include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
@@ -36,6 +39,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
@@ -198,11 +202,40 @@ TEST_F(ViewportTest, AChangeShowsInTheNextFrame)
     ui->save("staleness");
 }
 
-std::size_t displayedObjects(viewer::OcctViewWidget& view)
+TEST_F(ViewportTest, TheHiddenViewHoldsNoSceneObjects)
 {
-    NCollection_List<Handle(AIS_InteractiveObject)> shown;
-    view.aisContext()->DisplayedObjects(shown);
-    return static_cast<std::size_t>(shown.Size());
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const auto expectNone = [this](const char* step) {
+        NCollection_List<Handle(AIS_InteractiveObject)> shown;
+        ui->window().oldView()->aisContext()->DisplayedObjects(shown);
+        EXPECT_EQ(shown.Size(), 0) << step;
+    };
+    ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle();
+    ui->session().setOriginVisible(true);
+    expectNone("opened with origin shown");
+    ui->session().markSaved({});
+    ui->trigger("New Design");
+
+    ui->trigger("Create Sketch");
+    expectNone("picking a plane");
+    ui->click(ui->originPlane(core::OriginPlane::XY));
+    ui->trigger("Rectangle");
+    ui->click(gp_Pnt(-20.0, -10.0, 0.0));
+    ui->click(gp_Pnt(20.0, 10.0, 0.0));
+    expectNone("sketching");
+    ui->trigger("Finish Sketch");
+    ui->session().setVisible(ui->document().features().front().id, true);
+    expectNone("sketch shown");
+    ui->trigger("Extrude");
+    ui->fill("Distance", "15", false);
+    expectNone("extrude preview");
+    ui->pressButton("OK");
+    ASSERT_EQ(ui->session().model().bodies.size(), 1U);
+    expectNone("extruded");
 }
 
 TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
@@ -235,8 +268,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     session.rays().rays(canvas->scene());
     const std::size_t rayBuilds = session.rays().builds();
     const std::uint64_t meshBuilds = canvas->chunks().meshBuilds();
-    viewer::OcctViewWidget& old = *ui->window().oldView();
-    const std::size_t displayed = displayedObjects(old);
     const pick::Point above{kGap + kSide / 2.0, kSide / 2.0, kGap * 10.0};
     const pick::Point down{0.0, 0.0, -1.0};
 
@@ -247,7 +278,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     expectShown(*canvas, before, "a hide");
     EXPECT_FALSE(session.rays().rays(canvas->scene()).first(above, down)) << "hidden body takes no ray";
     EXPECT_EQ(session.rays().builds(), rayBuilds) << "hide keeps the ray scene";
-    EXPECT_EQ(displayedObjects(old), displayed) << "hidden view draws no bodies to erase";
 
     session.setBodyVisible(second, true);
     EXPECT_EQ(canvas->scene().bodies, bodies) << "show puts the body back in model order";
@@ -256,7 +286,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     EXPECT_EQ(differing(grabbed(*canvas), before), 0U) << "hide and a show leave the same frame";
     EXPECT_TRUE(session.rays().rays(canvas->scene()).first(above, down));
     EXPECT_EQ(session.rays().builds(), rayBuilds);
-    EXPECT_EQ(displayedObjects(old), displayed);
 }
 
 } // namespace

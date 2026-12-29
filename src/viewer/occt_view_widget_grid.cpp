@@ -26,7 +26,6 @@ void OcctViewWidget::setGridVisible(bool visible)
         return;
     }
     m_gridVisible = visible;
-    emit gridChanged();
     if (!isReady()) {
         return;
     }
@@ -61,7 +60,6 @@ void OcctViewWidget::setGridSpacing(bool adaptive, double spacing)
     }
     m_gridAdaptive = adaptive;
     m_gridSpacing = spacing;
-    emit gridChanged();
     updateGrid(true);
 }
 
@@ -69,15 +67,13 @@ void OcctViewWidget::setGridPlane(const gp_Ax3& plane)
 {
     m_grid->setPlane(plane);
     m_gridWash->setPlane(plane);
-    emit gridChanged();
     updateGrid(true);
 }
 
-void OcctViewWidget::setGridExtent(const std::optional<GridExtent>& extent)
+void OcctViewWidget::setGridExtent(const std::optional<render::GridExtent>& extent)
 {
     const bool washChanged = extent.has_value() != m_gridExtent.has_value();
     m_gridExtent = extent;
-    emit gridChanged();
     if (washChanged && m_gridVisible && isReady()) {
         if (extent) {
             m_context->Erase(m_gridWash, false);
@@ -105,12 +101,8 @@ void OcctViewWidget::updateGrid(bool force)
         render::gridStep(m_gridAdaptive, m_gridSpacing, worldPerLogicalPixel * render::kGridMinCellPixels);
     const double viewRadius = 0.5 * std::hypot(width(), height()) * worldPerLogicalPixel * render::kGridRadiusFactor;
     const gp_Pnt center = m_view->Camera()->Center();
-    std::optional<render::GridExtent> extent;
-    if (m_gridExtent) {
-        extent = gridExtentOf(*m_gridExtent);
-    }
-    const render::GridLayout wanted = render::layoutGrid(gridPlaneOf(m_grid->plane()), step,
-                                                         {center.X(), center.Y(), center.Z()}, viewRadius, extent);
+    const render::GridLayout wanted = render::layoutGrid(
+        gridPlaneOf(m_grid->plane()), step, {center.X(), center.Y(), center.Z()}, viewRadius, m_gridExtent);
     if (!force && !render::isGridStale(m_grid->layout(), wanted)) {
         return;
     }

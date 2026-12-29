@@ -12,6 +12,7 @@
 #include "core/project.h"
 #include "core/shape_store.h"
 #include "core/snapshot_cache.h"
+#include "render/grid_overlay.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -187,7 +188,7 @@ private:
     void fitMinimumToScreen();
     void applyViewportTheme();
     void applyViewportStyle();
-    void syncViewportGrid();
+    void showGrid(const render::GridSettings& grid, bool labels);
     void lookAtSketch();
 
     static constexpr int kMessageTimeoutMs = 5000;
@@ -201,6 +202,8 @@ private:
     viewer::OcctViewWidget* m_view = nullptr;
     render::Viewport* m_viewport = nullptr;
     std::unique_ptr<viewer::OcctViewWidget> m_hiddenView;
+    render::GridSettings m_grid{.visible = true};
+    bool m_gridLabels = false;
     CameraCommands* m_cameraCommands = nullptr;
     std::unique_ptr<Scene> m_scene;
     PickSource* m_picks = nullptr;
