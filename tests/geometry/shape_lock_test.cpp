@@ -113,6 +113,16 @@ TEST(ShapeLock, ChangesWaitWhileAShapeIsWritten)
     std::filesystem::remove(stl);
 }
 
+TEST(ShapeLock, OwnCopiesAreMeasuredWhileAnotherShapeIsWritten)
+{
+    std::optional<ShapeWriteLock> write(std::in_place);
+    std::future<double> shared = std::async(
+        std::launch::async, [] { return commonVolumeUnlocked(makeBox(10.0, 10.0, 10.0), makeBox(4.0, 4.0, 4.0)); });
+    EXPECT_EQ(shared.wait_for(kFinishes), std::future_status::ready);
+    write.reset();
+    EXPECT_NEAR(shared.get(), 64.0, 1e-9);
+}
+
 TEST(ShapeLock, TwoBodiesMeshAtTheSameTime)
 {
     const TopoDS_Shape plate = drilledPlate();

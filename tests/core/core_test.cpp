@@ -26,6 +26,8 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 
 #include <nlohmann/json.hpp>
@@ -157,6 +159,21 @@ TopoDS_Shape boxAt(const gp_Pnt& corner, double dx, double dy, double dz)
 TopoDS_Shape skinAt(const gp_Pnt& corner, double dx, double dy, double dz)
 {
     return TopExp_Explorer(boxAt(corner, dx, dy, dz), TopAbs_SHELL).Current();
+}
+
+TopoDS_Shape openBox()
+{
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    TopExp_Explorer face(geometry::makeBox(10.0, 10.0, 10.0), TopAbs_FACE);
+    for (face.Next(); face.More(); face.Next()) {
+        builder.Add(shell, face.Current());
+    }
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    builder.Add(solid, shell);
+    return solid;
 }
 
 TopoDS_Shape togetherWith(const TopoDS_Shape& a, const TopoDS_Shape& b)
@@ -381,6 +398,43 @@ TEST(Recompute, ACutStillErasesABodyItRemoves)
     EXPECT_EQ(model.bodies[0].name, "Skin");
     EXPECT_EQ(model.bodies[1].name, "Trimmed");
     EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 10.0 * 20.0 * 10.0, 1e-3);
+}
+
+TEST(Recompute, AToolThatFailsOnOneBodyFailsTheFeature)
+{
+    const std::vector<geometry::StepPart> parts{{"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}, {"Open", openBox()}};
+    const auto run = [&](Operation op) {
+        Document doc;
+        doc.add(ImportFeature{"parts.step", parts});
+        SketchFeature data;
+        data.sketch.addCircle(data.sketch.addPoint({15, 5}), 8.0);
+        const FeatureId sketch = doc.add(std::move(data));
+        const FeatureId tool = addExtrude(doc, sketch, {15, 5}, 5.0, op);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Failed);
+        EXPECT_EQ(model.bodies.size(), parts.size());
+        for (std::size_t i = 0; i < std::min(model.bodies.size(), parts.size()); ++i) {
+            EXPECT_TRUE(model.bodies[i].shape.IsSame(parts[i].shape)) << parts[i].name;
+        }
+        return model.status.at(tool).message;
+    };
+    EXPECT_EQ(run(Operation::Cut), "Open: Not a closed solid");
+    EXPECT_EQ(run(Operation::Intersect), "Open: Not a closed solid");
+    EXPECT_EQ(run(Operation::Join), "Open: Join failed");
+}
+
+TEST(Recompute, ACutIgnoresAnOpenBodyItDoesNotReach)
+{
+    Document doc;
+    doc.add(ImportFeature{"parts.step", {{"Open", openBox()}, {"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}}});
+    SketchFeature data;
+    data.sketch.addCircle(data.sketch.addPoint({30, 10}), 5.0);
+    const FeatureId sketch = doc.add(std::move(data));
+    const FeatureId tool = addExtrude(doc, sketch, {30, 10}, 10.0, Operation::Cut);
+    const Model model = recompute(doc);
+    EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Ok) << model.status.at(tool).message;
+    ASSERT_EQ(model.bodies.size(), 2U);
+    EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 4000.0 - std::numbers::pi * 25.0 * 10.0, 1e-3);
 }
 
 TEST(Recompute, ToolsRefuseASurfaceBody)

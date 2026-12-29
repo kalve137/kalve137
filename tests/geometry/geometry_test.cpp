@@ -15,8 +15,10 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <Precision.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <TCollection_ExtendedString.hxx>
@@ -30,6 +32,7 @@
 #include <TopoDS_CompSolid.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
@@ -38,6 +41,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -81,6 +85,33 @@ private:
     std::unique_ptr<ViewBlockers> m_blockers;
 };
 
+TopoDS_Shape boxAt(const gp_Pnt& corner, double side)
+{
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(gp_Pnt(), corner));
+    return makeBox(side, side, side).Moved(TopLoc_Location(move));
+}
+
+enum class FirstFace { Missing, InsideOut };
+
+TopoDS_Shape boxWithFirstFace(FirstFace first)
+{
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    TopExp_Explorer face(makeBox(10.0, 10.0, 10.0), TopAbs_FACE);
+    if (first == FirstFace::InsideOut) {
+        builder.Add(shell, face.Current().Reversed());
+    }
+    for (face.Next(); face.More(); face.Next()) {
+        builder.Add(shell, face.Current());
+    }
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    builder.Add(solid, shell);
+    return solid;
+}
+
 TEST(Geometry, BoxVolume)
 {
     EXPECT_NEAR(volume(makeBox(100.0, 50.0, 90.0)), 450000.0, 1e-6);
@@ -100,6 +131,57 @@ TEST(Geometry, CutCylinderThroughBox)
 
     const double expected = 450000.0 - std::numbers::pi * 10.0 * 10.0 * 90.0;
     EXPECT_NEAR(volume(cut(box, hole)), expected, 1e-3);
+}
+
+TEST(Modeling, BooleansThatLoseFacesFail)
+{
+    const TopoDS_Shape open = boxWithFirstFace(FirstFace::Missing);
+    const TopoDS_Shape tool = boxAt(gp_Pnt(5.0, 5.0, 5.0), 10.0);
+    EXPECT_THROW(cut(open, tool), std::runtime_error);
+    EXPECT_THROW(fuse(open, tool), std::runtime_error);
+    EXPECT_THROW(common(open, tool), std::runtime_error);
+    EXPECT_THROW(overlaps(open, tool), std::runtime_error);
+}
+
+TEST(CommonVolume, CountsOnlyWhatBothBodiesFill)
+{
+    const TopoDS_Shape box = boxAt(gp_Pnt(0.0, 0.0, 0.0), 10.0);
+    EXPECT_NEAR(commonVolume(box, boxAt(gp_Pnt(5.0, 6.0, 7.0), 10.0)), 5.0 * 4.0 * 3.0, 1e-9);
+    EXPECT_NEAR(commonVolume(box, makeCylinder(gp_Pnt(5.0, 5.0, 4.0), 2.0, 20.0)), std::numbers::pi * 4.0 * 6.0, 1e-6);
+    EXPECT_NEAR(commonVolume(box, boxAt(gp_Pnt(4.0, 4.0, 4.0), 2.0)), 8.0, 1e-9) << "one inside the other";
+    EXPECT_NEAR(commonVolume(boxAt(gp_Pnt(4.0, 4.0, 4.0), 2.0), box), 8.0, 1e-9) << "the other way around";
+    EXPECT_NEAR(commonVolume(box, box), 1000.0, 1e-9);
+    EXPECT_EQ(commonVolume(box, boxAt(gp_Pnt(10.0, 0.0, 0.0), 10.0)), 0.0) << "touching faces";
+    EXPECT_EQ(commonVolume(box, boxAt(gp_Pnt(100.0, 0.0, 0.0), 10.0)), 0.0) << "far apart";
+}
+
+TEST(CommonVolume, AnErrorIsNeverZero)
+{
+    const TopoDS_Shape tool = boxAt(gp_Pnt(5.0, 5.0, 5.0), 10.0);
+    const auto errorOf = [&](const TopoDS_Shape& shape) -> std::string {
+        try {
+            return std::format("{} mm3", commonVolume(shape, tool));
+        } catch (const std::runtime_error& error) {
+            return error.what();
+        }
+    };
+    const TopoDS_Shape skin = TopExp_Explorer(makeBox(10.0, 10.0, 10.0), TopAbs_SHELL).Current();
+    EXPECT_EQ(errorOf(skin), "Not a closed solid");
+    EXPECT_EQ(errorOf(boxWithFirstFace(FirstFace::Missing)), "Not a closed solid");
+    EXPECT_EQ(errorOf(TopoDS_Shape()), "Not a closed solid");
+    EXPECT_EQ(errorOf(boxWithFirstFace(FirstFace::InsideOut)), "Could not check for overlap");
+}
+
+TEST(CommonVolume, LeavesBothBodiesAsTheyWere)
+{
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    const TopoDS_Shape other = boxAt(gp_Pnt(3.0, -1.5e-7, 10.0), 5.0);
+    commonVolume(box, other);
+    for (const TopoDS_Shape& shape : {box, other}) {
+        for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
+            EXPECT_EQ(BRep_Tool::Tolerance(TopoDS::Vertex(it.Current())), Precision::Confusion());
+        }
+    }
 }
 
 TEST(Modeling, ShellWithoutOpenFacesLeavesClosedCavity)

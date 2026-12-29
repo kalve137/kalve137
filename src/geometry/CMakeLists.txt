@@ -10,6 +10,8 @@ add_library(kalve137_geometry STATIC
     face_colors.h
     face_names.cpp
     face_names.h
+    guard.cpp
+    guard.h
     measure.cpp
     measure.h
     meshing.cpp
