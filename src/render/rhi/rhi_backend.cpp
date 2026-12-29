@@ -768,12 +768,12 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
             buffer->draw(kEdgeCorners, gpu->segmentCount);
         }
     }
+    drawGrid(buffer, viewport);
     drawTriangles(buffer, m_overlayFill.get(), m_overlayFillBindings.get(), m_highlight.overlayFaces, viewport,
                   kSelectedMix);
     drawTriangles(buffer, m_overlayHoverFill.get(), m_overlayHoverBindings.get(), m_highlight.overlayHoverFaces,
                   viewport, kHoverStep);
     drawLines(buffer, m_overlayLines.get(), m_overlayLineBindings.get(), m_highlight.overlayEdges, viewport);
-    drawGrid(buffer, viewport);
     drawOutlines(buffer, viewport);
     drawFill(buffer, m_sketchProfiles.get(), m_sketches.profileBindings.get(), m_sketches.profiles, viewport);
     drawTransparent(buffer, viewport);

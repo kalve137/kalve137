@@ -4,6 +4,7 @@
 #include "pair_shots.h"
 #include "scenario.h"
 #include "ui_test.h"
+#include "viewport_ui_support.h"
 
 #include "app/theme/theme.h"
 #include "camera/camera.h"
@@ -49,14 +50,6 @@ const gp_Pnt kToolCorner(10, -8, 0);
 const gp_Pnt kToolOpposite(40, 8, 0);
 const gp_Pnt kToolTop(33, 6, 10);
 const gp_Pnt kCapEdge(-12, -10, 10);
-
-class SchemeReset {
-public:
-    SchemeReset() = default;
-    ~SchemeReset() { app::theme::setScheme(app::theme::Scheme::Dark); }
-    SchemeReset(const SchemeReset&) = delete;
-    SchemeReset& operator=(const SchemeReset&) = delete;
-};
 
 camera::Camera aimed(camera::Camera camera, const camera::Vec3& eye, const camera::Vec3& center, const camera::Vec3& up)
 {

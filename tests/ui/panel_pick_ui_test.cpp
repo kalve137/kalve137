@@ -8,8 +8,10 @@
 
 #include "app/shell/main_window.h"
 #include "app/shell/startup_options.h"
+#include "app/theme/theme.h"
 #include "app/view/panel_picks.h"
 #include "app/view/viewport_picker.h"
+#include "camera/camera.h"
 #include "render/chunk_set.h"
 #include "render/draw_list.h"
 #include "render/rhi/viewport.h"
@@ -33,6 +35,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kalve137::uitest {
@@ -44,6 +47,9 @@ constexpr int kGoldTolerance = 15;
 constexpr int kRuleTolerance = 6;
 constexpr QPointF kAway{6.0, 6.0};
 constexpr double kBothBlocks = 140.0;
+constexpr double kRimScale = 80.0;
+constexpr double kEyeHeight = 160.0;
+constexpr int kRimSamples = 20;
 
 enum class Shows { Edge, Face, Body };
 
@@ -93,12 +99,11 @@ int liftAt(const QImage& plain, const QImage& picked, QPointF at)
     return lift;
 }
 
-QRgb towardGold(QRgb color, float weight)
+QRgb toward(const render::Encoded& target, QRgb color, float weight)
 {
-    const render::Encoded gold = render::encodedOf(render::kSelectedGold);
     render::Encoded mixed = encodedOf(color);
     for (std::size_t c = 0; c < mixed.size(); ++c) {
-        mixed.at(c) += (gold.at(c) - mixed.at(c)) * weight;
+        mixed.at(c) += (target.at(c) - mixed.at(c)) * weight;
     }
     return rgbOf(mixed);
 }
@@ -131,6 +136,40 @@ void pickAndLeave(UiDriver& driver, const Case& pick)
 {
     driver.click(pick.at);
     driver.move(kAway);
+}
+
+void startBlock(UiDriver& driver, bool belowGrid)
+{
+    driver.session().reset({}, {});
+    sketchRectangle(driver, core::OriginPlane::XY, gp_Pnt(-kBlockWidth / 2, -kBlockDepth / 2, 0),
+                    gp_Pnt(kBlockWidth / 2, kBlockDepth / 2, 0));
+    driver.trigger("Extrude");
+    if (belowGrid) {
+        driver.pressButton("Flip");
+    }
+    driver.fill("Distance", QString::number(kBlockHeight));
+    ASSERT_NEAR(volume(driver), kBlockVolume, 1.0);
+}
+
+void lookFrom(UiDriver& driver, double height)
+{
+    driver.moveCamera([height](camera::Camera& camera) {
+        EXPECT_TRUE(camera.setEyeAndCenter({150.0, -200.0, height}, {0.0, 0.0, 0.0}));
+        EXPECT_TRUE(camera.setUp({0.0, 0.0, 1.0}));
+        EXPECT_TRUE(camera.setScale(kRimScale));
+    });
+}
+
+int goldSamples(UiDriver& driver, const QImage& image, const gp_Pnt& from, const gp_Pnt& to)
+{
+    const QRgb gold = rgbOf(render::encodedOf(render::kSelectedGold));
+    int found = 0;
+    for (int i = 1; i <= kRimSamples; ++i) {
+        const double share = static_cast<double>(i) / (kRimSamples + 1);
+        const gp_Pnt point(from.XYZ() + ((to.XYZ() - from.XYZ()) * share));
+        found += nearestTo(image, driver.at(point), gold) <= kGoldTolerance ? 1 : 0;
+    }
+    return found;
 }
 
 using PanelPickPairTest = UiTest;
@@ -217,8 +256,8 @@ TEST_F(PanelPickPairTest, ShowsPickedEdgesFacesAndBodiesWhereTheOldViewDoes)
                 if (has(full.selectedDrawn, render::PickKind::Face)) {
                     expected = rgbOf(render::highlighted(encodedOf(behind), false, true));
                 } else {
-                    expected =
-                        towardGold(behind, pick.oldPreviewCovers ? render::kHiddenFaceWeight : render::kSelectedMix);
+                    expected = toward(render::encodedOf(render::kSelectedGold), behind,
+                                      pick.oldPreviewCovers ? render::kHiddenFaceWeight : render::kSelectedMix);
                 }
             }
             rule = gapOf(expected, medianAt(picked, at));
@@ -302,6 +341,71 @@ TEST_F(PanelPickPairTest, AMovedBodyIsTintedWhereItsPreviewShows)
     ui->key(Qt::Key_Escape);
     ASSERT_FALSE(ui->state()["featurePanel"]);
     EXPECT_TRUE(canvas->chunks().tints().empty());
+}
+
+TEST_F(PanelPickPairTest, PickedEdgesWithNothingBehindThemStayGoldOverTheGrid)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    ASSERT_TRUE(canvas->grid().settings().visible);
+    const double x = kBlockWidth / 2;
+    const double y = kBlockDepth / 2;
+    const SchemeReset reset;
+    struct Look {
+        const char* name;
+        bool belowGrid;
+        bool fromBelow;
+    };
+    for (const Look& look : {Look{"block on the grid", false, false}, Look{"block under the grid", true, false},
+                             Look{"block on the grid from below", false, true}}) {
+        startBlock(*ui, look.belowGrid);
+        const double top = look.belowGrid ? 0.0 : kBlockHeight;
+        const double rim = look.fromBelow ? top - kBlockHeight : top;
+        lookFrom(*ui, look.fromBelow ? -kEyeHeight : kEyeHeight);
+        for (const auto& [scheme, theme] :
+             {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+            app::theme::setScheme(scheme);
+            const std::string name = std::string(theme) + " " + look.name;
+            ui->trigger("Fillet");
+            ui->click(gp_Pnt(3, y, rim));
+            ui->move(kAway);
+            const QImage picked = ui->canvasImage();
+            ui->save(name + " fillet");
+            ASSERT_FALSE(canvas->chunks().overlaid().empty()) << name << ": preview rounds the picked edge away";
+            const int gold = goldSamples(*ui, picked, gp_Pnt(-x, y, rim), gp_Pnt(x, y, rim));
+            ui->key(Qt::Key_Escape);
+            ASSERT_FALSE(ui->state()["featurePanel"]) << name;
+
+            std::printf("%s: %d of %d edge samples in gold\n", name.c_str(), gold, kRimSamples);
+            EXPECT_EQ(gold, kRimSamples) << name << ": grid leaves the picked edge alone";
+        }
+    }
+}
+
+TEST_F(PanelPickPairTest, AHoveredFaceStaysBrightOverTheGridWhereThePreviewTookItAway)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    ASSERT_TRUE(canvas->grid().settings().visible);
+    startBlock(*ui, false);
+    lookFrom(*ui, kEyeHeight);
+    ui->trigger("Press Pull");
+    ui->click(kTopFace);
+    ui->fill("Distance", "-6", false);
+    ui->move(kAway);
+    const QPointF gone = ui->at(gp_Pnt(kBlockWidth / 2, (kBlockDepth / 2) - 1.0, kBlockHeight - 1.0));
+    const QRgb plain = medianAt(ui->canvasImage(), gone);
+    ui->move(ui->at(gp_Pnt(kBlockWidth / 2, 6, kBlockHeight - 2.0)));
+    const QRgb hovered = medianAt(ui->canvasImage(), gone);
+    ui->save("press pull hover");
+    ASSERT_EQ(canvas->chunks().highlight().hovered.size(), 1U);
+    const QRgb expected = toward({1.0F, 1.0F, 1.0F}, plain, render::kHoverStep);
+    std::printf("hovered %s, expected %s\n", hex(hovered).c_str(), hex(expected).c_str());
+    EXPECT_LE(gapOf(expected, hovered), kRuleTolerance);
 }
 
 } // namespace
