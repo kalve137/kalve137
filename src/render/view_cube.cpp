@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace kalve137::render {
@@ -15,6 +16,7 @@ using camera::ScreenPoint;
 using camera::Vec3;
 
 constexpr double kHalfSide = kCubeSide / 2.0;
+constexpr double kHalfLine = kCubeLineWidth / 2.0;
 constexpr double kAxisStart = -(kCubeHalfSize + kCubeAxisPadding);
 constexpr double kFacing = 1e-6;
 constexpr int kAxisSides = 24;
@@ -50,6 +52,30 @@ Vec3 anyAcross(const Vec3& normal)
 {
     const Vec3 hint = std::abs(normal.z) < 0.9 ? kAxes[2] : kAxes[0];
     return normalized(cross(hint, normal));
+}
+
+struct Border {
+    Vec3 from;
+    Vec3 to;
+    Vec3 inward;
+};
+
+std::vector<Vec3> cut(const std::vector<Vec3>& shape, const Vec3& toward, double start)
+{
+    std::vector<Vec3> kept;
+    for (std::size_t i = 0; i < shape.size(); ++i) {
+        const Vec3& from = shape.at(i);
+        const Vec3& to = shape.at((i + 1) % shape.size());
+        const double before = dot(from, toward) - start;
+        const double after = dot(to, toward) - start;
+        if (before >= 0.0) {
+            kept.push_back(from);
+        }
+        if (before * after < 0.0) {
+            kept.push_back(from + (to - from) * (before / (before - after)));
+        }
+    }
+    return kept;
 }
 
 CubeFacet makeFacet(const std::array<int, 3>& toward)
@@ -113,6 +139,7 @@ public:
         }
         closeLayer(0);
         addFacets(hovered);
+        addLines();
         closeLayer(1);
         addAxes(inFront, true);
         if (ballInFront) {
@@ -163,26 +190,101 @@ private:
         }
     }
 
+    void addPolygon(const std::vector<Vec3>& points, const VertexColor& color)
+    {
+        for (std::size_t i = 2; i < points.size(); ++i) {
+            addTriangle({points.front(), points.at(i - 1), points.at(i)}, {color, color, color});
+        }
+    }
+
+    bool isVisible(const CubeFacet& facet) const { return dot(facet.normal, m_view.back) > kFacing; }
+
     void addFacets(std::optional<std::size_t> hovered)
     {
         const Material material{.ambient = 1.0, .glow = m_style.glow, .diffuse = m_style.diffuse};
         const std::vector<CubeFacet>& facets = cubeFacets();
         for (std::size_t i = 0; i < facets.size(); ++i) {
             const CubeFacet& facet = facets.at(i);
-            if (dot(facet.normal, m_view.back) <= kFacing) {
+            if (!isVisible(facet)) {
                 continue;
             }
             const snapshot::Color& tone = facet.kind == CubeFacetKind::Side   ? m_style.side
                                           : facet.kind == CubeFacetKind::Edge ? m_style.edge
                                                                               : m_style.corner;
             const VertexColor color = i == hovered ? vertexColor(m_style.hover) : shaded(tone, material, facet.normal);
-            for (std::size_t corner = 2; corner < facet.corners.size(); ++corner) {
-                addTriangle({facet.corners.front(), facet.corners.at(corner - 1), facet.corners.at(corner)},
-                            {color, color, color});
-            }
+            addPolygon(facet.corners, color);
             if (facet.kind == CubeFacetKind::Side) {
                 addFaceLabel(facet.normal, vertexColor(i == hovered ? m_style.hoverLabel : m_style.label));
             }
+        }
+    }
+
+    void addLines()
+    {
+        std::vector<Border> borders;
+        for (const CubeFacet& facet : cubeFacets()) {
+            if (isVisible(facet)) {
+                const std::vector<Vec3> shape = flattened(facet.corners);
+                const std::vector<Border> sides = bordersOf(shape);
+                addInnerHalves(shape, sides);
+                borders.insert(borders.end(), sides.begin(), sides.end());
+            }
+        }
+        addOuterHalves(borders);
+    }
+
+    std::vector<Vec3> flattened(const std::vector<Vec3>& corners) const
+    {
+        std::vector<Vec3> flat = corners;
+        for (Vec3& corner : flat) {
+            corner = corner - m_view.back * dot(corner, m_view.back);
+        }
+        return flat;
+    }
+
+    std::vector<Border> bordersOf(const std::vector<Vec3>& shape) const
+    {
+        std::vector<Border> borders;
+        for (std::size_t i = 0; i < shape.size(); ++i) {
+            const Vec3& from = shape.at(i);
+            const Vec3& to = shape.at((i + 1) % shape.size());
+            borders.push_back({.from = from, .to = to, .inward = normalized(cross(m_view.back, to - from))});
+        }
+        return borders;
+    }
+
+    void addInnerHalves(const std::vector<Vec3>& shape, const std::vector<Border>& sides)
+    {
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            const Border& side = sides.at(i);
+            const double start = dot(side.from, side.inward);
+            std::vector<Vec3> half = cut(shape, -side.inward, -start - kHalfLine);
+            for (std::size_t j = 0; j < sides.size(); ++j) {
+                if (j != i) {
+                    const Border& other = sides.at(j);
+                    half = cut(half, other.inward - side.inward, dot(other.from, other.inward) - start);
+                }
+            }
+            addPolygon(half, vertexColor(m_style.line));
+        }
+    }
+
+    void addOuterHalves(const std::vector<Border>& borders)
+    {
+        std::vector<Border> outline;
+        std::ranges::copy_if(borders, std::back_inserter(outline), [&](const Border& border) {
+            return std::ranges::none_of(
+                borders, [&](const Border& other) { return other.from == border.to && other.to == border.from; });
+        });
+        const auto outside = [](const Vec3& corner, const Border& a, const Border& b) {
+            return corner - (a.inward + b.inward) * (kHalfLine / (1.0 + dot(a.inward, b.inward)));
+        };
+        for (const Border& border : outline) {
+            const Border& before = *std::ranges::find(outline, border.from, &Border::to);
+            const Border& after = *std::ranges::find(outline, border.to, &Border::from);
+            addPolygon(
+                {border.from, outside(border.from, before, border), outside(border.to, border, after), border.to},
+                vertexColor(m_style.line));
         }
     }
 

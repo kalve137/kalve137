@@ -312,6 +312,13 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
         blend.srcAlpha = QRhiGraphicsPipeline::Zero;
         blend.dstAlpha = QRhiGraphicsPipeline::One;
         break;
+    case Blend::Over:
+        blend.enable = true;
+        blend.srcColor = QRhiGraphicsPipeline::SrcAlpha;
+        blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        blend.srcAlpha = QRhiGraphicsPipeline::One;
+        blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        break;
     case Blend::Hidden:
         blend.colorWrite = {};
         break;

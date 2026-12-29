@@ -6,16 +6,20 @@
 #include "app/session/preferences.h"
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
+#include "app/view/camera_commands.h"
 #include "app/view/view_cube_arrows.h"
 #include "camera/camera.h"
 #include "camera/views.h"
 #include "render/rhi/viewport.h"
+#include "render/view_cube.h"
 #include "viewer/occt_view_widget.h"
+#include "viewport_ui_support.h"
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QColor>
 #include <QImage>
+#include <QLineF>
 #include <QList>
 #include <QMouseEvent>
 #include <QPoint>
@@ -34,6 +38,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kalve137::uitest {
@@ -44,6 +49,9 @@ using ViewCubeTest = UiTest;
 constexpr double kFacetFloor = 1.3;
 constexpr double kTextFloor = 4.5;
 constexpr double kStrokeFloor = 3.0;
+constexpr double kBesideLine = 3.0;
+constexpr double kBesideCube = 30.0;
+constexpr double kInsideCube = 40.0;
 constexpr int kMargin = 40;
 constexpr int kFacetPixels = 150;
 constexpr int kVisibleFacets = 5;
@@ -87,6 +95,7 @@ std::string hex(QRgb rgb)
 struct CubeShot {
     QImage image;
     QRect cube;
+    QPointF center;
 };
 
 CubeShot shootCube(UiDriver& ui, const std::string& name)
@@ -96,7 +105,7 @@ CubeShot shootCube(UiDriver& ui, const std::string& name)
     const QPoint corner = ui.canvas()->mapTo(ui.canvas()->window(), area.topLeft());
     const std::filesystem::path folder = ui.save(name).parent_path();
     CubeShot shot{ui.shot().copy(QRect(corner, area.size())).convertToFormat(QImage::Format_RGB32),
-                  QRect(QPoint(kMargin, kMargin), cube.size())};
+                  QRect(QPoint(kMargin, kMargin), cube.size()), ui.viewCubeRect().center() - area.topLeft()};
     shot.image.save(QString::fromStdU16String((folder / (name + " cube.png")).u16string()));
     return shot;
 }
@@ -131,6 +140,40 @@ Facets facetsOf(const CubeShot& shot)
         }
     }
     return facets;
+}
+
+const std::vector<camera::Vec3>& cornersToward(const camera::Vec3& direction)
+{
+    return std::ranges::max_element(
+               render::cubeFacets(), {},
+               [&](const render::CubeFacet& facet) { return dot(facet.normal, normalized(direction)); })
+        ->corners;
+}
+
+double lineContrast(const CubeShot& shot, const camera::Camera& camera, const camera::Vec3& facet,
+                    const camera::Vec3& neighbor)
+{
+    const render::CubeView view = render::cubeView(camera, {shot.center.x(), shot.center.y()});
+    const std::vector<camera::Vec3>& others = cornersToward(neighbor);
+    std::vector<QPointF> ends;
+    for (const camera::Vec3& corner : cornersToward(facet)) {
+        if (std::ranges::find(others, corner) != others.end()) {
+            const camera::ScreenPoint at = view.at(corner);
+            ends.emplace_back(at.x, at.y);
+        }
+    }
+    const QLineF border(ends.at(0), ends.at(1));
+    const QLineF across = border.normalVector().unitVector();
+    const auto pixel = [&](double offset) {
+        const QPointF at = border.center() + QPointF(across.dx(), across.dy()) * offset;
+        return shot.image.pixel(static_cast<int>(std::floor(at.x())), static_cast<int>(std::floor(at.y())));
+    };
+    double best = 0.0;
+    for (const double offset : {-0.5, 0.0, 0.5}) {
+        best = std::max(
+            best, std::min(contrast(pixel(offset), pixel(-kBesideLine)), contrast(pixel(offset), pixel(kBesideLine))));
+    }
+    return best;
 }
 
 int holesIn(const QImage& image, QRgb fill)
@@ -168,6 +211,19 @@ void expectReadableCube(UiDriver& ui, const app::theme::Palette& palette, const 
         EXPECT_GE(contrast(rgb, facets.canvas), kFacetFloor)
             << theme << " facet " << hex(rgb) << " of " << count << " pixels on canvas " << hex(facets.canvas);
         EXPECT_GE(contrast(label, rgb), kTextFloor) << theme << " label " << hex(label) << " on facet " << hex(rgb);
+    }
+
+    if (ui.viewport() != nullptr) {
+        const std::vector<std::pair<camera::Vec3, camera::Vec3>> merging = {
+            {{1.0, -1.0, 1.0}, {1.0, -1.0, 0.0}},
+            {{1.0, -1.0, -1.0}, {1.0, 0.0, -1.0}},
+            {{1.0, -1.0, -1.0}, {0.0, -1.0, -1.0}},
+        };
+        for (const auto& [facet, neighbor] : merging) {
+            EXPECT_GE(lineContrast(rest, ui.viewport()->camera(), facet, neighbor), kFacetFloor)
+                << theme << " line from facet " << facet.x << facet.y << facet.z << " to " << neighbor.x << neighbor.y
+                << neighbor.z;
+        }
     }
 
     const QRectF cube = ui.viewCubeRect();
@@ -219,6 +275,47 @@ TEST_F(ViewCubeTest, HoverOverTheCubeKeepsTheModelBehindItQuiet)
     EXPECT_EQ(leaves.count(), 1);
     ui->move(ui->centerOf(ui->canvas()));
     EXPECT_EQ(moves.count(), 1);
+}
+
+TEST_F(ViewCubeTest, SelectionBehindTheCubeDoesNotShowThroughIt)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    ui->trigger("Open Sample");
+    const QRectF cube = ui->viewCubeRect();
+    ui->window().cameraCommands()->navigate([&](camera::Camera& camera, const camera::Viewport&) {
+        const camera::Vec3 under =
+            camera.unproject({(2.0 * cube.center().x() / canvas->width()) - 1.0,
+                              1.0 - (2.0 * cube.center().y() / canvas->height()), camera.project(camera.center()).z});
+        const camera::Vec3 shift = camera.center() - under;
+        return camera.setEyeAndCenter(camera.eye() + shift, camera.center() + shift);
+    });
+    ui->settle();
+    const QPointF beside(cube.right() + kBesideCube, cube.center().y());
+    const auto shoot = [&] {
+        ui->move(ui->centerOf(canvas));
+        return ui->shot();
+    };
+    const auto changedInside = [&](const QImage& a, const QImage& b) {
+        const QPointF center = canvas->mapTo(canvas->window(), cube.center());
+        int changed = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            for (int x = 0; x < a.width(); ++x) {
+                const bool inside = QLineF(center, QPointF(x, y)).length() < kInsideCube;
+                changed += inside && a.pixel(x, y) != b.pixel(x, y) ? 1 : 0;
+            }
+        }
+        return changed;
+    };
+    const QImage plain = shoot();
+    ui->click(beside);
+    EXPECT_EQ(changedInside(plain, shoot()), 0);
+    const ViewCubeHidden cubeOff(*canvas);
+    const QImage selected = shoot();
+    ui->click(ui->centerOf(canvas));
+    EXPECT_GT(changedInside(selected, shoot()), kFacetPixels) << "selection reaches under the cube";
 }
 
 TEST_F(ViewCubeTest, ArrowsShowNearTheCubeAndTurnWithoutZooming)

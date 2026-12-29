@@ -234,7 +234,7 @@ private:
         None
     };
     enum class Depth { Off, LessOrEqual, Greater, Write, Reset };
-    enum class Blend { Opaque, Mask, Constant, Alpha, Hidden };
+    enum class Blend { Opaque, Mask, Constant, Alpha, Over, Hidden };
     struct PipelineSpec {
         const char* vertex = nullptr;
         const char* fragment = nullptr;

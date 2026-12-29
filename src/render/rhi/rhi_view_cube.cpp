@@ -60,9 +60,8 @@ bool RhiBackend::createViewCubeShared()
 
 bool RhiBackend::createViewCubePipelines(QRhiRenderPassDescriptor* pass, int samples)
 {
-    m_viewCubeFills =
-        pipelineFor({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Opaque}, pass,
-                    samples, m_viewCube.fillBindings.get());
+    m_viewCubeFills = pipelineFor({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Over},
+                                  pass, samples, m_viewCube.fillBindings.get());
     m_viewCubeLabels =
         pipelineFor({"cube_label.vert", "cube_label.frag", Input::CubeLabels, Depth::Off, 0, 0.0F, Blend::Alpha}, pass,
                     samples, m_viewCube.labelLayout.get());

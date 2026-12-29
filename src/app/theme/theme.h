@@ -58,6 +58,7 @@ struct ViewportColors {
     QColor cubeSide;
     QColor cubeEdge;
     QColor cubeCorner;
+    QColor cubeLine;
     QColor cubeLabel;
     QColor plane;
     QColor originPlane;
