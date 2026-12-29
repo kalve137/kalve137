@@ -39,7 +39,8 @@ TopoRef refFrom(const json& j)
         ref.twin = Twin{.of = twin->at("of").get<int>(),
                         .fromMiddle = fromMiddle,
                         .fromMiddleInBody = inBody == twin->end() ? fromMiddle : vecFrom(*inBody),
-                        .apart = twin->at("apart").get<double>()};
+                        .apart = twin->at("apart").get<double>(),
+                        .merged = twin->value("merged", false)};
         if (ref.twin->of < 2 || ref.twin->apart < 0.0) {
             refuse("a pick is one of several, but the others don't add up");
         }
@@ -79,6 +80,9 @@ json refToJson(const TopoRef& ref)
         json twin = {{"of", ref.twin->of}, {"from_middle", toJson(ref.twin->fromMiddle)}, {"apart", ref.twin->apart}};
         if (toJson(ref.twin->fromMiddleInBody) != twin["from_middle"]) {
             twin["from_middle_in_body"] = toJson(ref.twin->fromMiddleInBody);
+        }
+        if (ref.twin->merged) {
+            twin["merged"] = true;
         }
         result["twin"] = std::move(twin);
     }

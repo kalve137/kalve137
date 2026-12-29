@@ -80,6 +80,8 @@ private:
     NCollection_DataMap<TopoDS_Shape, Bnd_Box, TopTools_ShapeMapHasher> m_boxes;
 };
 
+enum class Take { One, EveryPiece, Drilled };
+
 struct RefNotes {
     void add(const TopoRef& ref, TopoRef refNow, bool placeOnly)
     {
@@ -98,7 +100,7 @@ TopoRef vertexRef(const Body& body, const TopoDS_Vertex& vertex);
 std::optional<int> faceIndexOf(const TopoDS_Shape& shape, const TopoDS_Face& face);
 std::optional<FaceHit> resolveFace(const std::vector<Body>& bodies, const TopoRef& ref, FaceLookup* lookup = nullptr);
 std::optional<FaceHit> resolveFace(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup = nullptr,
-                                   TopoRef* now = nullptr);
+                                   TopoRef* now = nullptr, Take take = Take::One);
 std::vector<FaceHit> resolveFaces(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup = nullptr,
                                   TopoRef* now = nullptr);
 std::optional<EdgeHit> resolveEdge(const std::vector<Body>& bodies, const TopoRef& ref);

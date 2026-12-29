@@ -4,6 +4,7 @@
 #include "core/references.h"
 
 #include "core/naming.h"
+#include "geometry/closest_points.h"
 #include "geometry/modeling.h"
 #include "geometry/topology.h"
 
@@ -44,8 +45,6 @@ struct Found {
     std::optional<Twin> twin = std::nullopt;
     std::vector<FaceKey> renamed = {};
 };
-
-enum class Take { One, EveryPiece };
 
 struct NamedPick {
     std::string list;
@@ -247,6 +246,48 @@ std::optional<Twin> twinOf(std::span<const Body> bodies, const std::vector<Found
                 .apart = spread.apart(place)};
 }
 
+std::optional<Twin> twinNow(std::span<const Body> bodies, const std::vector<Found>& twins, std::size_t place,
+                            const TopoRef& ref)
+{
+    if (!ref.twin || twins.size() > 1) {
+        return twinOf(bodies, twins, place);
+    }
+    Twin kept = *ref.twin;
+    kept.merged = true;
+    return kept;
+}
+
+bool isMerged(const std::optional<Twin>& twin)
+{
+    return twin && twin->merged;
+}
+
+std::optional<gp_Pnt> footOn(const TopoDS_Shape& shape, const gp_Pnt& point)
+{
+    const auto ends = geometry::closestPoints(BRepBuilderAPI_MakeVertex(point).Vertex(), shape);
+    if (!ends) {
+        return std::nullopt;
+    }
+    const gp_Pnt foot = ends->second;
+    if (shape.ShapeType() == TopAbs_FACE) {
+        const std::optional<gp_Dir> normal = geometry::faceNormal(TopoDS::Face(shape), foot);
+        const bool upright = normal && gp_Vec(foot, point).CrossMagnitude(gp_Vec(*normal)) < kRefTolerance;
+        return upright ? std::optional(foot) : std::nullopt;
+    }
+    for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
+        if (foot.Distance(BRep_Tool::Pnt(TopoDS::Vertex(it.Current()))) < kRefTolerance) {
+            return std::nullopt;
+        }
+    }
+    return foot;
+}
+
+bool holds(const TopoDS_Shape& shape, const TopoRef& ref, Take take)
+{
+    return geometry::distanceWithin(ref.point, shape, kRefTolerance) ||
+           ((take == Take::Drilled || isMerged(ref.twin)) && footOn(shape, ref.point));
+}
+
 struct Placed {
     std::size_t place = 0;
     bool unclear = false;
@@ -305,7 +346,8 @@ std::optional<Placed> placeByPosition(const Spread& spread, const Twin& twin, Se
     return Placed{.place = place, .unclear = hasDirection && stored.Angle(offsets[place]) > kLargestTurn};
 }
 
-std::optional<Placed> placeAmong(std::span<const Body> bodies, const std::vector<Found>& twins, const TopoRef& ref)
+std::optional<Placed> placeAmong(std::span<const Body> bodies, const std::vector<Found>& twins, const TopoRef& ref,
+                                 Take take)
 {
     if (!ref.twin && twins.size() == 1) {
         return Placed{};
@@ -315,13 +357,16 @@ std::optional<Placed> placeAmong(std::span<const Body> bodies, const std::vector
     }
     std::optional<Placed> holding;
     for (std::size_t i = 0; i < twins.size(); ++i) {
-        if (!geometry::distanceWithin(ref.point, twins[i].shape, kRefTolerance)) {
+        if (!holds(twins[i].shape, ref, take)) {
             continue;
         }
         if (holding) {
             return std::nullopt;
         }
         holding = Placed{.place = i};
+    }
+    if (!holding && isMerged(ref.twin) && twins.size() == 1) {
+        return Placed{.unclear = true};
     }
     return holding;
 }
@@ -419,7 +464,7 @@ std::string nameSinceJoined(std::string name, const Body& body)
     return name;
 }
 
-std::optional<Found> sinceJoined(ShapeAncestors& shapes, const TopoRef& ref, RefTo to)
+std::optional<Found> sinceJoined(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, Take take)
 {
     std::vector<Found> same;
     for (std::size_t i = 0; i < shapes.bodies().size(); ++i) {
@@ -440,8 +485,11 @@ std::optional<Found> sinceJoined(ShapeAncestors& shapes, const TopoRef& ref, Ref
             }
         }
     }
-    return same.size() == 1 && placeAmong(shapes.bodies(), same, ref) ? std::optional(std::move(same.front()))
-                                                                      : std::nullopt;
+    if (same.size() != 1 || !holds(same.front().shape, ref, take)) {
+        return std::nullopt;
+    }
+    same.front().twin = twinNow(shapes.bodies(), same, 0, ref);
+    return std::move(same.front());
 }
 
 std::size_t nearestTo(const gp_Pnt& point, const std::vector<Found>& found)
@@ -476,29 +524,34 @@ std::vector<Found> find(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, Ta
 {
     std::vector<Found> same = named(shapes, ref.faces, to);
     if (same.empty()) {
-        std::optional<Found> renamed = sinceJoined(shapes, ref, to);
+        std::optional<Found> renamed = sinceJoined(shapes, ref, to, take);
         return alone(renamed ? std::move(renamed) : atPlace(shapes, ref, to));
     }
     const bool cameApart = !ref.twin && same.size() > 1;
     if (cameApart && take == Take::EveryPiece) {
         return same;
     }
-    const std::optional<Placed> held = placeAmong(shapes.bodies(), same, ref);
+    const std::optional<Placed> held = placeAmong(shapes.bodies(), same, ref, take);
     if (!held && !cameApart) {
         return {};
     }
     const std::size_t place = held ? held->place : nearestTo(ref.point, same);
     Found found = same[place];
     found.placeOnly = !held || held->unclear;
-    found.twin = twinOf(shapes.bodies(), same, place);
+    found.twin = twinNow(shapes.bodies(), same, place, ref);
     return {std::move(found)};
 }
 
-bool takesEveryPiece(const FeatureData& data)
+Take takeOf(const FeatureData& data)
 {
-    return std::holds_alternative<FilletFeature>(data) || std::holds_alternative<ChamferFeature>(data) ||
-           std::holds_alternative<ShellFeature>(data) || std::holds_alternative<OffsetFaceFeature>(data) ||
-           std::holds_alternative<AppearanceFeature>(data);
+    if (std::holds_alternative<HoleFeature>(data)) {
+        return Take::Drilled;
+    }
+    const bool everyPiece =
+        std::holds_alternative<FilletFeature>(data) || std::holds_alternative<ChamferFeature>(data) ||
+        std::holds_alternative<ShellFeature>(data) || std::holds_alternative<OffsetFaceFeature>(data) ||
+        std::holds_alternative<AppearanceFeature>(data);
+    return everyPiece ? Take::EveryPiece : Take::One;
 }
 
 TopoRef refTo(ShapeAncestors& shapes, std::size_t body, const TopoDS_Shape& shape, RefTo to, const gp_Pnt& point)
@@ -522,9 +575,13 @@ TopoRef refTo(ShapeAncestors& shapes, std::size_t body, const TopoDS_Shape& shap
     return ref;
 }
 
-gp_Pnt pointNear(const gp_Pnt& stored, const TopoDS_Shape& shape)
+gp_Pnt pointNear(const TopoRef& ref, const TopoDS_Shape& shape)
 {
-    return geometry::distanceWithin(stored, shape, kRefTolerance) ? stored : pointOf(shape);
+    if (geometry::distanceWithin(ref.point, shape, kRefTolerance)) {
+        return ref.point;
+    }
+    const std::optional<gp_Pnt> foot = isMerged(ref.twin) ? footOn(shape, ref.point) : std::nullopt;
+    return foot ? *foot : pointOf(shape);
 }
 
 void bringUpToDate(ShapeAncestors& shapes, const TopoRef& ref, const Found& found, RefTo to, TopoRef& now)
@@ -533,7 +590,7 @@ void bringUpToDate(ShapeAncestors& shapes, const TopoRef& ref, const Found& foun
     if (found.placeOnly) {
         return;
     }
-    const gp_Pnt point = pointNear(ref.point, found.shape);
+    const gp_Pnt point = pointNear(ref, found.shape);
     if (ref.isOlder()) {
         TopoRef named = refTo(shapes, found.body, found.shape, to, point);
         if (!named.isOlder()) {
@@ -838,9 +895,10 @@ std::optional<FaceHit> resolveFace(const std::vector<Body>& bodies, const TopoRe
     return resolveFace(shapes, ref, lookup);
 }
 
-std::optional<FaceHit> resolveFace(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup, TopoRef* now)
+std::optional<FaceHit> resolveFace(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup, TopoRef* now,
+                                   Take take)
 {
-    const std::vector<Found> found = resolve(shapes, ref, RefTo::Face, Take::One, lookup, now);
+    const std::vector<Found> found = resolve(shapes, ref, RefTo::Face, take, lookup, now);
     return found.empty() ? std::nullopt : std::optional(faceHit(found.front()));
 }
 
@@ -910,7 +968,7 @@ bool holdsOlderNames(const Document& document)
 void acceptPlaces(FeatureData& data, const std::vector<Body>& bodies)
 {
     ShapeAncestors shapes(bodies);
-    const Take take = takesEveryPiece(data) ? Take::EveryPiece : Take::One;
+    const Take take = takeOf(data);
     forEachRef(data, [&](TopoRef& ref, RefTo to) {
         const std::vector<Found> found = ref.isOlder() ? std::vector<Found>() : find(shapes, ref, to, take);
         if (!found.empty() && found.front().placeOnly) {
