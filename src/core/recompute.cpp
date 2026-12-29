@@ -15,7 +15,6 @@
 #include "sketch/profiles.h"
 
 #include <BRepBndLib.hxx>
-#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepTools_History.hxx>
 #include <Bnd_Box.hxx>
 #include <TopLoc_Location.hxx>
@@ -65,12 +64,6 @@ std::string sentences(const std::vector<std::string>& parts)
         text += text.empty() ? part : ". " + part;
     }
     return text;
-}
-
-bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b)
-{
-    BRepExtrema_DistShapeShape distance(a, b);
-    return distance.IsDone() && distance.Value() <= kTouchTolerance;
 }
 
 class Builder {
@@ -721,7 +714,7 @@ private:
                 if (!geometry::holdsSolid(bodies[i].shape)) {
                     continue;
                 }
-                if (touches(bodies[i].shape, tool)) {
+                if (onBody(bodies[i], [&] { return geometry::touches(bodies[i].shape, tool); })) {
                     targets.push_back(i);
                 } else {
                     missed = true;
@@ -737,7 +730,8 @@ private:
             Body& first = bodies[targets.front()];
             {
                 BRepTools_History history;
-                reshape(first, geometry::fuse(first.shape, tool, &history), history, id, tool, toolNames);
+                const TopoDS_Shape fused = onBody(first, [&] { return geometry::fuse(first.shape, tool, &history); });
+                reshape(first, fused, history, id, tool, toolNames);
             }
             for (std::size_t i = targets.size(); i-- > 1;) {
                 Body& absorbed = bodies[targets[i]];
@@ -745,7 +739,8 @@ private:
                     giveOwnFaces(absorbed);
                 }
                 BRepTools_History history;
-                const TopoDS_Shape fused = geometry::fuse(first.shape, absorbed.shape, &history);
+                const TopoDS_Shape fused =
+                    onBody(absorbed, [&] { return geometry::fuse(first.shape, absorbed.shape, &history); });
                 reshape(first, fused, history, id, absorbed.shape,
                         {.now = absorbed.faceNames, .old = absorbed.oldNames});
                 followColors(absorbed, fused, history);
@@ -771,9 +766,11 @@ private:
         auto& bodies = m_model.bodies;
         bool any = false;
         for (auto body = bodies.begin(); body != bodies.end();) {
-            if (geometry::holdsSolid(body->shape) && geometry::overlaps(body->shape, tool)) {
+            if (geometry::holdsSolid(body->shape) &&
+                onBody(*body, [&] { return geometry::overlaps(body->shape, tool); })) {
                 BRepTools_History history;
-                reshape(*body, op(body->shape, tool, &history), history, id, tool,
+                const TopoDS_Shape result = onBody(*body, [&] { return op(body->shape, tool, &history); });
+                reshape(*body, result, history, id, tool,
                         {.now = toolNames.now.marked(copyMark(body->key())), .old = toolNames.old});
                 any = true;
                 if (!geometry::holdsSolid(body->shape)) {

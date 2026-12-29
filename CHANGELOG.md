@@ -121,6 +121,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Measure shows angles up to 180°, so edges that meet at 120° no longer read 60°
 - Measure shows distance between parallel faces that aren't opposite each other instead of diagonal
 - Measure closes when design changes, so it never shows an old number
+- Cut, join or intersect that fails on one body shows error with name of that body instead of skipping it
 
 ## [0.1.0] - 2026-11-11
 

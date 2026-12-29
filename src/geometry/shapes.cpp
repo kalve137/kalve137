@@ -3,28 +3,63 @@
 
 #include "geometry/shapes.h"
 
+#include "geometry/guard.h"
+#include "geometry/modeling.h"
 #include "geometry/shape_history.h"
 #include "geometry/shape_lock.h"
 
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <OSD_Parallel.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 
+#include <cmath>
 #include <cstddef>
 #include <numeric>
-#include <stdexcept>
 
 namespace kalve137::geometry {
 
 namespace {
+
+constexpr double kLostShare = 1e-3;
+constexpr const char* kNotClosed = "Not a closed solid";
+
+bool everySolidIsClosed(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
+        TopExp_Explorer shell(solid.Current(), TopAbs_SHELL);
+        if (!shell.More()) {
+            return false;
+        }
+        for (; shell.More(); shell.Next()) {
+            if (!BRep_Tool::IsClosed(shell.Current())) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+double solidVolume(const TopoDS_Shape& shape)
+{
+    double total = 0.0;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        total += std::abs(volume(it.Current()));
+    }
+    return total;
+}
 
 template <typename Measure>
 double sumOver(const std::vector<TopoDS_Shape>& shapes, Measure measure)
@@ -51,13 +86,55 @@ TopoDS_Shape makeCylinder(const gp_Pnt& baseCenter, double radius, double height
 
 TopoDS_Shape cut(const TopoDS_Shape& base, const TopoDS_Shape& tool, BRepTools_History* history)
 {
+    return guarded("Cut failed", [&] {
+        BRepAlgoAPI_Cut op(base, tool);
+        requireWhole(op, "Cut failed");
+        if (holdsSolid(base) && !holdsSolid(op.Shape())) {
+            const double whole = solidVolume(base);
+            if (whole - commonVolume(base, tool) > kLostShare * whole) {
+                fail("Cut failed");
+            }
+        }
+        record(history, op.History());
+        return op.Shape();
+    });
+}
+
+double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
     const ShapeChangeLock lock;
-    BRepAlgoAPI_Cut op(base, tool);
-    if (!op.IsDone()) {
-        throw std::runtime_error("Boolean cut failed");
-    }
-    record(history, op.History());
-    return op.Shape();
+    return commonVolumeUnlocked(a, b);
+}
+
+double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    constexpr const char* kFailed = "Could not check for overlap";
+    return attempted(kFailed, [&] {
+        if (!holdsSolid(a) || !holdsSolid(b)) {
+            fail(kNotClosed);
+        }
+        Bnd_Box boxA;
+        Bnd_Box boxB;
+        BRepBndLib::Add(a, boxA);
+        BRepBndLib::Add(b, boxB);
+        if (boxA.IsOut(boxB)) {
+            return 0.0;
+        }
+        if (!everySolidIsClosed(a) || !everySolidIsClosed(b)) {
+            fail(kNotClosed);
+        }
+        BRepAlgoAPI_Common op;
+        op.SetArguments(only(a));
+        op.SetTools(only(b));
+        op.SetNonDestructive(true);
+        op.Build();
+        requireWhole(op, kFailed);
+        const double shared = solidVolume(op.Shape());
+        if (!std::isfinite(shared)) {
+            fail(kFailed);
+        }
+        return shared;
+    });
 }
 
 double volume(const TopoDS_Shape& shape)

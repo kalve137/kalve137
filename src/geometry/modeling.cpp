@@ -3,8 +3,8 @@
 
 #include "geometry/modeling.h"
 
+#include "geometry/guard.h"
 #include "geometry/shape_history.h"
-#include "geometry/shape_lock.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 
@@ -78,6 +78,8 @@ namespace {
 
 constexpr double kOffsetTolerance = 1e-4;
 constexpr double kMinDistance = 1e-6;
+constexpr double kMinOverlap = 1e-6;
+constexpr double kTouchDistance = 1e-6;
 constexpr double kHoleEntryMargin = 0.01;
 constexpr double kShellWallSlack = 2.0;
 constexpr double kTangentAngle = std::numbers::pi / 180.0;
@@ -88,36 +90,6 @@ TopoDS_Shape unify(const TopoDS_Shape& shape, BRepTools_History* history = nullp
     unifier.Build();
     record(history, unifier.History());
     return unifier.Shape();
-}
-
-[[noreturn]] void fail(const char* what)
-{
-    throw std::runtime_error(what);
-}
-
-template <typename Op>
-auto locked(const char* what, Op&& op)
-{
-    const ShapeChangeLock lock;
-    try {
-        return op();
-    } catch (const Standard_Failure& failure) {
-        K137_DEBUG(Geometry, "{}: OCCT failure {}", what, failure.what() != nullptr ? failure.what() : "");
-        fail(what);
-    }
-}
-
-template <typename Op>
-TopoDS_Shape guarded(const char* what, Op&& op)
-{
-    return locked(what, [&] {
-        TopoDS_Shape result = op();
-        if (result.IsNull()) {
-            K137_DEBUG(Geometry, "{}: the result is empty", what);
-            fail(what);
-        }
-        return result;
-    });
 }
 
 std::optional<std::pair<gp_Pnt, double>> roundCenter(const BRepAdaptor_Surface& surface, const gp_Pnt& point)
@@ -415,7 +387,8 @@ TopoDS_Shape fuse(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_Histor
 {
     return guarded("Join failed", [&] {
         BRepAlgoAPI_Fuse op(a, b);
-        if (!op.IsDone()) {
+        requireWhole(op, "Join failed");
+        if (holdsSolid(a) && !holdsSolid(op.Shape())) {
             fail("Join failed");
         }
         record(history, op.History());
@@ -454,9 +427,7 @@ TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& plac
         op.SetArguments(arguments);
         op.SetTools(tools);
         op.Build();
-        if (!op.IsDone()) {
-            fail("Pattern failed");
-        }
+        requireWhole(op, "Pattern failed");
         BRepTools_History unified;
         const TopoDS_Shape result = unify(op.Shape(), &unified);
         if (history != nullptr) {
@@ -499,9 +470,7 @@ TopoDS_Shape common(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_Hist
 {
     return guarded("Intersect failed", [&] {
         BRepAlgoAPI_Common op(a, b);
-        if (!op.IsDone()) {
-            fail("Intersect failed");
-        }
+        requireWhole(op, "Intersect failed");
         record(history, op.History());
         return unify(op.Shape(), history);
     });
@@ -509,20 +478,18 @@ TopoDS_Shape common(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_Hist
 
 bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b)
 {
-    Bnd_Box boxA;
-    Bnd_Box boxB;
-    BRepBndLib::Add(a, boxA);
-    BRepBndLib::Add(b, boxB);
-    if (boxA.IsOut(boxB)) {
-        return false;
-    }
-    const ShapeChangeLock lock;
-    try {
-        BRepAlgoAPI_Common op(a, b);
-        return op.IsDone() && volume(op.Shape()) > 1e-6;
-    } catch (const Standard_Failure&) {
-        return false;
-    }
+    return commonVolume(a, b) > kMinOverlap;
+}
+
+bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    return attempted("Could not check for touching", [&] {
+        const BRepExtrema_DistShapeShape distance(a, b);
+        if (!distance.IsDone()) {
+            fail("Could not check for touching");
+        }
+        return distance.Value() <= kTouchDistance;
+    });
 }
 
 bool holdsSolid(const TopoDS_Shape& shape)
@@ -618,7 +585,8 @@ TopoDS_Shape shell(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& op
                 offsetSolid = solid.Shape();
             }
             BRepAlgoAPI_Cut cut(inside ? shape : offsetSolid, inside ? offsetSolid : shape);
-            if (!cut.IsDone() || volume(cut.Shape()) < 1e-6) {
+            requireWhole(cut, failed);
+            if (volume(cut.Shape()) < 1e-6) {
                 fail(failed);
             }
             record(history, cut.History());
@@ -726,9 +694,7 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Fac
     }
     TopoDS_Shape result = guarded("Press Pull failed", [&] {
         BRepAlgoAPI_Cut op(shape, tool);
-        if (!op.IsDone()) {
-            fail("Press Pull failed");
-        }
+        requireWhole(op, "Press Pull failed");
         record(history, op.History());
         return unify(op.Shape(), history);
     });

@@ -50,6 +50,7 @@ TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& plac
 bool sharesFaces(const TopoDS_Shape& a, const TopoDS_Shape& b);
 TopoDS_Shape withOwnFaces(const TopoDS_Shape& shape, BRepTools_History& history);
 bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b);
+bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b);
 bool holdsSolid(const TopoDS_Shape& shape);
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,

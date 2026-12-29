@@ -11,6 +11,7 @@
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
 
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,16 @@ struct ToolNames {
     geometry::FaceNames now;
     geometry::FaceNames old;
 };
+
+template <typename Op>
+auto onBody(const Body& body, Op&& op)
+{
+    try {
+        return op();
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(body.name + ": " + error.what());
+    }
+}
 
 void followColors(Body& body, const TopoDS_Shape& shape, const BRepTools_History& history);
 void giveOwnFaces(Body& body);
