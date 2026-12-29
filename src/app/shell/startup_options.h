@@ -22,7 +22,7 @@ inline constexpr const char* kCaptureVariable = "KALVE137_CAPTURE";
 enum class ViewKind { Old, New };
 
 struct StartupOptions {
-    ViewKind view = ViewKind::Old;
+    ViewKind view = ViewKind::New;
     std::optional<render::GraphicsApi> graphicsApi;
     bool capture = false;
 };

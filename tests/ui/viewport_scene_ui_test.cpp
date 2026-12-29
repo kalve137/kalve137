@@ -207,10 +207,11 @@ TEST_F(ViewportTest, AChangeShowsInTheNextFrame)
 
 TEST_F(ViewportTest, ANormalStartBuildsNoOldView)
 {
-    app::StartupOptions options = app::startupFromEnvironment();
-    options.view = app::ViewKind::New;
+    app::StartupOptions options;
+    options.graphicsApi = app::startupFromEnvironment().graphicsApi;
     ui.reset();
     ui = std::make_unique<UiDriver>(options);
+    ASSERT_NE(ui->viewport(), nullptr);
     const auto expectNone = [this](const char* step) {
         EXPECT_EQ(ui->window().oldView(), nullptr) << step;
         EXPECT_TRUE(std::ranges::none_of(QApplication::allWidgets(), [](const QWidget* widget) {
