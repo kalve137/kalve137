@@ -242,6 +242,7 @@ private:
     bool m_softwareDismissed = false;
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
+    bool m_opensWhenShown = false;
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;

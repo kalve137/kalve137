@@ -199,6 +199,14 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
+        connect(
+            m_viewport, &render::Viewport::ready, this,
+            [this] {
+                if (!m_opening && !m_opensWhenShown) {
+                    m_viewport->readIds(QRect(0, 0, 1, 1));
+                }
+            },
+            Qt::QueuedConnection);
         connect(m_viewport, &render::Viewport::deviceChanged, this, &MainWindow::showDevice);
     } else {
         connect(m_view, &viewer::OcctViewWidget::ready, this, [this] {
