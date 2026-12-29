@@ -21,12 +21,16 @@
 #include <QTextBrowser>
 #include <QWindow>
 
+#include <gp_Dir.hxx>
+
 #include <set>
 
 namespace kalve137::uitest {
 namespace {
 
 using HarnessTest = UiTest;
+
+constexpr double kParallelTolerance = 1e-6;
 
 TEST_F(HarnessTest, RendersTheWindowOffScreen)
 {
@@ -54,7 +58,14 @@ TEST_F(HarnessTest, FindsEveryOriginPlane)
     ui->trigger("Create Sketch");
     for (const auto plane : {core::OriginPlane::XY, core::OriginPlane::XZ, core::OriginPlane::YZ}) {
         ui->originPlane(plane);
-        EXPECT_TRUE(ui->view().gridPlane().Direction().IsParallel(core::originPlane(plane).Direction(), 1e-6));
+        const gp_Dir normal = core::originPlane(plane).Direction();
+        if (const render::Viewport* canvas = ui->viewport()) {
+            const camera::Vec3 grid = canvas->grid().settings().plane.normal;
+            EXPECT_TRUE(gp_Dir(grid.x, grid.y, grid.z).IsParallel(normal, kParallelTolerance)) << core::toString(plane);
+        } else {
+            EXPECT_TRUE(ui->view().gridPlane().Direction().IsParallel(normal, kParallelTolerance))
+                << core::toString(plane);
+        }
     }
 }
 

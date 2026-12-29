@@ -216,71 +216,44 @@ set(ui_serial
     ${ui_timed}
     HarnessTest.AboutOpensTheThirdPartyNotices
 )
-set(viewport_tests
-    HarnessTest.RendersTheWindowOffScreen
-    CameraTest.TurningConstrainedOrbitOnLevelsTheView
-    ViewportTest.*
-    ViewCubeTest.*
-    ShadingPairTest.*
-    EdgePairTest.*
-    HighlightPairTest.*
-    GridPairTest.*
-    MarkerPairTest.*
-    ConstraintTest.*
-    DimensionTest.*
-    LineTest.*
-    OffsetTest.*
-    ProjectTest.*
-    ScreenTest.FloorFitsTheWindowAndBothToolbars
-    SelectTest.SketchWindowTakesTheWholeRectangle
-    SelectTest.SketchCrossingTakesWhatItTouches
-    SketchMoveTest.*
-    SlotTest.*
-    ValueNamesTest.*
-    WorkflowTest.*
-    FeatureTest.*
-    RecentValuesTest.*
-    HandlePairTest.*
-    MeasureTest.*
-    PanelPickPairTest.*
-    PreviewPairTest.*
-    ShellCavityTest.*
+set(ui_new_only
+    *PairTest.*
     ExtrudeGhostTest.*
+    ShellCavityTest.*
+    SketchInputTest.ActiveSketchFollowsTheCameraHereAndOnOpenGl
+    SketchInputTest.CubeClickTurnsTheViewAndLeavesTheSketchAlone
+    SketchInputTest.LeavingTheCanvasKeepsAPreviewADragAndADimensionEdit
+    TouchTest.CubeTapFacesTheFacetAndLeavesTheSelection
+    TouchTest.DisabledViewportDropsTouches
+    TouchTest.PivotMarkerGoesWithTheFinger
+    TouchTest.TouchesOnTheNavBarStayWithTheNavBar
+    TrackpadTest.FingersOnATrackpadLeaveTheViewportCamera
+    ValueNamesTest.ADrivenDimensionLabelShowsTheMark
     VertexMarkTest.*
-    ScreenTest.LongSelectionKeepsPanelButtonsInView
-    ScreenTest.HalfScreenWindowStaysWithinTheScreenHeight
-    FilesTest.SavesReopensExportsAndImports
-    FilesTest.ImportSaysHowManyPartsAreSurfacesUntilDismissed
-    FilesTest.OpenSampleOpensAnUntitledCopyOfTheDodecahedron
-    FilesTest.AFileOpenEvent*
-    FilesTest.ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn
-    FindingTest.CaptureWritesEveryNamedFile
-    MenuTest.TimelineSuppressesAndUnsuppresses
-    MenuTest.TimelineFindsTheBodyInTheBrowser
-    MenuTest.TimelineHoverHighlightsTheBody
-    MenuTest.BrowserHidesAndShowsABody
-    MenuTest.BrowserOpensAppearance
-    MenuTest.MovesTheBlockUp
-    MenuTest.PatternsTheBlockAlongX
-    PlanePairTest.*
-    PreferencesTest.ChoosingLightSwitchesLiveAndIsKept
-    PreferencesTest.LightThemeShowsABodyASketchAndADialog
-    SelectTest.FilletWindowTakesEveryVisibleEdgeOfTheBlock
-    SelectTest.IdleWindowHighlightsWhatItSelects
-    SelectTest.FilletCrossingAddsWithoutDroppingEarlierEdges
-    SelectTest.WindowOverThousandsOfFacesStaysFast
-    SketchPairTest.*
-    SketchInputTest.*
-    BadgePairTest.*
-    ProjectPairTest.*
-    TouchTest.*
-    TrackpadTest.*
+    ViewCubeTest.HoverOverTheCubeKeepsTheModelBehindItQuiet
+    ViewCubeTest.LowerTurnArrowFitsUnderTheCubeAtEveryWidth
+    ViewCubeTest.SelectionBehindTheCubeDoesNotShowThroughIt
+    ViewportTest.*
 )
-list(JOIN ui_serial ":" ui_serial_filter)
-list(JOIN viewport_tests ":" viewport_filter)
+set(ui_old_only
+    DimensionTest.LayoutPutsTextAndArrowsWhereTheOldViewDoes
+)
+set(ui_neutral
+    BoxCompareTest.*
+    CameraTest.*TheOldView*
+    DesignLoad.*
+    DesignLoader.*
+    SyncedView.*
+    ViewProjectionTest.*
+)
+set(ui_gaps)
+set(OldView_leaves_out ${ui_neutral} ${ui_new_only} ${ui_serial})
+set(Viewport_leaves_out ${ui_neutral} ${ui_old_only} ${ui_gaps} ${ui_serial})
 set(unscaled_env "QT_ENABLE_HIGHDPI_SCALING=0;QT_FONT_DPI=96")
 set(ui_env "${unscaled_env};QT_SCALE_FACTOR=1")
-set(viewport_env "${ui_env};KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new")
+set(ui_shots "$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots")
+set(OldView_env "${ui_env};KALVE137_VIEW=old;KALVE137_UI_SHOTS=${ui_shots}/old")
+set(Viewport_env "${ui_env};KALVE137_VIEW=new;KALVE137_UI_SHOTS=${ui_shots}/new")
 set(ui_fixture)
 if(WIN32)
     set(file_dialog_copy "${CMAKE_CURRENT_BINARY_DIR}/file-dialog-history.reg")
@@ -293,53 +266,42 @@ if(WIN32)
     set_tests_properties(FileDialogHistory.restore PROPERTIES LABELS ui FIXTURES_CLEANUP file_dialog_history)
     set(ui_fixture FIXTURES_REQUIRED file_dialog_history)
 endif()
+list(JOIN ui_neutral ":" neutral_filter)
 gtest_discover_tests(kalve137_uitests
-    TEST_FILTER -${ui_serial_filter}
+    TEST_FILTER ${neutral_filter}
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 60
     PROPERTIES LABELS ui ENVIRONMENT "${ui_env}" ${ui_fixture}
 )
-gtest_discover_tests(kalve137_uitests
-    TEST_PREFIX Viewport.
-    TEST_FILTER ${viewport_filter}-${ui_serial_filter}
-    DISCOVERY_MODE PRE_TEST
-    DISCOVERY_TIMEOUT 60
-    PROPERTIES LABELS ui ENVIRONMENT "${viewport_env}" ${ui_fixture}
-)
-foreach(test IN LISTS ui_serial)
-    set(names ${test})
-    foreach(pattern IN LISTS viewport_tests)
-        string(REPLACE "." "\\." regex "${pattern}")
-        string(REPLACE "*" ".*" regex "${regex}")
-        if(test MATCHES "^${regex}$")
-            list(APPEND names Viewport.${test})
-            break()
-        endif()
-    endforeach()
-    foreach(name IN LISTS names)
-        add_test(NAME ${name} COMMAND kalve137_uitests --gtest_filter=${test})
-        set_tests_properties(${name} PROPERTIES
+foreach(half OldView Viewport)
+    list(JOIN ${half}_leaves_out ":" left_out)
+    gtest_discover_tests(kalve137_uitests
+        TEST_PREFIX ${half}.
+        TEST_FILTER -${left_out}
+        DISCOVERY_MODE PRE_TEST
+        DISCOVERY_TIMEOUT 60
+        PROPERTIES LABELS ui ENVIRONMENT "${${half}_env}" ${ui_fixture}
+    )
+    foreach(test IN LISTS ui_serial)
+        add_test(NAME ${half}.${test} COMMAND kalve137_uitests --gtest_filter=${test})
+        set_tests_properties(${half}.${test} PROPERTIES
             LABELS ui
+            ENVIRONMENT "${${half}_env}"
             ${ui_fixture}
             RESOURCE_LOCK ui_serial
             SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
         )
-        if(name MATCHES "^Viewport\\.")
-            set_tests_properties(${name} PROPERTIES ENVIRONMENT "${viewport_env}")
-        else()
-            set_tests_properties(${name} PROPERTIES ENVIRONMENT "${ui_env}")
-        endif()
         if(test IN_LIST ui_timed)
-            set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE)
+            set_tests_properties(${half}.${test} PROPERTIES RUN_SERIAL TRUE)
         endif()
     endforeach()
 endforeach()
 foreach(scale 125 150 175)
     math(EXPR whole "${scale} / 100")
     math(EXPR part "${scale} % 100")
-    add_test(NAME ScreenTest.AtScale${scale} COMMAND kalve137_uitests --gtest_filter=ScreenTest.*)
-    set_tests_properties(ScreenTest.AtScale${scale} PROPERTIES
-        ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=${whole}.${part};KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/scale-${scale}"
+    add_test(NAME Viewport.ScreenTest.AtScale${scale} COMMAND kalve137_uitests --gtest_filter=ScreenTest.*)
+    set_tests_properties(Viewport.ScreenTest.AtScale${scale} PROPERTIES
+        ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=${whole}.${part};KALVE137_VIEW=new;KALVE137_UI_SHOTS=${ui_shots}/new-scale-${scale}"
         LABELS ui
         ${ui_fixture}
     )
@@ -347,7 +309,7 @@ endforeach()
 add_test(NAME Viewport.ViewportTest.AtScale150
     COMMAND kalve137_uitests --gtest_filter=ViewportTest.DrawsAndPicksAtTheScaleTheTestSets)
 set_tests_properties(Viewport.ViewportTest.AtScale150 PROPERTIES
-    ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=1.5;KALVE137_VIEW=new;KALVE137_UI_SHOTS=$<TARGET_FILE_DIR:kalve137_uitests>/ui-shots/new-scale-150"
+    ENVIRONMENT "${unscaled_env};QT_SCALE_FACTOR=1.5;KALVE137_VIEW=new;KALVE137_UI_SHOTS=${ui_shots}/new-scale-150"
     LABELS ui
     ${ui_fixture}
 )

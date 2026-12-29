@@ -354,7 +354,11 @@ TEST_F(FilesTest, EveryWayToStartADesignLeavesOriginBehind)
         {"command line",
          [this] {
              ui->window().openDesignWhenShown(sample());
-             ui->window().centralWidget()->update();
+             if (render::Viewport* canvas = ui->viewport()) {
+                 emit canvas->frameSubmitted();
+             } else {
+                 ui->window().centralWidget()->update();
+             }
              EXPECT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
          }},
         {"file open event", [] { requestOpen(sample()); }},
@@ -505,7 +509,7 @@ TEST_F(FilesTest, OpenSampleOpensAnUntitledCopyOfTheDodecahedron)
 TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
 {
     const std::set<std::string> before = enabledActions(ui->window());
-    ui->window().openDesignAt(sample());
+    const std::shared_ptr<HeldOpen> held = openHeld(*ui, sample());
     EXPECT_TRUE(ui->window().isOpening());
     EXPECT_FALSE(ui->window().centralWidget()->isEnabled());
     EXPECT_FALSE(ui->action("Save")->isEnabled());
@@ -521,6 +525,7 @@ TEST_F(FilesTest, OpenRunsBehindTheWindowAndLocksEditingUntilDone)
     EXPECT_FALSE(openCancel(ui->window())->isHidden());
     EXPECT_EQ(ui->statusText(), QStringLiteral("Opening dodecahedron.k137..."));
 
+    held->release = true;
     ASSERT_TRUE(ui->window().waitUntilOpened());
     EXPECT_FALSE(ui->window().isOpening());
     EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
