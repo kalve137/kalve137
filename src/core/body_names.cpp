@@ -6,7 +6,12 @@
 #include "core/naming.h"
 #include "geometry/modeling.h"
 
+#include <TopLoc_Location.hxx>
+#include <gp_Quaternion.hxx>
+
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 namespace kalve137::core {
 
@@ -30,6 +35,32 @@ void followOldNames(Body& body, const TopoDS_Shape& shape, const std::vector<geo
     if (!body.oldNames.empty()) {
         body.oldNames = namesOn(shape, inputs, history, id, Rest::Counted);
     }
+}
+
+std::unordered_map<std::string_view, int> facesPerName(const geometry::FaceNames& names)
+{
+    std::unordered_map<std::string_view, int> faces;
+    names.forEach([&](const std::string& name) { ++faces[name]; });
+    return faces;
+}
+
+void takeNames(Body& body, geometry::FaceNames names)
+{
+    if (body.turns > 0) {
+        const std::unordered_map<std::string_view, int> before = facesPerName(body.faceNames);
+        for (const auto& [name, faces] : facesPerName(names)) {
+            const auto known = before.find(name);
+            const int had = known == before.end() ? 0 : known->second;
+            if (faces <= had) {
+                continue;
+            }
+            NameTurns& turns = body.nameTurns[std::string(name)];
+            turns.changed = body.turns;
+            turns.made = had == 0 ? body.turns : turns.made;
+            turns.split = had < 2 ? body.turns : turns.split;
+        }
+    }
+    body.faceNames = std::move(names);
 }
 
 } // namespace
@@ -63,8 +94,30 @@ void reshape(Body& body, const TopoDS_Shape& shape, const BRepTools_History& his
     }
     followColors(body, shape, history);
     followOldNames(body, shape, oldInputs, history, id);
-    body.faceNames = namesOn(shape, inputs, history, id, Rest::Alike);
+    takeNames(body, namesOn(shape, inputs, history, id, Rest::Alike));
     body.shape = shape;
+}
+
+void turnBody(Body& body, const gp_Trsf& placement)
+{
+    body.shape = body.shape.Moved(TopLoc_Location(placement));
+    body.turn = placement.GetRotation() * body.turn;
+    ++body.turns;
+}
+
+Body copyOf(const Body& body, BodyKey key)
+{
+    Body copy = body;
+    const std::string mark = copyMark(key);
+    copy.id = key.feature;
+    copy.part = key.part;
+    copy.faceNames = body.faceNames.marked(mark);
+    copy.nameTurns.clear();
+    for (const auto& [name, turns] : body.nameTurns) {
+        copy.nameTurns.emplace(name + mark, turns);
+    }
+    copy.joined.clear();
+    return copy;
 }
 
 void patternBody(Body& body, const std::vector<gp_Trsf>& placements, FeatureId id)
@@ -85,7 +138,7 @@ void patternBody(Body& body, const std::vector<gp_Trsf>& placements, FeatureId i
     geometry::FaceNames names = namesOn(shape, inputs, steps.joined, id, Rest::Alike);
     followColors(body, shape, history);
     followOldNames(body, shape, {{body.shape, &body.oldNames}}, history, id);
-    body.faceNames = std::move(names);
+    takeNames(body, std::move(names));
     body.shape = shape;
 }
 

@@ -685,10 +685,10 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Fac
             return prism.Shape();
         }));
     }
+    const TopoDS_Shape tool = fuseAll(prisms, &moved);
     if (history != nullptr) {
         history->Merge(moved);
     }
-    const TopoDS_Shape tool = fuseAll(prisms);
     if (distance > 0.0) {
         return fuse(shape, tool, history);
     }

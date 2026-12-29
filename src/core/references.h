@@ -99,8 +99,11 @@ std::optional<int> faceIndexOf(const TopoDS_Shape& shape, const TopoDS_Face& fac
 std::optional<FaceHit> resolveFace(const std::vector<Body>& bodies, const TopoRef& ref, FaceLookup* lookup = nullptr);
 std::optional<FaceHit> resolveFace(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup = nullptr,
                                    TopoRef* now = nullptr);
+std::vector<FaceHit> resolveFaces(ShapeAncestors& shapes, const TopoRef& ref, FaceLookup* lookup = nullptr,
+                                  TopoRef* now = nullptr);
 std::optional<EdgeHit> resolveEdge(const std::vector<Body>& bodies, const TopoRef& ref);
 std::optional<EdgeHit> resolveEdge(ShapeAncestors& shapes, const TopoRef& ref, TopoRef* now = nullptr);
+std::vector<EdgeHit> resolveEdges(ShapeAncestors& shapes, const TopoRef& ref, TopoRef* now = nullptr);
 std::optional<VertexHit> resolveVertex(const std::vector<Body>& bodies, const TopoRef& ref);
 std::optional<VertexHit> resolveVertex(ShapeAncestors& shapes, const TopoRef& ref, TopoRef* now = nullptr);
 std::optional<gp_Ax1> holeAxis(const TopoDS_Face& face, const gp_Pnt& point);

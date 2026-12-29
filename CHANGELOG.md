@@ -122,6 +122,10 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Measure shows distance between parallel faces that aren't opposite each other instead of diagonal
 - Measure closes when design changes, so it never shows an old number
 - Cut, join or intersect that fails on one body shows error with name of that body instead of skipping it
+- Features keep every piece when cut before them splits their edge or face, in Fillet, Chamfer, Shell, Press Pull and Appearance
+- Symmetric extrude has no Flip and typed minus keeps features on its caps
+- Cut, join or intersect that reaches body that is no closed solid leaves it as it is, says so and changes other bodies
+- Features stay on walls and edges of cut or hole when its body is joined with another one
 
 ## [0.1.0] - 2026-11-11
 

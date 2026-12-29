@@ -161,12 +161,17 @@ TopoDS_Shape skinAt(const gp_Pnt& corner, double dx, double dy, double dz)
     return TopExp_Explorer(boxAt(corner, dx, dy, dz), TopAbs_SHELL).Current();
 }
 
-TopoDS_Shape openBox()
+enum class FirstFace { Missing, InsideOut };
+
+TopoDS_Shape boxWithFirstFace(FirstFace first)
 {
     BRep_Builder builder;
     TopoDS_Shell shell;
     builder.MakeShell(shell);
     TopExp_Explorer face(geometry::makeBox(10.0, 10.0, 10.0), TopAbs_FACE);
+    if (first == FirstFace::InsideOut) {
+        builder.Add(shell, face.Current().Reversed());
+    }
     for (face.Next(); face.More(); face.Next()) {
         builder.Add(shell, face.Current());
     }
@@ -402,7 +407,8 @@ TEST(Recompute, ACutStillErasesABodyItRemoves)
 
 TEST(Recompute, AToolThatFailsOnOneBodyFailsTheFeature)
 {
-    const std::vector<geometry::StepPart> parts{{"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}, {"Open", openBox()}};
+    const std::vector<geometry::StepPart> parts{{"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)},
+                                                {"Broken", boxWithFirstFace(FirstFace::InsideOut)}};
     const auto run = [&](Operation op) {
         Document doc;
         doc.add(ImportFeature{"parts.step", parts});
@@ -418,15 +424,74 @@ TEST(Recompute, AToolThatFailsOnOneBodyFailsTheFeature)
         }
         return model.status.at(tool).message;
     };
-    EXPECT_EQ(run(Operation::Cut), "Open: Not a closed solid");
-    EXPECT_EQ(run(Operation::Intersect), "Open: Not a closed solid");
-    EXPECT_EQ(run(Operation::Join), "Open: Join failed");
+    EXPECT_EQ(run(Operation::Cut), "Broken: Could not check for overlap");
+    EXPECT_EQ(run(Operation::Intersect), "Broken: Could not check for overlap");
+    EXPECT_EQ(run(Operation::Join), "Broken: Join failed");
+}
+
+TEST(Recompute, HolesAroundAnOpenBodyStillCutTheOthers)
+{
+    const TopoDS_Shape open = boxWithFirstFace(FirstFace::Missing);
+    for (const Operation op : {Operation::Cut, Operation::Intersect}) {
+        SCOPED_TRACE(toString(op));
+        Document doc;
+        doc.add(ImportFeature{"parts.step", {{"Open", open}, {"Plate", boxAt({-20, -20, -10}, 50.0, 50.0, 5.0)}}});
+        SketchFeature data;
+        data.plane = gp_Ax3(gp_Pnt(0, 0, -12), gp::DZ(), gp::DX());
+        ExtrudeFeature holes;
+        for (const double x : {-15.0, 25.0}) {
+            for (const double y : {-15.0, 25.0}) {
+                data.sketch.addCircle(data.sketch.addPoint({x, y}), 2.0);
+                holes.profiles.seeds.add({{x, y}});
+            }
+        }
+        holes.profiles.sketch = doc.add(std::move(data));
+        holes.distance = 24.0;
+        holes.operation = op;
+        const FeatureId tool = doc.add(std::move(holes));
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Warning);
+        EXPECT_EQ(model.status.at(tool).message, "Open is not a closed solid, so this feature leaves it as it is");
+        ASSERT_EQ(model.bodies.size(), 2U);
+        EXPECT_TRUE(model.bodies[0].shape.IsSame(open));
+        const double pins = 4.0 * std::numbers::pi * 4.0 * 5.0;
+        EXPECT_NEAR(geometry::volume(model.bodies[1].shape), op == Operation::Cut ? 50.0 * 50.0 * 5.0 - pins : pins,
+                    1e-3);
+    }
+}
+
+TEST(Recompute, AJoinLeavesAnOpenBodyAlone)
+{
+    const TopoDS_Shape open = boxWithFirstFace(FirstFace::Missing);
+    const auto run = [&](const std::vector<geometry::StepPart>& parts, const std::string& message) {
+        Document doc;
+        doc.add(ImportFeature{"parts.step", parts});
+        SketchFeature data;
+        data.sketch.addCircle(data.sketch.addPoint({15, 5}), 8.0);
+        const FeatureId tool = addExtrude(doc, doc.add(std::move(data)), {15, 5}, 5.0, Operation::Join);
+        Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Warning);
+        EXPECT_EQ(model.status.at(tool).message, message);
+        EXPECT_TRUE(model.bodies.at(0).shape.IsSame(open));
+        return model;
+    };
+    const std::string one = "Open is not a closed solid, so this feature leaves it as it is";
+    const TopoDS_Shape whole = boxAt({20, 0, 0}, 20.0, 20.0, 10.0);
+    const Model joined = run({{"Open", open}, {"Whole", whole}}, one);
+    ASSERT_EQ(joined.bodies.size(), 2U);
+    EXPECT_GT(geometry::volume(joined.bodies[1].shape), 4000.0);
+    const Model apart = run({{"Open", open}, {"Open too", open}, {"Far", boxAt({90, 0, 0}, 5.0, 5.0, 5.0)}},
+                            "Open and 1 more are not closed solids, so this feature leaves them as they are");
+    ASSERT_EQ(apart.bodies.size(), 4U);
+    EXPECT_NEAR(geometry::volume(apart.bodies[3].shape), std::numbers::pi * 64.0 * 5.0, 1e-3);
 }
 
 TEST(Recompute, ACutIgnoresAnOpenBodyItDoesNotReach)
 {
     Document doc;
-    doc.add(ImportFeature{"parts.step", {{"Open", openBox()}, {"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}}});
+    doc.add(ImportFeature{
+        "parts.step",
+        {{"Open", boxWithFirstFace(FirstFace::Missing)}, {"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}}});
     SketchFeature data;
     data.sketch.addCircle(data.sketch.addPoint({30, 10}), 5.0);
     const FeatureId sketch = doc.add(std::move(data));

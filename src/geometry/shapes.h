@@ -15,6 +15,7 @@ namespace kalve137::geometry {
 TopoDS_Shape makeBox(double dx, double dy, double dz);
 TopoDS_Shape makeCylinder(const gp_Pnt& baseCenter, double radius, double height);
 TopoDS_Shape cut(const TopoDS_Shape& base, const TopoDS_Shape& tool, BRepTools_History* history = nullptr);
+bool everySolidIsClosed(const TopoDS_Shape& shape);
 double volume(const TopoDS_Shape& shape);
 double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b);
 double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b);
