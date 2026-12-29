@@ -157,19 +157,20 @@ jobs:
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: python scripts/ci-test-report.py "Windows tests without a window" build/windows-release/test-results.xml
 
-      - name: Test full checks
+      - name: Test both views with full checks
         id: full-checks
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           KALVE137_FULL_CHECKS: 1
+          KALVE137_TIME_BUDGET_SCALE: 2
         run: |
           . ./scripts/dev-shell.ps1
-          ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS -L ui -R "HitsThroughTheCameraMatchTheView|EdgesMatchTheOldViewInNumbers|PlanePicksLandOnThePlane|HidesTheGridFromAboveAndBelow|HidesTheGridFromBelow" --timeout 900 --output-junit full-checks.xml
+          ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS -L ui --timeout 900 --output-junit full-checks.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Summarize full checks
+      - name: Summarize both views with full checks
         if: ${{ !cancelled() && steps.full-checks.outcome != 'skipped' }}
-        run: python scripts/ci-test-report.py "Windows full checks" build/windows-release/full-checks.xml
+        run: python scripts/ci-test-report.py "Windows tests on both views with full checks" build/windows-release/full-checks.xml
 
       - name: Package
         timeout-minutes: 10
@@ -415,8 +416,6 @@ jobs:
 
       - name: Package
         timeout-minutes: 10
-        env:
-          KALVE137_VIEW: new
         run: python3 scripts/ci-no-cmake-warnings.py bash scripts/package-macos.sh --skip-build
 
       - name: Upload package

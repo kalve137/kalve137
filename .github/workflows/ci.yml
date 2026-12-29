@@ -160,7 +160,7 @@ jobs:
         timeout-minutes: 40
         run: |
           . ./scripts/dev-shell.ps1
-          ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS --timeout 180 --output-junit test-results.xml
+          ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS -E "^OldView\." --timeout 180 --output-junit test-results.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Summarize tests
