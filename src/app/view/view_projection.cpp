@@ -12,19 +12,19 @@
 
 namespace kalve137::app {
 
-ViewProjection::ViewProjection(viewer::OcctViewWidget& view, render::Viewport* viewport, QObject* parent)
+ViewProjection::ViewProjection(viewer::OcctViewWidget* view, render::Viewport* viewport, QObject* parent)
     : QObject(parent), m_view(view), m_viewport(viewport), m_cameraInput(viewport != nullptr)
 {
     if (viewport != nullptr) {
         connect(viewport, &render::Viewport::cameraChanged, this, &ViewProjection::changed);
     } else {
-        connect(&view, &viewer::OcctViewWidget::rendered, this, &ViewProjection::changed);
+        connect(view, &viewer::OcctViewWidget::rendered, this, &ViewProjection::changed);
     }
 }
 
 QWidget* ViewProjection::canvas() const
 {
-    return m_viewport != nullptr ? static_cast<QWidget*>(m_viewport) : &m_view;
+    return m_viewport != nullptr ? static_cast<QWidget*>(m_viewport) : m_view;
 }
 
 std::optional<ViewProjection::Projection> ViewProjection::projection() const
@@ -36,11 +36,11 @@ std::optional<ViewProjection::Projection> ViewProjection::projection() const
         }
         return Projection{m_viewport->camera(), viewport};
     }
-    const std::optional<camera::Viewport> viewport = m_view.viewport();
+    const std::optional<camera::Viewport> viewport = m_view->viewport();
     if (!viewport) {
         return std::nullopt;
     }
-    const camera::Camera camera = m_view.currentCamera();
+    const camera::Camera camera = m_view->currentCamera();
     if (!camera.isUsable()) {
         return std::nullopt;
     }
@@ -50,7 +50,7 @@ std::optional<ViewProjection::Projection> ViewProjection::projection() const
 double ViewProjection::worldPerPixel() const
 {
     if (!m_cameraInput) {
-        return m_view.worldPerPixel();
+        return m_view->worldPerPixel();
     }
     const std::optional<Projection> shown = projection();
     const double wpp = shown ? shown->camera.worldPerPixel(shown->viewport) : 0.0;
@@ -60,7 +60,7 @@ double ViewProjection::worldPerPixel() const
 QPointF ViewProjection::toScreen(const gp_Pnt& point) const
 {
     if (!m_cameraInput) {
-        return m_view.toScreen(point);
+        return m_view->toScreen(point);
     }
     const std::optional<Projection> shown = projection();
     if (!shown) {

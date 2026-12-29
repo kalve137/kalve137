@@ -452,7 +452,7 @@ void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
         connections->clear();
         QTimer::singleShot(0, this, [this, path] { openDesignAt(path); });
     };
-    if (m_viewport != nullptr) {
+    if (centralWidget() == m_viewport) {
         connections->push_back(connect(m_viewport, &QRhiWidget::frameSubmitted, this, [open] { open(true); }));
         connections->push_back(connect(m_viewport, &render::Viewport::ready, this, [open] { open(false); }));
         connections->push_back(connect(m_viewport, &QRhiWidget::renderFailed, this, [open] { open(false); }));

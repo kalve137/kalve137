@@ -415,6 +415,8 @@ jobs:
 
       - name: Package
         timeout-minutes: 10
+        env:
+          KALVE137_VIEW: new
         run: python3 scripts/ci-no-cmake-warnings.py bash scripts/package-macos.sh --skip-build
 
       - name: Upload package

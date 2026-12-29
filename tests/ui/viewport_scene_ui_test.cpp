@@ -7,6 +7,7 @@
 #include "../render/test_meshes.h"
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
+#include "app/shell/startup_options.h"
 #include "app/view/camera_commands.h"
 #include "app/view/viewport_navigation.h"
 #include "app/view/viewport_picker.h"
@@ -26,10 +27,9 @@
 #include "snapshot/sketch.h"
 #include "viewer/occt_view_widget.h"
 
+#include <QApplication>
 #include <QImage>
 
-#include <AIS_InteractiveContext.hxx>
-#include <AIS_InteractiveObject.hxx>
 #include <TopLoc_Location.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -202,16 +203,19 @@ TEST_F(ViewportTest, AChangeShowsInTheNextFrame)
     ui->save("staleness");
 }
 
-TEST_F(ViewportTest, TheHiddenViewHoldsNoSceneObjects)
+TEST_F(ViewportTest, ANormalStartBuildsNoOldView)
 {
-    if (ui->viewport() == nullptr) {
-        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
-    }
+    app::StartupOptions options = app::startupFromEnvironment();
+    options.view = app::ViewKind::New;
+    ui.reset();
+    ui = std::make_unique<UiDriver>(options);
     const auto expectNone = [this](const char* step) {
-        NCollection_List<Handle(AIS_InteractiveObject)> shown;
-        ui->window().oldView()->aisContext()->DisplayedObjects(shown);
-        EXPECT_EQ(shown.Size(), 0) << step;
+        EXPECT_EQ(ui->window().oldView(), nullptr) << step;
+        EXPECT_TRUE(std::ranges::none_of(QApplication::allWidgets(), [](const QWidget* widget) {
+            return qobject_cast<const viewer::OcctViewWidget*>(widget) != nullptr;
+        })) << step;
     };
+    expectNone("started");
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
     ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
@@ -228,14 +232,25 @@ TEST_F(ViewportTest, TheHiddenViewHoldsNoSceneObjects)
     ui->click(gp_Pnt(20.0, 10.0, 0.0));
     expectNone("sketching");
     ui->trigger("Finish Sketch");
-    ui->session().setVisible(ui->document().features().front().id, true);
-    expectNone("sketch shown");
     ui->trigger("Extrude");
     ui->fill("Distance", "15", false);
     expectNone("extrude preview");
     ui->pressButton("OK");
     ASSERT_EQ(ui->session().model().bodies.size(), 1U);
     expectNone("extruded");
+
+    homeView(*ui);
+    ui->trigger("Measure");
+    ui->click(gp_Pnt(5.0, 3.0, 15.0));
+    EXPECT_EQ(ui->window().findChild<app::ViewportPicker*>()->panelItems().selected.size(), 1U)
+        << "measured face shows";
+    expectNone("measuring");
+    ui->pressButton("Close");
+
+    const SchemeReset reset;
+    app::theme::setScheme(app::theme::Scheme::Light);
+    ui->settle();
+    expectNone("theme changed");
 }
 
 TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)

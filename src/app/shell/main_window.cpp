@@ -93,24 +93,23 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_autosave = new Autosave(*m_session, this);
 
     if (options.view == ViewKind::New) {
-        m_hiddenView = std::make_unique<viewer::OcctViewWidget>();
-        m_view = m_hiddenView.get();
         const render::GraphicsApi api = options.graphicsApi.value_or(render::platformGraphicsApi());
         if (const render::StartProblem problem = render::checkStart(api); problem == render::StartProblem::None) {
             m_viewport = new render::Viewport(api, this);
-            m_viewport->setTextFamily(fonts::families().qt);
             setCentralWidget(m_viewport);
         } else {
+            m_unshownViewport = std::make_unique<render::Viewport>(api);
+            m_viewport = m_unshownViewport.get();
             setCentralWidget(render::makeFailureNotice(api, problem, this));
         }
+        m_viewport->setTextFamily(fonts::families().qt);
     } else {
         m_view = new viewer::OcctViewWidget(this);
         setCentralWidget(m_view);
     }
     applyViewportTheme();
 
-    m_scene =
-        std::make_unique<Scene>(m_hiddenView == nullptr ? m_view : nullptr, m_session->snapshots(), m_session->rays());
+    m_scene = std::make_unique<Scene>(m_view, m_session->snapshots(), m_session->rays());
     m_picks = m_scene.get();
     if (m_viewport != nullptr) {
         m_viewportPicker = new ViewportPicker(*m_viewport, *m_session, *m_scene, m_session->rays(), this);
@@ -122,9 +121,9 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         });
         connect(m_scene.get(), &Scene::pickModeChanged, this, &MainWindow::showPickModeOpacity);
     }
-    m_viewProjection = new ViewProjection(*m_view, m_viewport, this);
+    m_viewProjection = new ViewProjection(m_view, m_viewport, this);
     m_sketchEditor = new SketchEditor(*m_session, *m_scene, *m_viewProjection, this);
-    m_cameraCommands = new CameraCommands(*m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);
+    m_cameraCommands = new CameraCommands(m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);
 
     createActions();
     createDocks();
@@ -214,6 +213,15 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
+        connect(m_view, &viewer::OcctViewWidget::menuRequested, this, &MainWindow::showMarkingMenu);
+        connect(
+            m_view, &viewer::OcctViewWidget::frameFailed, this,
+            [this](bool redrawStopped) {
+                statusBar()->showMessage(redrawStopped ? tr("The view could not be drawn, move the mouse to retry")
+                                                       : tr("The view hit a drawing error and was reset"),
+                                         kMessageTimeoutMs);
+            },
+            Qt::QueuedConnection);
     }
     connect(m_cameraCommands, &CameraCommands::menuRequested, this, &MainWindow::showMarkingMenu);
     if (m_viewportPicker != nullptr) {
@@ -225,15 +233,6 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     }
     connect(m_picks, &PickSource::selectionChanged, this, &MainWindow::onViewSelection);
     connect(m_picks, &PickSource::hoverChanged, this, &MainWindow::onViewHover);
-    connect(m_view, &viewer::OcctViewWidget::menuRequested, this, &MainWindow::showMarkingMenu);
-    connect(
-        m_view, &viewer::OcctViewWidget::frameFailed, this,
-        [this](bool redrawStopped) {
-            statusBar()->showMessage(redrawStopped ? tr("The view could not be drawn, move the mouse to retry")
-                                                   : tr("The view hit a drawing error and was reset"),
-                                     kMessageTimeoutMs);
-        },
-        Qt::QueuedConnection);
 
     connect(m_sketchEditor, &SketchEditor::toolChanged, this, [this] {
         if (auto it = m_toolActions.find(m_sketchEditor->tool()); it != m_toolActions.end()) {
@@ -270,7 +269,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             [this](const QString& text) { statusBar()->showMessage(text, kMessageTimeoutMs); });
     connect(theme::notifier(), &theme::Notifier::changed, this, [this] {
         applyViewportTheme();
-        if (m_view->isReady()) {
+        if (m_view != nullptr && m_view->isReady()) {
             m_scene->restyle();
         }
     });

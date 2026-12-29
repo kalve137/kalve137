@@ -33,12 +33,12 @@ public:
         camera::Viewport viewport;
     };
 
-    ViewProjection(viewer::OcctViewWidget& view, render::Viewport* viewport, QObject* parent = nullptr);
+    ViewProjection(viewer::OcctViewWidget* view, render::Viewport* viewport, QObject* parent = nullptr);
 
-    viewer::OcctViewWidget& view() const { return m_view; }
+    viewer::OcctViewWidget* view() const { return m_view; }
     render::Viewport* viewport() const { return m_viewport; }
     QWidget* canvas() const;
-    void setCameraInput(bool camera) { m_cameraInput = camera; }
+    void setCameraInput(bool camera) { m_cameraInput = camera || m_view == nullptr; }
     bool hasCameraInput() const { return m_cameraInput; }
 
     std::optional<Projection> projection() const;
@@ -49,7 +49,7 @@ signals:
     void changed();
 
 private:
-    viewer::OcctViewWidget& m_view;
+    viewer::OcctViewWidget* m_view;
     render::Viewport* m_viewport;
     bool m_cameraInput;
 };

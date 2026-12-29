@@ -7,10 +7,12 @@
 
 namespace kalve137::app {
 
+struct StartupOptions;
+
 inline constexpr const char* kSmokeFlag = "--smoke";
 inline constexpr const char* kSmokeOrganization = "Kalve 137 Smoke";
 
 void prepareSmoke();
-int runSmoke(const std::filesystem::path& design, const std::filesystem::path& out);
+int runSmoke(const StartupOptions& options, const std::filesystem::path& design, const std::filesystem::path& out);
 
 } // namespace kalve137::app

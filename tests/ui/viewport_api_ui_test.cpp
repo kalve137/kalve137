@@ -8,6 +8,7 @@
 #include "app/session/design_session.h"
 #include "app/session/step_import.h"
 #include "app/shell/main_window.h"
+#include "app/sketch/sketch_editor.h"
 #include "app/theme/theme.h"
 #include "app/view/pick_source.h"
 #include "app/view/scene.h"
@@ -20,12 +21,16 @@
 
 #include <QAction>
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QFileOpenEvent>
 #include <QImage>
 #include <QLabel>
 #include <QMenuBar>
 #include <QStatusBar>
+#include <QSurface>
 #include <QTest>
 #include <QToolButton>
+#include <QWindow>
 #include <QtLogging>
 
 #include <filesystem>
@@ -124,7 +129,11 @@ TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageAndStillOpensAndSaves)
     window.resize(kWindowSize);
     window.show();
     QTest::qWait(kSettleMs);
-    EXPECT_EQ(window.viewport(), nullptr);
+    EXPECT_EQ(window.oldView(), nullptr);
+    ASSERT_NE(window.viewport(), nullptr);
+    EXPECT_FALSE(window.viewport()->isReady());
+    EXPECT_FALSE(window.viewport()->isVisible());
+    EXPECT_EQ(window.windowHandle()->surfaceType(), QSurface::RasterSurface) << "the notice needs no graphics device";
     const QList<QLabel*> messages = window.findChildren<QLabel*>(QStringLiteral("viewFailure"));
     ASSERT_EQ(messages.size(), 1);
     EXPECT_TRUE(messages.front()->isVisible());
@@ -176,6 +185,52 @@ TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageAndStillOpensAndSaves)
     EXPECT_FALSE(session->isDirty());
     core::ShapeStore shapes;
     EXPECT_TRUE(core::loadDesign(design, shapes).visibility().origin) << "saved file holds the change";
+
+    const auto* editor = window.findChild<app::SketchEditor*>();
+    ASSERT_NE(editor, nullptr);
+    window.beginSketch(session->document().features().front().id);
+    ASSERT_TRUE(editor->isActive());
+    trigger("Rectangle");
+    trigger("Fit All");
+    trigger("Esc");
+    trigger("Finish Sketch");
+    EXPECT_FALSE(editor->isActive());
+    trigger("Extrude");
+    trigger("Esc");
+    trigger("Measure");
+    EXPECT_EQ(window.scene()->pickMode(), app::PickMode::Measure);
+    expectNoPicks("measuring");
+    trigger("Esc");
+    EXPECT_EQ(window.scene()->pickMode(), app::PickMode::None);
+    const SchemeReset reset;
+    app::theme::setScheme(app::theme::Scheme::Light);
+    QTest::qWait(kSettleMs);
+    EXPECT_FALSE(window.viewport()->isReady());
+    EXPECT_FALSE(session->isDirty());
+    EXPECT_TRUE(window.close());
+}
+
+TEST_F(ViewportTest, ADesignGivenAtLaunchOpensAtOnceWithoutAGraphicsDevice)
+{
+    allowProblem("graphics device");
+    const std::filesystem::path sample =
+        std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137";
+    for (const bool fromEvent : {false, true}) {
+        SCOPED_TRACE(fromEvent ? "file open event" : "command line");
+        app::MainWindow window({.view = app::ViewKind::New, .graphicsApi = kUnavailableApi});
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        if (fromEvent) {
+            QFileOpenEvent event(QString::fromStdU16String(sample.u16string()));
+            QCoreApplication::sendEvent(qApp, &event);
+        } else {
+            window.openDesignWhenShown(sample);
+        }
+        QCoreApplication::processEvents();
+        EXPECT_TRUE(window.isOpening()) << "waits for a frame that never comes";
+        ASSERT_TRUE(window.waitUntilOpened());
+        EXPECT_FALSE(window.findChild<app::DesignSession*>()->model().bodies.empty());
+    }
 }
 
 TEST_F(ViewportTest, AnOpenGlBelowThreePointTwoShowsTheRequirementOnce)
@@ -194,7 +249,7 @@ TEST_F(ViewportTest, AnOpenGlBelowThreePointTwoShowsTheRequirementOnce)
     ASSERT_EQ(messages.size(), 1);
     EXPECT_EQ(messages.front(), notice);
     EXPECT_TRUE(notice->text().contains(QStringLiteral("OpenGL 3.2 or OpenGL ES 3.0"))) << notice->text().toStdString();
-    EXPECT_TRUE(notice->text().contains(QStringLiteral("--view new")));
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("--view old")));
 }
 
 TEST_F(ViewportTest, ASoftwareRendererDrawsABodyAndSaysSoUntilDismissed)
@@ -291,7 +346,7 @@ TEST_F(ViewportTest, AGraphicsCardThatFailsToStartLeavesTheSoftwareRenderer)
     const FirstAdapterMissing missing;
     missing.breakNext();
     app::MainWindow window({.view = app::ViewKind::New, .graphicsApi = render::GraphicsApi::Direct3D11});
-    ASSERT_NE(window.viewport(), nullptr) << "The start check gave up without trying software";
+    ASSERT_EQ(window.centralWidget(), window.viewport()) << "The start check gave up without trying software";
     EXPECT_EQ(FirstAdapterMissing::g_failures, 1);
     missing.breakNext();
     window.setAttribute(Qt::WA_DontShowOnScreen);

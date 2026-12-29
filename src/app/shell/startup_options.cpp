@@ -13,16 +13,20 @@ namespace {
 
 std::optional<ViewKind> viewNamed(const QString& name)
 {
-    if (name == QLatin1String("old")) {
-        return ViewKind::Old;
-    }
-    if (name == QLatin1String("new")) {
-        return ViewKind::New;
+    for (const ViewKind view : {ViewKind::Old, ViewKind::New}) {
+        if (name == viewName(view)) {
+            return view;
+        }
     }
     return std::nullopt;
 }
 
 } // namespace
+
+QString viewName(ViewKind view)
+{
+    return view == ViewKind::New ? QStringLiteral("new") : QStringLiteral("old");
+}
 
 ParsedStartup parseStartup(QStringList arguments, const QString& viewVariable)
 {

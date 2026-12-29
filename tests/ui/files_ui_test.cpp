@@ -161,10 +161,10 @@ void requestOpen(const std::filesystem::path& design)
     QCoreApplication::sendEvent(qApp, &event);
 }
 
-std::size_t displayedObjects(app::MainWindow& window)
+std::size_t displayedObjects(viewer::OcctViewWidget& view)
 {
     NCollection_List<Handle(AIS_InteractiveObject)> shown;
-    window.oldView()->aisContext()->DisplayedObjects(shown);
+    view.aisContext()->DisplayedObjects(shown);
     return static_cast<std::size_t>(shown.Size());
 }
 
@@ -195,17 +195,18 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
     EXPECT_FALSE(ui->session().isOriginVisible());
 
     std::optional<std::size_t> firstDisplayed;
-    QObject::connect(ui->window().oldView(), &viewer::OcctViewWidget::rendered, &ui->window(), [&] {
-        if (!firstDisplayed && !ui->document().features().empty()) {
-            firstDisplayed = displayedObjects(ui->window());
-        }
-    });
     std::optional<std::pair<std::size_t, std::size_t>> firstBodies;
     if (render::Viewport* canvas = ui->viewport()) {
         QObject::connect(canvas, &render::Viewport::sceneChanged, &ui->window(), [&, canvas] {
             const snapshot::Scene& scene = canvas->scene();
             if (!firstBodies && scene.bodies.size() + scene.hidden.size() > 0) {
                 firstBodies = {scene.bodies.size(), scene.hidden.size()};
+            }
+        });
+    } else {
+        QObject::connect(&ui->view(), &viewer::OcctViewWidget::rendered, &ui->window(), [&] {
+            if (!firstDisplayed && !ui->document().features().empty()) {
+                firstDisplayed = displayedObjects(ui->view());
             }
         });
     }
@@ -219,7 +220,7 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
         EXPECT_EQ(firstBodies, std::pair(std::size_t{0}, std::size_t{1}))
             << "bodies shown and hidden in first scene with bodies";
     } else {
-        EXPECT_EQ(firstDisplayed, displayedObjects(ui->window())) << "first frame shows what stays";
+        EXPECT_EQ(firstDisplayed, displayedObjects(ui->view())) << "first frame shows what stays";
     }
     ASSERT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);

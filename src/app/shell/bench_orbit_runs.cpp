@@ -182,7 +182,7 @@ bool showForBench(MainWindow& window, bool useViewport, QSize requested)
     } else {
         window.show();
     }
-    if (useViewport && window.viewport() == nullptr) {
+    if (useViewport && window.centralWidget() != window.viewport()) {
         K137_ERROR(App, "Bench view did not start");
         return false;
     }

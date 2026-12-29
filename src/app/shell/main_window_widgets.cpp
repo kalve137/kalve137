@@ -771,7 +771,7 @@ void MainWindow::refreshVisibility(const std::vector<core::BodyKey>& keys, bool 
 
 bool MainWindow::event(QEvent* event)
 {
-    if (event->type() == QEvent::DevicePixelRatioChange && m_view->isReady()) {
+    if (event->type() == QEvent::DevicePixelRatioChange && m_view != nullptr && m_view->isReady()) {
         refreshScene();
     }
     if (event->type() == QEvent::DevicePixelRatioChange && m_viewport != nullptr) {
@@ -849,6 +849,10 @@ void MainWindow::lookAtSketch()
 
 void MainWindow::applyViewportTheme()
 {
+    if (m_viewport != nullptr) {
+        applyViewportStyle();
+        return;
+    }
     const theme::Palette& colors = theme::palette();
     const auto occt = [](const QColor& color) { return OcctQtTools::qtColorToOcct(color); };
     m_view->setBackgroundColor(colors.viewport.canvas);
@@ -876,7 +880,6 @@ void MainWindow::applyViewportTheme()
         .axisZ = colors.viewport.axisZ,
         .labelFont = fonts::families().occtMedium,
     });
-    applyViewportStyle();
 }
 
 void MainWindow::applyViewportStyle()
@@ -929,9 +932,6 @@ void MainWindow::showGrid(const render::GridSettings& grid, bool labels)
     const bool labeled = std::exchange(m_gridLabels, labels);
     if (m_viewport != nullptr) {
         m_viewport->setGrid(m_grid);
-        return;
-    }
-    if (m_hiddenView != nullptr) {
         return;
     }
     m_view->setGridVisible(m_grid.visible);

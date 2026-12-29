@@ -49,7 +49,7 @@ namespace kalve137::app {
 using namespace sketch_editor_detail;
 
 SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProjection& projection, QObject* parent)
-    : QObject(parent), m_session(session), m_scene(scene), m_projection(projection), m_view(&projection.view()),
+    : QObject(parent), m_session(session), m_scene(scene), m_projection(projection), m_view(projection.view()),
       m_viewport(projection.viewport())
 {
     viewer::OcctViewWidget* view = m_view;

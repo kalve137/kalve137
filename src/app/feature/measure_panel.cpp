@@ -80,7 +80,7 @@ QString nameOf(const Pick& pick)
 } // namespace
 
 MeasurePanel::MeasurePanel(Scene& scene, PickSource& picks, const ViewProjection& projection, QWidget* parent)
-    : QWidget(parent), m_scene(scene), m_source(picks), m_projection(projection), m_view(&projection.view())
+    : QWidget(parent), m_scene(scene), m_source(picks), m_projection(projection), m_view(projection.view())
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(theme::kPanelMargins);
@@ -132,7 +132,6 @@ void MeasurePanel::stop()
     clearOverlay();
     showPicks(std::nullopt);
     m_scene.setPickMode(PickMode::None);
-    m_view->redraw();
     emit activeChanged(false);
 }
 
@@ -166,7 +165,6 @@ void MeasurePanel::refresh()
         showPicks(std::nullopt);
         m_selection->setText(tr("Click a face, edge or vertex. Click a second one to measure between them."));
         m_results->clear();
-        m_view->redraw();
         return;
     }
 
@@ -213,7 +211,6 @@ void MeasurePanel::refresh()
     }
     showPicks(span);
     m_results->setText(QStringLiteral("<table>%1</table>").arg(table));
-    m_view->redraw();
 }
 
 void MeasurePanel::showPicks(const Span& span)
@@ -223,6 +220,7 @@ void MeasurePanel::showPicks(const Span& span)
         return;
     }
     showOldOverlay(span);
+    m_view->redraw();
 }
 
 void MeasurePanel::showOldOverlay(const Span& span)

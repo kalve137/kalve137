@@ -98,7 +98,7 @@ HitCounts compareHits(app::ViewProjection& projection, const app::DistanceHandle
 TEST(ViewProjectionTest, ProjectsAPointLikeTheViewOnAGridOfPixels)
 {
     viewer::OcctViewWidget hidden;
-    app::ViewProjection projection(hidden, nullptr);
+    app::ViewProjection projection(&hidden, nullptr);
     ASSERT_FALSE(projection.hasCameraInput());
     EXPECT_EQ(projection.canvas(), &hidden);
     const Vec3 origin{0.0, 0.0, 12.0};
@@ -136,7 +136,7 @@ TEST(ViewProjectionTest, ProjectsAPointLikeTheViewOnAGridOfPixels)
 TEST(ViewProjectionTest, HitsAHandleLikeTheViewOnAGridOfPixels)
 {
     viewer::OcctViewWidget hidden;
-    app::ViewProjection projection(hidden, nullptr);
+    app::ViewProjection projection(&hidden, nullptr);
     app::DistanceHandle handle(projection);
     const gp_Pnt origin(10.0, 20.0, -5.0);
     for (const Projection kind : kProjections) {

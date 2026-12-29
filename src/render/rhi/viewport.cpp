@@ -167,7 +167,7 @@ void styleNotice(QLabel& notice, GraphicsApi api, StartProblem problem)
     notice.setAlignment(Qt::AlignCenter);
     notice.setWordWrap(true);
     notice.setAutoFillBackground(true);
-    const QString oldView = QLabel::tr("Start Kalve without --view new to use the old view.");
+    const QString oldView = QLabel::tr("Start Kalve with --view old to use the old view.");
     if (problem == StartProblem::TooOld && api == GraphicsApi::OpenGL) {
         notice.setText(QLabel::tr("The viewport needs OpenGL 3.2 or OpenGL ES 3.0.\n%1").arg(oldView));
     } else if (problem == StartProblem::TooOld) {

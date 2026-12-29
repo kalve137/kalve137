@@ -12,7 +12,6 @@
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 #include "log/log.h"
-#include "viewer/occt_view_widget.h"
 
 #include <TopoDS.hxx>
 

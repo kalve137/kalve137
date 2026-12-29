@@ -29,9 +29,9 @@ camera::Vec3 toVec(const gp_Dir& direction)
 
 } // namespace
 
-CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* viewport,
+CameraCommands::CameraCommands(viewer::OcctViewWidget* view, render::Viewport* viewport,
                                std::function<bool()> sceneIsEmpty, QObject* parent)
-    : QObject(parent), m_view(&view), m_viewport(viewport), m_sceneIsEmpty(std::move(sceneIsEmpty))
+    : QObject(parent), m_view(view), m_viewport(viewport), m_sceneIsEmpty(std::move(sceneIsEmpty))
 {
     if (m_viewport == nullptr) {
         return;
@@ -186,9 +186,10 @@ void CameraCommands::setNavigation(const camera::Navigation& navigation)
 {
     const bool levels = navigation.constrainedOrbit && !m_navigationSettings.constrainedOrbit;
     m_navigationSettings = navigation;
-    m_view->setNavigation(navigation);
     m_animateTransitions = navigation.animateTransitions;
-    if (m_navigation != nullptr) {
+    if (m_viewport == nullptr) {
+        m_view->setNavigation(navigation);
+    } else {
         m_navigation->setNavigation(navigation);
     }
     if (levels) {
