@@ -28,6 +28,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace kalve137::app {
@@ -49,6 +50,8 @@ QString valueText(const geometry::MeasuredValue& measured)
 {
     switch (geometry::unitOf(measured.row)) {
     case geometry::MeasuredUnit::Length:
+        return formatValue(geometry::isDelta(measured.row) ? std::abs(measured.value) : measured.value,
+                           core::Quantity::Length, kLengthDecimals);
     case geometry::MeasuredUnit::Coordinate:
         return formatValue(measured.value, core::Quantity::Length, kLengthDecimals);
     case geometry::MeasuredUnit::Angle:
@@ -94,14 +97,7 @@ QString toCenterText(const geometry::Measured& measured)
             return MeasurePanel::tr("Center to face");
         }
     }
-    return MeasurePanel::tr("To center");
-}
-
-QString wallText(const geometry::Measured& measured)
-{
-    const geometry::MeasuredThing first = measured.things.front();
-    const bool step = first == measured.things.back() && first != geometry::MeasuredThing::Circle;
-    return step ? MeasurePanel::tr("Step") : MeasurePanel::tr("Wall");
+    return measured.toAxis ? MeasurePanel::tr("To axis") : MeasurePanel::tr("To center");
 }
 
 QString rowText(const geometry::Measured& measured, geometry::MeasuredRow row)
@@ -114,8 +110,12 @@ QString rowText(const geometry::Measured& measured, geometry::MeasuredRow row)
         return MeasurePanel::tr("Center to center");
     case Row::ToCenter:
         return toCenterText(measured);
+    case Row::Play:
+        return MeasurePanel::tr("Play");
     case Row::Wall:
-        return wallText(measured);
+        return MeasurePanel::tr("Wall");
+    case Row::Step:
+        return MeasurePanel::tr("Step");
     case Row::Height:
         return MeasurePanel::tr("Height over face");
     case Row::Closest:
@@ -210,7 +210,7 @@ MeasurePanel::MeasurePanel(Scene& scene, PickSource& picks, const ViewProjection
     auto* restart = new QPushButton(tr("Restart"), this);
     connect(restart, &QPushButton::clicked, this, [this] {
         m_picks.clear();
-        refresh();
+        measurePicks();
     });
     buttons->addWidget(restart);
     auto* close = new QPushButton(tr("Close"), this);
@@ -222,7 +222,7 @@ MeasurePanel::MeasurePanel(Scene& scene, PickSource& picks, const ViewProjection
     connect(&picks, &PickSource::selectionChanged, this, &MeasurePanel::onSelectionChanged);
     connect(theme::notifier(), &theme::Notifier::changed, this, [this] {
         if (m_active) {
-            refresh();
+            showMeasured();
         }
     });
 }
@@ -239,7 +239,7 @@ void MeasurePanel::start()
     if (tooMany) {
         m_picks.clear();
     }
-    refresh();
+    measurePicks();
     if (tooMany) {
         m_selection->setText(tr("Measure takes one or two picks. Click a face, edge or vertex."));
     }
@@ -279,10 +279,23 @@ void MeasurePanel::onSelectionChanged()
         }
         m_picks.push_back(pick);
     }
-    refresh();
+    measurePicks();
 }
 
-void MeasurePanel::refresh()
+void MeasurePanel::measurePicks()
+{
+    std::vector<geometry::MeasuredPick> picks;
+    for (const Pick& pick : m_picks) {
+        const core::Body* body = m_scene.model().body(pick.body());
+        picks.push_back({pick.shape, body != nullptr ? body->shape : TopoDS_Shape()});
+    }
+    m_measured = picks.empty()       ? geometry::Measured()
+                 : picks.size() == 1 ? geometry::measure(picks.front())
+                                     : geometry::measure(picks[0], picks[1]);
+    showMeasured();
+}
+
+void MeasurePanel::showMeasured()
 {
     clearOverlay();
     m_results->clear();
@@ -295,30 +308,28 @@ void MeasurePanel::refresh()
         return;
     }
 
-    const geometry::Measured measured = m_picks.size() == 1 ? geometry::measure(m_picks.front().shape)
-                                                            : geometry::measure(m_picks[0].shape, m_picks[1].shape);
     QStringList names;
-    for (const geometry::MeasuredThing thing : measured.things) {
+    for (const geometry::MeasuredThing thing : m_measured.things) {
         names << nameOf(thing);
     }
     const QString joined = names.join(QStringLiteral(" + "));
-    m_selection->setText(measured.parallel ? tr("%1, parallel").arg(joined) : joined);
+    m_selection->setText(m_measured.parallel ? tr("%1, parallel").arg(joined) : joined);
 
-    const geometry::MeasuredValue* main = measured.main ? measured.find(*measured.main) : nullptr;
-    m_name->setText(measured.main ? rowText(measured, *measured.main) : QString());
-    m_name->setVisible(measured.main.has_value());
+    const geometry::MeasuredValue* main = m_measured.main ? m_measured.find(*m_measured.main) : nullptr;
+    m_name->setText(m_measured.main ? rowText(m_measured, *m_measured.main) : QString());
+    m_name->setVisible(m_measured.main.has_value());
     m_value->setText(main != nullptr ? valueText(*main) : tr("Can't be measured"));
 
     QString table;
-    for (const geometry::MeasuredValue& value : measured.rows) {
+    for (const geometry::MeasuredValue& value : m_measured.rows) {
         if (&value != main && !value.repeated) {
-            table += tableRow(rowText(measured, value.row), valueText(value));
+            table += tableRow(rowText(m_measured, value.row), valueText(value));
         }
     }
     m_results->setText(QStringLiteral("<table>%1</table>").arg(table));
     m_results->setVisible(!table.isEmpty());
 
-    const bool drawn = m_picks.size() == 2 && main != nullptr && main->span && main->value > kSameSpot;
+    const bool drawn = m_picks.size() == 2 && main != nullptr && main->span && std::abs(main->value) > kSameSpot;
     showPicks(drawn ? main->span : std::nullopt);
 }
 

@@ -4,6 +4,7 @@
 #include "geometry/meshing.h"
 
 #include "geometry/shape_lock.h"
+#include "geometry/stop_progress.h"
 
 #include <BRepBndLib.hxx>
 #include <BRepMesh_Context.hxx>
@@ -11,25 +12,12 @@
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <IMeshData_Status.hxx>
-#include <Message_ProgressIndicator.hxx>
 
 #include <algorithm>
 
 namespace kalve137::geometry {
 
 namespace {
-
-class StopProgress : public Message_ProgressIndicator {
-public:
-    explicit StopProgress(const std::function<bool()>& stopped) : m_stopped(stopped) {}
-
-    bool UserBreak() override { return m_stopped && m_stopped(); }
-
-    void Show(const Message_ProgressScope&, const bool) override {}
-
-private:
-    const std::function<bool()>& m_stopped;
-};
 
 class StopContext : public BRepMesh_Context {
 public:

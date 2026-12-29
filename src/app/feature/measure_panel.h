@@ -38,9 +38,10 @@ signals:
 
 private:
     void onSelectionChanged();
-    using Span = std::optional<geometry::MeasuredSpan>;
+    using Span = std::optional<geometry::StraightSpan>;
 
-    void refresh();
+    void measurePicks();
+    void showMeasured();
     void clearOverlay();
     void showPicks(const Span& span);
     void showOldOverlay(const Span& span);
@@ -53,6 +54,7 @@ private:
     viewer::OcctViewWidget* m_view;
     bool m_active = false;
     std::vector<Pick> m_picks;
+    geometry::Measured m_measured;
     QLabel* m_selection = nullptr;
     QLabel* m_name = nullptr;
     QLabel* m_value = nullptr;
