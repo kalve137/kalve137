@@ -42,6 +42,7 @@ add_executable(kalve137_tests
     core/sweep_test.cpp
     geometry/body_mesh_test.cpp
     geometry/box_selection_compare_test.cpp
+    geometry/free_shapes.h
     geometry/geometry_test.cpp
     geometry/measure_test.cpp
     geometry/shape_lock_test.cpp

@@ -3,6 +3,7 @@
 
 #include "geometry/topology.h"
 
+#include "geometry/closest_points.h"
 #include "geometry/modeling.h"
 #include "geometry/shape_lock.h"
 #include "pick/ray_scene.h"
@@ -17,6 +18,7 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
@@ -63,6 +65,12 @@ constexpr double kViewClearance = 1e-3;
 constexpr double kStepPerClearance = 0.01;
 constexpr double kMarginPerDeflection = 2.0;
 constexpr double kRimProbeShare = 0.01;
+
+double distanceUpTo(double reach, const gp_Pnt& point, const TopoDS_Shape& shape)
+{
+    const auto ends = closestPoints(BRepBuilderAPI_MakeVertex(point).Vertex(), shape, {}, reach);
+    return ends ? ends->first.Distance(ends->second) : std::numeric_limits<double>::max();
+}
 
 std::optional<gp_Vec> tangentAt(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex)
 {
@@ -120,11 +128,9 @@ std::optional<TopoDS_Edge> sourceIn(Op& op, const std::vector<TopoDS_Edge>& edge
     if (!op.IsDone()) {
         return std::nullopt;
     }
-    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(point);
     for (const TopoDS_Edge& edge : edges) {
         for (const TopoDS_Shape& made : op.Generated(edge)) {
-            BRepExtrema_DistShapeShape distance(probe, made);
-            if (distance.IsDone() && distance.Value() <= kMatchTolerance) {
+            if (distanceWithin(point, made, kMatchTolerance)) {
                 return edge;
             }
         }
@@ -226,9 +232,17 @@ std::vector<gp_Pnt> faceSamples(const TopoDS_Face& face)
 
 double distanceTo(const gp_Pnt& point, const TopoDS_Shape& shape)
 {
-    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(point);
-    BRepExtrema_DistShapeShape distance(probe, shape);
-    return distance.IsDone() ? distance.Value() : std::numeric_limits<double>::max();
+    return distanceUpTo(std::numeric_limits<double>::max(), point, shape);
+}
+
+std::optional<double> distanceWithin(const gp_Pnt& point, const TopoDS_Shape& shape, double reach)
+{
+    const Bnd_Box box = geometryBox(shape);
+    if (!box.IsVoid() && !mayHold(box, point, reach)) {
+        return std::nullopt;
+    }
+    const double distance = distanceUpTo(reach, point, shape);
+    return distance <= reach ? std::optional(distance) : std::nullopt;
 }
 
 std::string_view surfaceKind(const TopoDS_Face& face)

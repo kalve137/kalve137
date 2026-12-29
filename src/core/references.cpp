@@ -315,7 +315,7 @@ std::optional<Placed> placeAmong(std::span<const Body> bodies, const std::vector
     }
     std::optional<Placed> holding;
     for (std::size_t i = 0; i < twins.size(); ++i) {
-        if (geometry::distanceTo(ref.point, twins[i].shape) > kRefTolerance) {
+        if (!geometry::distanceWithin(ref.point, twins[i].shape, kRefTolerance)) {
             continue;
         }
         if (holding) {
@@ -384,8 +384,7 @@ std::optional<Found> atPlace(ShapeAncestors& shapes, const TopoRef& ref, RefTo t
         const AncestorMap& facesAround = shapes.facesAround(i, to);
         for (int at = 1; at <= facesAround.Extent(); ++at) {
             const TopoDS_Shape& shape = facesAround.FindKey(at);
-            if (!hasLength(shape) || !geometry::mayHold(geometry::geometryBox(shape), ref.point, kRefTolerance) ||
-                geometry::distanceTo(ref.point, shape) > kRefTolerance) {
+            if (!hasLength(shape) || !geometry::distanceWithin(ref.point, shape, kRefTolerance)) {
                 continue;
             }
             if (found) {
@@ -447,8 +446,25 @@ std::optional<Found> sinceJoined(ShapeAncestors& shapes, const TopoRef& ref, Ref
 
 std::size_t nearestTo(const gp_Pnt& point, const std::vector<Found>& found)
 {
-    const auto away = [&](const Found& one) { return geometry::distanceTo(point, one.shape); };
-    return static_cast<std::size_t>(std::ranges::min_element(found, {}, away) - found.begin());
+    if (found.size() == 1) {
+        return 0;
+    }
+    std::vector<std::pair<double, std::size_t>> byBox;
+    byBox.reserve(found.size());
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        byBox.emplace_back(geometry::geometryBox(found[i].shape).Distance(Bnd_Box(point, point)), i);
+    }
+    std::ranges::sort(byBox);
+    std::size_t nearest = byBox.front().second;
+    double best = std::numeric_limits<double>::max();
+    for (const auto& [toBox, i] : byBox) {
+        const std::optional<double> distance = geometry::distanceWithin(point, found[i].shape, best);
+        if (distance && *distance < best) {
+            nearest = i;
+            best = *distance;
+        }
+    }
+    return nearest;
 }
 
 std::vector<Found> alone(std::optional<Found> found)
@@ -508,7 +524,7 @@ TopoRef refTo(ShapeAncestors& shapes, std::size_t body, const TopoDS_Shape& shap
 
 gp_Pnt pointNear(const gp_Pnt& stored, const TopoDS_Shape& shape)
 {
-    return geometry::distanceTo(stored, shape) <= kRefTolerance ? stored : pointOf(shape);
+    return geometry::distanceWithin(stored, shape, kRefTolerance) ? stored : pointOf(shape);
 }
 
 void bringUpToDate(ShapeAncestors& shapes, const TopoRef& ref, const Found& found, RefTo to, TopoRef& now)

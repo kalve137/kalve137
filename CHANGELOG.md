@@ -132,6 +132,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Symmetric extrude has no Flip and typed minus keeps features on its caps
 - Cut, join or intersect that reaches body that is no closed solid leaves it as it is, says so and changes other bodies
 - Features stay on walls and edges of cut or hole when its body is joined with another one
+- Features find their picks again on free-form faces and edges, such as on imported parts
 
 ## [0.1.0] - 2026-11-11
 

@@ -12,7 +12,6 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Precision.hxx>
-#include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <gp_Pnt2d.hxx>
@@ -92,7 +91,11 @@ public:
         return std::ranges::none_of(std::array{m_low[0], m_low[1], m_high[0], m_high[1]},
                                     [](double limit) { return Precision::IsInfinite(limit); });
     }
-    bool isFreeForm() const { return isFace() && m_surface->GetType() >= GeomAbs_BezierSurface; }
+    bool isFreeForm() const
+    {
+        return isFace() ? m_surface->GetType() >= GeomAbs_BezierSurface
+                        : m_curve != nullptr && m_curve->GetType() >= GeomAbs_BezierCurve;
+    }
     const std::array<int, 2>& steps() const { return m_steps; }
     double low(std::size_t i) const { return m_low[i]; }
     double high(std::size_t i) const { return m_high[i]; }
@@ -397,6 +400,11 @@ void descend(const Piece& a, const Piece& b, Start& start)
 
 bool isFreeForm(const TopoDS_Shape& shape)
 {
+    if (shape.ShapeType() == TopAbs_EDGE) {
+        const TopoDS_Edge& edge = TopoDS::Edge(shape);
+        return BRep_Tool::IsGeometric(edge) && !BRep_Tool::Degenerated(edge) &&
+               BRepAdaptor_Curve(edge).GetType() >= GeomAbs_BezierCurve;
+    }
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         if (BRepAdaptor_Surface(TopoDS::Face(it.Current()), false).GetType() >= GeomAbs_BezierSurface) {
             return true;
@@ -405,16 +413,20 @@ bool isFreeForm(const TopoDS_Shape& shape)
     return false;
 }
 
-void searchFromSamples(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::function<bool()>& stopped, Ends& best)
+void searchFromSamples(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::function<bool()>& stopped, double reach,
+                       Ends& best)
 {
     const std::vector<Piece> piecesA = piecesOf(a);
     const std::vector<Piece> piecesB = piecesOf(b);
+    const auto needsSearch = [](const Piece& piece, const TopoDS_Shape& whole) {
+        return piece.isFreeForm() && (piece.isFace() || whole.ShapeType() == TopAbs_EDGE);
+    };
     std::vector<Grid> gridsB;
     gridsB.reserve(piecesB.size());
     for (const Piece& piece : piecesB) {
         gridsB.push_back(gridOf(piece));
     }
-    double distance = best.first.Distance(best.second);
+    double distance = std::min(reach, best.first.Distance(best.second));
     for (const Piece& pieceA : piecesA) {
         const Grid gridA = gridOf(pieceA);
         for (std::size_t k = 0; k < piecesB.size(); ++k) {
@@ -422,7 +434,7 @@ void searchFromSamples(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::
             if (stopped && stopped()) {
                 return;
             }
-            if (!pieceA.isFreeForm() && !pieceB.isFreeForm()) {
+            if (!needsSearch(pieceA, a) && !needsSearch(pieceB, b)) {
                 continue;
             }
             for (Start& start : startsBetween(pieceA, gridA, pieceB, gridsB[k], distance)) {
@@ -439,23 +451,19 @@ void searchFromSamples(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::
 } // namespace
 
 std::optional<std::pair<gp_Pnt, gp_Pnt>> closestPoints(const TopoDS_Shape& a, const TopoDS_Shape& b,
-                                                       const std::function<bool()>& stopped)
+                                                       const std::function<bool()>& stopped, double reach)
 {
-    try {
-        const Handle(StopProgress) progress = new StopProgress(stopped);
-        const BRepExtrema_DistShapeShape extrema(a, b, Extrema_ExtFlag_MIN, Extrema_ExtAlgo_Grad, progress->Start());
-        if (!extrema.IsDone() || extrema.NbSolution() == 0) {
-            return std::nullopt;
-        }
-        Ends best{extrema.PointOnShape1(1), extrema.PointOnShape2(1)};
-        const bool apart = best.first.Distance(best.second) > Precision::Confusion();
-        if (apart && (isFreeForm(a) || isFreeForm(b))) {
-            searchFromSamples(a, b, stopped, best);
-        }
-        return best;
-    } catch (const Standard_Failure&) {
+    const Handle(StopProgress) progress = new StopProgress(stopped);
+    const BRepExtrema_DistShapeShape extrema(a, b, Extrema_ExtFlag_MIN, Extrema_ExtAlgo_Grad, progress->Start());
+    if (!extrema.IsDone() || extrema.NbSolution() == 0) {
         return std::nullopt;
     }
+    Ends best{extrema.PointOnShape1(1), extrema.PointOnShape2(1)};
+    const bool apart = best.first.Distance(best.second) > Precision::Confusion();
+    if (apart && (isFreeForm(a) || isFreeForm(b))) {
+        searchFromSamples(a, b, stopped, reach, best);
+    }
+    return best;
 }
 
 } // namespace kalve137::geometry

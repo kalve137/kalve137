@@ -22,6 +22,7 @@
 namespace kalve137::geometry {
 
 double distanceTo(const gp_Pnt& point, const TopoDS_Shape& shape);
+std::optional<double> distanceWithin(const gp_Pnt& point, const TopoDS_Shape& shape, double reach);
 std::string_view surfaceKind(const TopoDS_Face& face);
 std::string_view curveKind(const TopoDS_Edge& edge);
 

@@ -6,6 +6,8 @@
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 
+#include "free_shapes.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -21,11 +23,8 @@
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Builder.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
-#include <GeomAPI_PointsToBSplineSurface.hxx>
 #include <Geom_BSplineCurve.hxx>
-#include <Geom_BSplineSurface.hxx>
 #include <NCollection_Array1.hxx>
-#include <NCollection_Array2.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
@@ -46,7 +45,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <future>
 #include <limits>
 #include <numbers>
@@ -60,6 +58,8 @@ namespace {
 
 using namespace kalve137::geometry;
 using kalve137::geometry::measure;
+using kalve137::geometry::test::bumps;
+using kalve137::geometry::test::Dice;
 using Row = MeasuredRow;
 
 constexpr double kNear = 1e-6;
@@ -703,44 +703,21 @@ TEST(Measure, ConeSphereAndTorusMeasureTheClosestPoints)
 
 TEST(Measure, ClosestOnFreeShapesMatchesASampledSearch)
 {
-    std::uint32_t state = 7;
-    const auto roll = [&](double low, double high) {
-        state = state * 1664525U + 1013904223U;
-        return std::lerp(low, high, static_cast<double>(state) / std::numeric_limits<std::uint32_t>::max());
-    };
-    const auto place = [&] {
-        gp_Trsf turn;
-        turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(roll(-1, 1), roll(-1, 1), roll(0.1, 1))), roll(0, 6));
-        gp_Trsf shift;
-        shift.SetTranslation(gp_Vec(roll(-14, 14), roll(-14, 14), roll(-14, 14)));
-        return shift * turn;
-    };
-    const auto bumps = [&]() -> TopoDS_Shape {
-        const gp_Trsf where = place();
-        NCollection_Array2<gp_Pnt> points(1, 8, 1, 8);
-        for (int i = 1; i <= 8; ++i) {
-            for (int j = 1; j <= 8; ++j) {
-                points(i, j) = gp_Pnt(3.0 * i, 3.0 * j, roll(-1, 1)).Transformed(where);
-            }
-        }
-        GeomAPI_PointsToBSplineSurface fit;
-        fit.Interpolate(points);
-        return BRepBuilderAPI_MakeFace(fit.Surface(), 1e-6).Face();
-    };
+    Dice dice(7);
     const auto wave = [&]() -> TopoDS_Shape {
-        const gp_Trsf where = place();
+        const gp_Trsf where = dice.place();
         NCollection_Array1<gp_Pnt> points(1, 7);
         for (int i = 1; i <= 7; ++i) {
-            points(i) = gp_Pnt(4.0 * i, roll(-4, 4), roll(-4, 4)).Transformed(where);
+            points(i) = gp_Pnt(4.0 * i, dice.roll(-4, 4), dice.roll(-4, 4)).Transformed(where);
         }
         return BRepBuilderAPI_MakeEdge(GeomAPI_PointsToBSpline(points).Curve()).Edge();
     };
     const auto ellipse = [&]() -> TopoDS_Shape {
-        return BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(), 10.0, 4.0).Transformed(place())).Edge();
+        return BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(), 10.0, 4.0).Transformed(dice.place())).Edge();
     };
     const auto torus = [&]() -> TopoDS_Shape {
         const TopoDS_Shape body =
-            BRepBuilderAPI_Transform(BRepPrimAPI_MakeTorus(10.0, 3.0).Shape(), place(), true).Shape();
+            BRepBuilderAPI_Transform(BRepPrimAPI_MakeTorus(10.0, 3.0).Shape(), dice.place(), true).Shape();
         return partsOf(body, TopAbs_FACE).front();
     };
     const auto sampled = [](const TopoDS_Shape& shape) {
@@ -765,12 +742,12 @@ TEST(Measure, ClosestOnFreeShapesMatchesASampledSearch)
         return points;
     };
     for (int round = 0; round < 10; ++round) {
-        const TopoDS_Shape face = bumps();
+        const TopoDS_Shape face = bumps(dice, dice.place());
         const std::vector<gp_Pnt> onFace = sampled(face);
         for (std::size_t k = 0; k < onFace.size(); k += 81) {
             EXPECT_NEAR(valueOf(measure(vertexAt(onFace[k]), face), Row::Closest), 0.0, 1e-5);
         }
-        for (const TopoDS_Shape& other : {wave(), ellipse(), torus(), bumps()}) {
+        for (const TopoDS_Shape& other : {wave(), ellipse(), torus(), TopoDS_Shape(bumps(dice, dice.place()))}) {
             const Measured m = measure(face, other);
             ASSERT_EQ(m.main, Row::Closest);
             const StraightSpan& span = *m.find(Row::Closest)->span;
@@ -783,6 +760,50 @@ TEST(Measure, ClosestOnFreeShapesMatchesASampledSearch)
                 }
             }
             EXPECT_LE(valueOf(m, Row::Closest), std::sqrt(nearest) + 1e-4) << round;
+        }
+    }
+}
+
+TEST(Topology, APointKnowsHowFarASplineFaceIs)
+{
+    constexpr int kSteps = 24;
+    const auto expectAway = [](const TopoDS_Face& face, const std::vector<double>& offsets, int stride) {
+        const BRepAdaptor_Surface surface(face);
+        for (int i = 0; i <= kSteps; i += stride) {
+            for (int j = 0; j <= kSteps; j += stride) {
+                gp_Pnt point;
+                gp_Vec du;
+                gp_Vec dv;
+                surface.D1(std::lerp(surface.FirstUParameter(), surface.LastUParameter(), i / double{kSteps}),
+                           std::lerp(surface.FirstVParameter(), surface.LastVParameter(), j / double{kSteps}), point,
+                           du, dv);
+                const gp_Vec normal = du.Crossed(dv).Normalized();
+                for (const double off : offsets) {
+                    EXPECT_NEAR(distanceTo(point.Translated(normal * off), face), std::abs(off), kNear)
+                        << i << " " << j;
+                }
+            }
+        }
+    };
+    Dice dice(11);
+    for (int round = 0; round < 6; ++round) {
+        SCOPED_TRACE(round);
+        expectAway(bumps(dice, dice.place()), {0.0}, 1);
+        expectAway(bumps(dice, dice.place(), 0.1), {0.0, 0.05, -0.1}, 4);
+    }
+}
+
+TEST(Topology, APointOnASplineEdgeIsNoDistanceAway)
+{
+    constexpr int kSteps = 200;
+    Dice dice(3);
+    for (int round = 0; round < 60; ++round) {
+        for (const TopoDS_Shape& edge : partsOf(bumps(dice, dice.place()), TopAbs_EDGE)) {
+            const BRepAdaptor_Curve curve(TopoDS::Edge(edge));
+            for (int i = 0; i <= kSteps; ++i) {
+                const double at = std::lerp(curve.FirstParameter(), curve.LastParameter(), i / double{kSteps});
+                EXPECT_NEAR(distanceTo(curve.Value(at), edge), 0.0, kNear) << round << " " << i;
+            }
         }
     }
 }

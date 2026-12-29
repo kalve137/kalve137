@@ -793,20 +793,19 @@ gp_Pnt edgeMidpoint(const TopoDS_Edge& edge)
 
 std::optional<TopoDS_Edge> findEdge(const TopoDS_Shape& shape, const gp_Pnt& pointOnEdge, double tolerance)
 {
-    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(pointOnEdge);
     std::optional<TopoDS_Edge> best;
     double bestDistance = std::numeric_limits<double>::max();
     double bestMidpointDistance = std::numeric_limits<double>::max();
     for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
-        BRepExtrema_DistShapeShape distance(probe, edge);
-        if (!distance.IsDone() || distance.Value() > tolerance) {
+        const std::optional<double> distance = distanceWithin(pointOnEdge, edge, tolerance);
+        if (!distance) {
             continue;
         }
         const double midpointDistance = edgeMidpoint(edge).Distance(pointOnEdge);
-        if (distance.Value() < bestDistance - tolerance ||
-            (distance.Value() <= bestDistance + tolerance && midpointDistance < bestMidpointDistance)) {
-            bestDistance = distance.Value();
+        if (*distance < bestDistance - tolerance ||
+            (*distance <= bestDistance + tolerance && midpointDistance < bestMidpointDistance)) {
+            bestDistance = *distance;
             bestMidpointDistance = midpointDistance;
             best = edge;
         }
@@ -879,17 +878,12 @@ bool mayHold(const Bnd_Box& box, const gp_Pnt& point, double tolerance)
 
 std::optional<TopoDS_Face> findFace(const TopoDS_Shape& shape, const gp_Pnt& pointOnFace, double tolerance)
 {
-    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(pointOnFace);
     std::optional<TopoDS_Face> best;
     double bestDistance = tolerance;
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face& face = TopoDS::Face(it.Current());
-        if (!mayHold(geometryBox(face), pointOnFace, tolerance)) {
-            continue;
-        }
-        BRepExtrema_DistShapeShape distance(probe, face);
-        if (distance.IsDone() && distance.Value() <= bestDistance) {
-            bestDistance = distance.Value();
+        if (const std::optional<double> distance = distanceWithin(pointOnFace, face, bestDistance)) {
+            bestDistance = *distance;
             best = face;
         }
     }
