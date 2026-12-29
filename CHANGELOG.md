@@ -53,6 +53,9 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Recovery files that can't be read are kept and reported instead of deleted
 - Saving new design under name of renamed one keeps shapes of renamed design
 - Design given at launch asks before it replaces unsaved changes
+- STEP files import with any letters in name
+- STL exports to folders and files with any letters in name
+- Log file is written with any letters in Windows user name
 - Default buttons are highlighted, including Save Zip and Restore
 - Sketch lines on grid plane no longer flicker against grid lines
 - Body edges and their selection highlight on grid plane no longer look dashed

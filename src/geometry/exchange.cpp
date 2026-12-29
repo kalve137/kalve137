@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <fstream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -387,7 +388,10 @@ int writeStl(const std::vector<TopoDS_Shape>& shapes, const std::filesystem::pat
     BRepMesh_IncrementalMesh mesh(all, kStlDeflection, false, kStlAngle, true);
     StlAPI_Writer writer;
     writer.ASCIIMode() = false;
-    if (!writer.Write(all, utf8(path).c_str())) {
+    std::ofstream file(path, std::ios::binary);
+    const bool written = writer.Write(all, file);
+    file.close();
+    if (!written || !file) {
         throw std::runtime_error("Could not write " + utf8(path));
     }
     const auto leftOut = static_cast<int>(shapes.size() - solids.size());

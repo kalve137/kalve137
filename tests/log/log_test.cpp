@@ -108,6 +108,40 @@ TEST(LogRing, RepeatsCollapseIntoOneInfoNotice)
     EXPECT_NE(lines[last].find("next line 137"), std::string::npos);
 }
 
+TEST(LogFile, RotatesInAFolderWithAnyLetters)
+{
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / "kalve137-log-test" / u8"d\u0117\u017e\u0117-\u90e8\u54c1";
+    std::filesystem::remove_all(folder);
+    const auto linesOf = [&folder](const char* name) {
+        std::ifstream file(folder / name);
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(file, line);) {
+            lines.push_back(line.substr(line.find("line ")));
+        }
+        return lines;
+    };
+    Options options;
+    options.folder = folder;
+    options.maxFileBytes = 190;
+    options.maxFiles = 2;
+    init(options);
+    EXPECT_EQ(currentFile(), folder / "kalve137.log");
+    channel(Channel::Io).info("line 0");
+    shutdown();
+    init(options);
+    for (int i = 1; i < 10; ++i) {
+        channel(Channel::Io).info("line {}", i);
+    }
+    shutdown();
+
+    EXPECT_EQ(linesOf("kalve137.log"), (std::vector<std::string>{"line 9"}));
+    EXPECT_EQ(linesOf("kalve137.1.log"), (std::vector<std::string>{"line 6", "line 7", "line 8"}));
+    EXPECT_EQ(linesOf("kalve137.2.log"), (std::vector<std::string>{"line 3", "line 4", "line 5"}));
+    EXPECT_FALSE(std::filesystem::exists(folder / "kalve137.3.log"));
+    std::filesystem::remove_all(folder);
+}
+
 TEST(LogOcct, MessagesLandInTheChannel)
 {
     routeOcctMessages(Channel::Geometry);
@@ -146,7 +180,13 @@ TEST_F(ReportZip, HoldsFilesAndMemoryEntries)
 TEST_F(ReportZip, MissingSourceThrowsWithoutWriting)
 {
     const std::filesystem::path zip = m_folder / "report.zip";
-    EXPECT_THROW(writeZip(zip, {{"crash/missing.dmp", m_folder / "missing.dmp", {}}}), std::runtime_error);
+    const std::filesystem::path missing = m_folder / u8"d\u0117\u017e\u0117-\u90e8\u54c1.dmp";
+    try {
+        writeZip(zip, {{"crash/missing.dmp", missing, {}}});
+        ADD_FAILURE() << "a missing file was zipped";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(error.what(), "Cannot read " + utf8(missing));
+    }
     EXPECT_FALSE(std::filesystem::exists(zip));
 }
 

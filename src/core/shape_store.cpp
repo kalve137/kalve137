@@ -6,6 +6,7 @@
 #include "core/serialization.h"
 
 #include "geometry/exchange.h"
+#include "log/log.h"
 
 #include <cstdint>
 #include <format>
@@ -118,7 +119,7 @@ void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::s
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
         const std::filesystem::path& file = entry.path();
-        if (file.extension() == kShapeExtension && !keep.contains(file.stem().string())) {
+        if (file.extension() == kShapeExtension && !keep.contains(log::utf8(file.stem()))) {
             std::filesystem::remove(file, error);
         }
     }

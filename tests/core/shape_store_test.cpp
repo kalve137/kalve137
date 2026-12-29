@@ -233,6 +233,35 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
 }
 
+TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
+{
+    const std::filesystem::path name = u8"d\u0117\u017e\u0117-\u90e8\u54c1";
+    m_design = m_folder / name / name;
+    m_design += kDesignExtension;
+    std::filesystem::create_directories(m_design.parent_path());
+    std::filesystem::create_directories(historyFolder(m_design));
+    writeFileAtomically(historyFolder(m_design) / m_design.filename(), "not a version");
+
+    ShapeStore shapes(shapeFolder(m_design));
+    for (int count = 1; count <= 3; ++count) {
+        archiveVersion(m_design);
+        saveDesign(importOf(count), m_design, shapes);
+    }
+    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
+    writeFileAtomically(orphan, "unused");
+    writeFileAtomically(shapeFolder(m_design) / (name.native() + orphan.extension().native()), "unused");
+
+    pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(orphan));
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u);
+    const std::vector<Version> found = versions(m_design);
+    ASSERT_EQ(found.size(), 2u);
+    ShapeStore reopened(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 3000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[0].path, reopened))), 2000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[1].path, reopened))), 1000.0, 1e-6);
+}
+
 std::uintmax_t folderSize(const std::filesystem::path& folder)
 {
     std::uintmax_t size = 0;

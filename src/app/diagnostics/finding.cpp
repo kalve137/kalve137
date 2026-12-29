@@ -6,6 +6,8 @@
 #include "app/diagnostics/diagnostics.h"
 #include "app/session/paths.h"
 
+#include "log/log.h"
+
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -38,7 +40,7 @@ QJsonObject cameraJson(const camera::Camera& camera)
 void saveImage(const QImage& image, const std::filesystem::path& file)
 {
     if (!image.save(toQString(file), "PNG")) {
-        throw std::runtime_error("Could not write " + file.filename().string());
+        throw std::runtime_error("Could not write " + log::utf8(file.filename()));
     }
 }
 
@@ -46,7 +48,7 @@ void saveBytes(const QByteArray& bytes, const std::filesystem::path& file)
 {
     QSaveFile out(toQString(file));
     if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
-        throw std::runtime_error("Could not write " + file.filename().string());
+        throw std::runtime_error("Could not write " + log::utf8(file.filename()));
     }
 }
 
