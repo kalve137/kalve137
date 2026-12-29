@@ -974,10 +974,12 @@ std::optional<StraightSpan> closestOf(const Item& a, const Item& b, const std::f
             return across;
         }
     }
-    if (const auto ends = closestPoints(a.whole, b.whole, stopped)) {
-        return StraightSpan{ends->first, ends->second};
+    try {
+        const auto ends = closestPoints(a.whole, b.whole, stopped);
+        return ends ? std::optional(StraightSpan{ends->first, ends->second}) : std::nullopt;
+    } catch (const Standard_Failure&) {
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 void measureInOrder(Measured& m, const Item& a, const Item& b, bool sameBody, const std::function<bool()>& stopped)

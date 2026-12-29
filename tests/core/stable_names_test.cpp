@@ -10,15 +10,20 @@
 #include "geometry/shapes.h"
 #include "sketch/profiles.h"
 
+#include "../geometry/free_shapes.h"
 #include "name_designs.h"
 
 #include <gtest/gtest.h>
 
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <TopoDS_Face.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <string>
@@ -789,5 +794,35 @@ TEST(Naming, EveryHoleSideHasItsPart)
         });
         std::ranges::sort(found);
         EXPECT_EQ(found, parts) << toString(kind);
+    }
+}
+
+TEST(Naming, APickOnASplineFaceStaysWhenTheFaceIsCutElsewhere)
+{
+    for (const std::uint32_t seed : {4U, 26U, 52U}) {
+        SCOPED_TRACE(seed);
+        geometry::test::Dice dice(seed);
+        const TopoDS_Face skin = geometry::test::bumps(dice, {}, 0.4);
+        const BRepAdaptor_Surface surface(skin);
+        Document doc;
+        doc.add(ImportFeature{"skin.step", {{"Skin", BRepPrimAPI_MakePrism(skin, gp_Vec(0, 0, -10)).Shape()}}});
+        const auto addSlot = [&](double from, double to) {
+            const FeatureId across = addRectangle(doc, from, 0, to, 30);
+            dataOf<SketchFeature>(doc, across).plane = gp_Ax3(gp_Pnt(0, 0, -4), gp::DZ(), gp::DX());
+            addExtrude(doc, across, {(from + to) / 2.0, 15}, 40.0, Operation::Cut);
+        };
+        addSlot(4, 5);
+        const Model picked = recompute(doc);
+        AppearanceFeature color;
+        color.color = geometry::Color{.red = 1.0};
+        for (const int i : {20, 21, 22, 23}) {
+            for (const int j : {1, 2, 12, 22, 23}) {
+                color.faces.push_back(faceAt(picked, surface.Value(i / 24.0, j / 24.0)));
+            }
+        }
+        const FeatureId id = doc.add(std::move(color));
+        expectOk(doc, id);
+        insertBefore(doc, id, [&] { addSlot(6, 7); });
+        expectOk(doc, id);
     }
 }
