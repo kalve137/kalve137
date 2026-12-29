@@ -32,6 +32,10 @@
 class QAbstractButton;
 class QAction;
 
+namespace kalve137::camera {
+class Camera;
+}
+
 namespace kalve137::viewer {
 class OcctViewWidget;
 }
@@ -101,6 +105,7 @@ public:
     QWidget* canvas() const;
     QImage canvasImage();
     QRectF viewCubeRect() const;
+    void moveCamera(const std::function<void(camera::Camera&)>& edit);
     app::DesignSession& session() { return *m_session; }
     const core::Document& document() const;
 

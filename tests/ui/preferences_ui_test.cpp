@@ -96,7 +96,7 @@ protected:
         preferences.save(app::Preferences::load());
         ui = std::make_unique<UiDriver>();
         ui->settle();
-        m_center = ui->centerOf(&ui->view());
+        m_center = ui->centerOf(ui->canvas());
     }
 
     QPointF m_center;

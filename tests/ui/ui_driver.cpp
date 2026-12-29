@@ -686,6 +686,22 @@ QRectF UiDriver::viewCubeRect() const
     return m_view != nullptr ? m_view->viewCubeRect() : m_viewport->viewCubeRect();
 }
 
+void UiDriver::moveCamera(const std::function<void(camera::Camera&)>& edit)
+{
+    if (m_viewport != nullptr) {
+        m_window->cameraCommands()->navigate([&edit](camera::Camera& camera, const camera::Viewport&) {
+            edit(camera);
+            return true;
+        });
+        return;
+    }
+    const std::optional<camera::Viewport> viewport = m_view->viewport();
+    ASSERT_TRUE(viewport);
+    camera::Camera camera = m_view->currentCamera();
+    edit(camera);
+    m_view->setSyncedCamera(camera, *viewport);
+}
+
 void UiDriver::sendMouse(QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons,
                          Qt::KeyboardModifiers modifiers)
 {

@@ -5,6 +5,7 @@
 #include "viewport_ui_support.h"
 
 #include "app/shell/main_window.h"
+#include "app/shell/startup_options.h"
 #include "app/view/camera_commands.h"
 #include "camera/navigator.h"
 #include "camera/views.h"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -363,10 +365,17 @@ camera::Navigation freeOrbit()
     return navigation;
 }
 
-TEST_F(CameraTest, NavigatorMovesLikeTheOldViewForEachGesture)
+void openSampleInOldView(std::unique_ptr<UiDriver>& ui)
 {
+    ui.reset();
+    ui = std::make_unique<UiDriver>(app::StartupOptions{.view = app::ViewKind::Old, .graphicsApi = std::nullopt});
     ui->trigger("Open Sample");
     ui->settle();
+}
+
+TEST_F(CameraTest, NavigatorMovesLikeTheOldViewForEachGesture)
+{
+    openSampleInOldView(ui);
     for (const bool perspective : {false, true}) {
         const std::string projection = perspective ? " perspective" : " orthographic";
         const camera::Navigation plain = freeOrbit();
@@ -400,8 +409,7 @@ TEST_F(CameraTest, NavigatorMovesLikeTheOldViewForEachGesture)
 
 TEST_F(CameraTest, ConstrainedOrbitLevelsARolledViewLikeTheOldView)
 {
-    ui->trigger("Open Sample");
-    ui->settle();
+    openSampleInOldView(ui);
     const auto level = [](const camera::Camera& camera, const std::string& where) {
         EXPECT_LT(rollDegrees(camera), kLevelDegrees) << where;
     };
@@ -421,20 +429,10 @@ TEST_F(CameraTest, TurningConstrainedOrbitOnLevelsTheView)
     ui->trigger("Open Sample");
     ui->settle();
     app::CameraCommands& commands = *ui->window().cameraCommands();
-    viewer::OcctViewWidget& view = ui->view();
     const camera::Navigation saved = commands.navigation();
-    const auto current = [&] { return ui->viewport() != nullptr ? commands.camera() : view.currentCamera(); };
+    const auto current = [&] { return ui->viewport() != nullptr ? commands.camera() : ui->view().currentCamera(); };
     commands.setNavigation(freeOrbit());
-    if (ui->viewport() != nullptr) {
-        commands.navigate([](camera::Camera& camera, const camera::Viewport&) {
-            camera = rolled(camera, kRollDegrees);
-            return true;
-        });
-    } else {
-        const std::optional<camera::Viewport> viewport = view.viewport();
-        ASSERT_TRUE(viewport);
-        view.setSyncedCamera(rolled(view.currentCamera(), kRollDegrees), *viewport);
-    }
+    ui->moveCamera([](camera::Camera& camera) { camera = rolled(camera, kRollDegrees); });
     ui->settle();
     ASSERT_GT(rollDegrees(current()), kRollDegrees - 1.0);
     const camera::Vec3 center = current().center();
@@ -452,8 +450,7 @@ TEST_F(CameraTest, TurningConstrainedOrbitOnLevelsTheView)
 
 TEST_F(CameraTest, NavigatorFollowsEachPresetLikeTheOldView)
 {
-    ui->trigger("Open Sample");
-    ui->settle();
+    openSampleInOldView(ui);
     struct Binding {
         camera::NavigationPreset preset;
         Qt::MouseButton button;
@@ -487,8 +484,7 @@ TEST_F(CameraTest, NavigatorFollowsEachPresetLikeTheOldView)
 
 TEST_F(CameraTest, AModifierChangeMidDragSwitchesGestureLikeTheOldView)
 {
-    ui->trigger("Open Sample");
-    ui->settle();
+    openSampleInOldView(ui);
     std::vector<Step> steps = drag(Qt::MiddleButton, Qt::NoModifier);
     steps.insert(steps.end() - 1,
                  {{Step::Kind::Move, QPointF(60, -90), Qt::NoButton, Qt::MiddleButton, Qt::ControlModifier},
@@ -500,8 +496,7 @@ TEST_F(CameraTest, AModifierChangeMidDragSwitchesGestureLikeTheOldView)
 
 TEST_F(CameraTest, NavigatorTouchesLikeTheOldView)
 {
-    ui->trigger("Open Sample");
-    ui->settle();
+    openSampleInOldView(ui);
     for (const bool perspective : {false, true}) {
         const std::string projection = perspective ? " perspective" : " orthographic";
         const camera::Navigation plain = freeOrbit();
@@ -524,8 +519,7 @@ TEST_F(CameraTest, NavigatorTouchesLikeTheOldView)
 
 TEST_F(CameraTest, ViewTargetsLandWhereTheOldViewLands)
 {
-    ui->trigger("Open Sample");
-    ui->settle();
+    openSampleInOldView(ui);
     viewer::OcctViewWidget& view = ui->view();
     view.setNavigation(camera::Navigation{});
     for (const bool perspective : {false, true}) {

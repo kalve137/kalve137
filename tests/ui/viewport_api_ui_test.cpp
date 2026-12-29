@@ -207,16 +207,18 @@ TEST_F(ViewportTest, ASoftwareRendererDrawsABodyAndSaysSoUntilDismissed)
 
 TEST_F(ViewportTest, AGraphicsCardShowsNoSoftwareNotice)
 {
-    if (ui->viewport() == nullptr) {
+    app::StartupOptions options = app::startupFromEnvironment();
+    {
         const VariableSet software(kPreferSoftware, "1");
+        options.view = app::ViewKind::Old;
         ui.reset();
-        ui = std::make_unique<UiDriver>();
+        ui = std::make_unique<UiDriver>(options);
         EXPECT_EQ(softwareNotice(ui->window()), QString()) << "The old view has its own renderer";
-        return;
     }
     const VariableSet hardware(kPreferSoftware, {});
+    options.view = app::ViewKind::New;
     ui.reset();
-    ui = std::make_unique<UiDriver>();
+    ui = std::make_unique<UiDriver>(options);
     if (ui->viewport()->isSoftware()) {
         GTEST_SKIP() << "No graphics card here, draws on " << ui->viewport()->deviceName().toStdString();
     }
