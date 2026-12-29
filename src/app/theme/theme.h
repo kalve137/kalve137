@@ -97,6 +97,7 @@ Notifier* notifier();
 
 inline constexpr double kTextBody = 9.0;
 inline constexpr double kTextTitle = 11.0;
+inline constexpr double kTextValue = 16.0;
 
 inline constexpr int kSpaceXs = 2;
 inline constexpr int kSpaceS = 4;

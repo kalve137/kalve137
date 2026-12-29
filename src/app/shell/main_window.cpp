@@ -186,6 +186,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     }
 
     connect(m_session, &DesignSession::changed, this, [this] {
+        m_measurePanel->stop();
         m_featurePanel->cancel();
         refreshScene();
         updateActions();

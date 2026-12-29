@@ -199,6 +199,11 @@ QLabel#panelTitle {
     font-weight: 500;
     font-size: @textTitle;
 }
+QLabel#measureValue {
+    color: @textBright;
+    font-weight: 500;
+    font-size: @textValue;
+}
 QLabel#panelHint {
     color: @textDim;
 }

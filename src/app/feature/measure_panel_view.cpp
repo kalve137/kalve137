@@ -65,9 +65,8 @@ void MeasurePanel::publish(const Span& span)
     render::MeasureItems items;
     if (span) {
         const snapshot::Color accent = colorOf(theme::palette().chrome.accent);
-        items.line = render::MeasureLine{.from = vecOf(span->first), .to = vecOf(span->second), .color = accent};
-        const std::array<std::pair<gp_Pnt, const Pick*>, 2> ends{
-            {{span->first, &m_picks[0]}, {span->second, &m_picks[1]}}};
+        items.line = render::MeasureLine{.from = vecOf(span->from), .to = vecOf(span->to), .color = accent};
+        const std::array<std::pair<gp_Pnt, const Pick*>, 2> ends{{{span->from, &m_picks[0]}, {span->to, &m_picks[1]}}};
         for (const auto& [end, pick] : ends) {
             if (pick->kind == Pick::Kind::Vertex) {
                 continue;
