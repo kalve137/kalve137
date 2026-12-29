@@ -188,11 +188,11 @@ TEST_F(ViewportTest, ASoftwareRendererDrawsABodyAndSaysSoUntilDismissed)
     ui->window().resize(kNarrowWindowWidth, wide.height());
     ui->window().addImport(
         "mixed.step",
-        {.parts = {{"Box", geometry::makeBox(10.0, 10.0, 10.0), std::nullopt}}, .meshes = {}, .skippedSurfaces = 2});
+        {.parts = {{"Box", geometry::makeBox(10.0, 10.0, 10.0), std::nullopt}}, .meshes = {}, .surfaceParts = 2});
     ui->settle(kSettleMs);
-    expectWholeInBar(bar, {"skippedSurfaces", "skippedDismiss"});
+    expectWholeInBar(bar, {"surfaceParts", "surfaceDismiss"});
     EXPECT_EQ(softwareNotice(ui->window()), QString()) << "Both notices don't fit a narrow window";
-    ui->click(bar.findChild<QToolButton*>("skippedDismiss"));
+    ui->click(bar.findChild<QToolButton*>("surfaceDismiss"));
     EXPECT_EQ(softwareNotice(ui->window()), kSoftwareText) << "The notice outlasts the one about the import";
 
     ui->click(bar.findChild<QToolButton*>("softwareDismiss"));

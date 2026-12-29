@@ -386,7 +386,7 @@ void MainWindow::newDesign()
     }
     cancelOpening();
     leaveModes();
-    hideSkippedSurfaces();
+    hideSurfaceParts();
     m_session->reset(core::Document{}, {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
@@ -519,7 +519,7 @@ void MainWindow::adoptOpened(const std::shared_ptr<LoadedDesign>& design)
     opening.adopted = true;
     showOpeningState();
     leaveModes();
-    hideSkippedSurfaces();
+    hideSurfaceParts();
     opening.adopt(*design);
     const bool stepping = m_scene->isShowingBodies();
     m_cameraCommands->home(CameraCommands::Move::Jump, stepping ? design->bounds : Bnd_Box());
@@ -638,7 +638,7 @@ void MainWindow::openSample()
         return;
     }
     leaveModes();
-    hideSkippedSurfaces();
+    hideSurfaceParts();
     m_session->reset(std::move(document), {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
@@ -804,7 +804,7 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
         m_cameraCommands->fit(CameraCommands::Move::Jump);
     }
     statusBar()->showMessage(tr("Imported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
-    showSkippedSurfaces(imported.skippedSurfaces);
+    showSurfaceParts(imported.surfaceParts);
     const auto logFirstFrame = [timer, file = path.filename().string()] {
         K137_INFO(Io, "Imported {}: {} ms on the UI thread until the first frame", file, timer.elapsed());
     };
@@ -815,26 +815,25 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
     }
 }
 
-void MainWindow::showSkippedSurfaces(int count)
+void MainWindow::showSurfaceParts(int count)
 {
-    hideSkippedSurfaces();
+    hideSurfaceParts();
     if (count == 0) {
         return;
     }
-    m_skippedSurfaces->setText(count == 1
-                                   ? tr("1 surface piece was skipped. Kalve 137 imports solids only.")
-                                   : tr("%1 surface pieces were skipped. Kalve 137 imports solids only.").arg(count));
-    statusBar()->addPermanentWidget(m_skippedSurfaces);
-    statusBar()->addPermanentWidget(m_skippedDismiss);
-    m_skippedSurfaces->show();
-    m_skippedDismiss->show();
+    m_surfaceParts->setText(count == 1 ? tr("1 part is made of surfaces and can't be cut")
+                                       : tr("%1 parts are made of surfaces and can't be cut").arg(count));
+    statusBar()->addPermanentWidget(m_surfaceParts);
+    statusBar()->addPermanentWidget(m_surfaceDismiss);
+    m_surfaceParts->show();
+    m_surfaceDismiss->show();
     updateSoftwareNotice();
 }
 
-void MainWindow::hideSkippedSurfaces()
+void MainWindow::hideSurfaceParts()
 {
-    statusBar()->removeWidget(m_skippedSurfaces);
-    statusBar()->removeWidget(m_skippedDismiss);
+    statusBar()->removeWidget(m_surfaceParts);
+    statusBar()->removeWidget(m_surfaceDismiss);
     updateSoftwareNotice();
 }
 
@@ -859,8 +858,13 @@ void MainWindow::exportStl()
         return;
     }
     try {
-        geometry::writeStl(m_session->model().shapes(), path);
-        statusBar()->showMessage(tr("Exported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
+        const int leftOut = geometry::writeStl(m_session->model().shapes(), path);
+        const QString file = toQString(path.filename());
+        const QString done =
+            leftOut == 0   ? tr("Exported %1").arg(file)
+            : leftOut == 1 ? tr("Exported %1 without 1 part made of surfaces").arg(file)
+                           : tr("Exported %1 without %2 parts made of surfaces").arg(file, QString::number(leftOut));
+        statusBar()->showMessage(done, kMessageTimeoutMs);
     } catch (const std::exception& error) {
         reportFailure(this, tr("Export Failed"), error);
     }

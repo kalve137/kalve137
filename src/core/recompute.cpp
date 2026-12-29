@@ -374,18 +374,7 @@ private:
             tool = geometry::fuse(tool, geometry::holeTool(axes[i], params));
         }
         const geometry::FaceNames toolNames = nameByIndex(tool, namePrefix(feature.id) + "/hole");
-        bool any = false;
-        for (Body& body : m_model.bodies) {
-            if (geometry::overlaps(body.shape, tool)) {
-                BRepTools_History history;
-                reshape(body, geometry::cut(body.shape, tool, &history), history, feature.id, tool, &toolNames);
-                any = true;
-            }
-        }
-        if (!any) {
-            throw FeatureError("The hole misses every body");
-        }
-        std::erase_if(m_model.bodies, [](const Body& body) { return geometry::isEmpty(body.shape); });
+        applyTool(feature.id, tool, toolNames, geometry::cut, "The hole misses every body");
         if (lost > 0) {
             warn(feature.id, std::to_string(lost) + " of the hole positions no longer exist");
         }
@@ -503,6 +492,7 @@ private:
             }
             placements.push_back(placement);
         }
+        requireSolid(*body);
         BRepTools_History history;
         reshape(*body, geometry::pattern(body->shape, placements, &history), history, feature.id);
     }
@@ -621,7 +611,7 @@ private:
         case Operation::Join: {
             std::vector<std::size_t> targets;
             for (std::size_t i = 0; i < bodies.size(); ++i) {
-                if (touches(bodies[i].shape, tool)) {
+                if (geometry::holdsSolid(bodies[i].shape) && touches(bodies[i].shape, tool)) {
                     targets.push_back(i);
                 }
             }
@@ -645,36 +635,43 @@ private:
             }
             return;
         }
-        case Operation::Cut: {
-            bool any = false;
-            for (Body& body : bodies) {
-                if (geometry::overlaps(body.shape, tool)) {
-                    BRepTools_History history;
-                    reshape(body, geometry::cut(body.shape, tool, &history), history, id, tool, &toolNames);
-                    any = true;
-                }
-            }
-            if (!any) {
-                throw FeatureError("The cut does not intersect any body");
-            }
-            std::erase_if(bodies, [](const Body& body) { return geometry::isEmpty(body.shape); });
+        case Operation::Cut:
+            applyTool(id, tool, toolNames, geometry::cut, "The cut does not intersect any body");
+            return;
+        case Operation::Intersect:
+            applyTool(id, tool, toolNames, geometry::common, "The intersection does not overlap any body");
             return;
         }
-        case Operation::Intersect: {
-            bool any = false;
-            for (Body& body : bodies) {
-                if (geometry::overlaps(body.shape, tool)) {
-                    BRepTools_History history;
-                    reshape(body, geometry::common(body.shape, tool, &history), history, id, tool, &toolNames);
-                    any = true;
+    }
+
+    using ToolOperation = TopoDS_Shape (*)(const TopoDS_Shape&, const TopoDS_Shape&, BRepTools_History*);
+
+    void applyTool(FeatureId id, const TopoDS_Shape& tool, const geometry::FaceNames& toolNames, ToolOperation op,
+                   const char* missed)
+    {
+        auto& bodies = m_model.bodies;
+        bool any = false;
+        for (auto body = bodies.begin(); body != bodies.end();) {
+            if (geometry::holdsSolid(body->shape) && geometry::overlaps(body->shape, tool)) {
+                BRepTools_History history;
+                reshape(*body, op(body->shape, tool, &history), history, id, tool, &toolNames);
+                any = true;
+                if (!geometry::holdsSolid(body->shape)) {
+                    body = bodies.erase(body);
+                    continue;
                 }
             }
-            if (!any) {
-                throw FeatureError("The intersection does not overlap any body");
-            }
-            std::erase_if(bodies, [](const Body& body) { return geometry::isEmpty(body.shape); });
-            return;
+            ++body;
         }
+        if (!any) {
+            throw FeatureError(missed);
+        }
+    }
+
+    static void requireSolid(const Body& body)
+    {
+        if (!geometry::holdsSolid(body.shape)) {
+            throw FeatureError("This feature uses a body made of surfaces, which it can't change");
         }
     }
 
@@ -707,6 +704,7 @@ private:
         }
         for (auto& [index, picked] : edgesByBody) {
             Body& body = m_model.bodies[index];
+            requireSolid(body);
             BRepTools_History history;
             reshape(body, op(body.shape, picked.edges, picked.sizes, &history), history, id);
         }
@@ -739,6 +737,7 @@ private:
         }
         for (auto& [index, faces] : facesByBody) {
             Body& body = m_model.bodies[index];
+            requireSolid(body);
             BRepTools_History history;
             reshape(body, op(body.shape, faces, &history), history, id);
         }

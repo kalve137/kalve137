@@ -86,11 +86,14 @@ constexpr std::array kColumns{
     "max_x",
     "max_y",
     "max_z",
-    "skipped_surfaces",
+    "surface_bodies",
+    "reopen_surface_bodies",
+    "roundtrip_surface_bodies",
 };
 
 struct Counts {
     int solids = 0;
+    int surfaceBodies = 0;
     int faces = 0;
     double volume = 0.0;
     Bnd_Box box;
@@ -110,6 +113,7 @@ Counts countOf(const std::vector<TopoDS_Shape>& shapes)
         TopExp::MapShapes(shape, TopAbs_SOLID, solids);
         TopExp::MapShapes(shape, TopAbs_FACE, faces);
         counts.solids += solids.Extent();
+        counts.surfaceBodies += solids.IsEmpty() ? 1 : 0;
         counts.faces += faces.Extent();
         for (int i = 1; i <= solids.Extent(); ++i) {
             counts.volume += geometry::volume(solids(i));
@@ -275,10 +279,8 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
     try {
         QElapsedTimer timer;
         timer.start();
-        geometry::StepContent content = geometry::readStep(step);
-        std::vector<geometry::StepPart>& parts = content.parts;
+        std::vector<geometry::StepPart> parts = geometry::readStep(step).parts;
         result["read_ms"] = timer.restart();
-        result["skipped_surfaces"] = content.skippedSurfaces;
         result["parts"] = static_cast<int>(parts.size());
         result["components"] = componentCount(parts);
         result["colored"] = static_cast<int>(std::ranges::count_if(
@@ -294,6 +296,7 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
         const Counts counts = countOf(model.shapes());
         result["measure_ms"] = timer.restart();
         result["solids"] = counts.solids;
+        result["surface_bodies"] = counts.surfaceBodies;
         result["faces"] = counts.faces;
         result["volume"] = counts.volume;
         if (!counts.box.IsVoid()) {
@@ -323,7 +326,9 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
             core::ShapeStore shapes(core::shapeFolder(design));
             const core::Model reopened = core::recompute(core::loadDesign(design, shapes));
             result["reopen_ms"] = timer.restart();
-            result["reopen_solids"] = countOf(reopened.shapes()).solids;
+            const Counts reopenedCounts = countOf(reopened.shapes());
+            result["reopen_solids"] = reopenedCounts.solids;
+            result["reopen_surface_bodies"] = reopenedCounts.surfaceBodies;
         }
 
         stage = QStringLiteral("export");
@@ -338,10 +343,11 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
         result["roundtrip_ms"] = timer.restart();
         const Counts back = countOf(shapesOf(readBack));
         result["roundtrip_solids"] = back.solids;
+        result["roundtrip_surface_bodies"] = back.surfaceBodies;
         result["roundtrip_faces"] = back.faces;
         result["roundtrip_volume"] = back.volume;
         const bool same =
-            back.solids == counts.solids && back.faces == counts.faces &&
+            back.solids == counts.solids && back.surfaceBodies == counts.surfaceBodies && back.faces == counts.faces &&
             std::abs(back.volume - counts.volume) <= kVolumeTolerance * std::max(1.0, std::abs(counts.volume));
         result["roundtrip"] = same ? "same" : "differs";
         result["status"] = "ok";

@@ -29,7 +29,7 @@ ImportedStep readStepForImport(const std::filesystem::path& path, const geometry
 {
     const auto report = [&](double done) { return !progress || progress(done); };
     geometry::StepContent content = geometry::readStep(path, [&](double done) { return report(done * kReadShare); });
-    ImportedStep imported{.parts = std::move(content.parts), .meshes = {}, .skippedSurfaces = content.skippedSurfaces};
+    ImportedStep imported{.parts = std::move(content.parts), .meshes = {}, .surfaceParts = content.surfaceParts};
     const std::size_t count = imported.parts.size();
     for (std::size_t i = 0; i < count; ++i) {
         if (!report(kReadShare + (1.0 - kReadShare) * static_cast<double>(i) / static_cast<double>(count))) {

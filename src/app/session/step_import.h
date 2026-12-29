@@ -17,7 +17,7 @@ namespace kalve137::app {
 struct ImportedStep {
     std::vector<geometry::StepPart> parts;
     std::vector<std::shared_ptr<const snapshot::Mesh>> meshes;
-    int skippedSurfaces = 0;
+    int surfaceParts = 0;
 };
 
 core::ImportFeature importFeature(const std::filesystem::path& path, std::vector<geometry::StepPart> parts);

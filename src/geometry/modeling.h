@@ -29,7 +29,7 @@ TopoDS_Shape common(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_Hist
 TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& placements,
                      BRepTools_History* history = nullptr);
 bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b);
-bool isEmpty(const TopoDS_Shape& shape);
+bool holdsSolid(const TopoDS_Shape& shape);
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,
                     BRepTools_History* history = nullptr);

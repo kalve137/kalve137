@@ -104,7 +104,9 @@ std::optional<FilletPlan> filletPlan(const core::Model& model, core::FeatureId t
     std::vector<const core::Body*> bodies;
     bodies.reserve(model.bodies.size());
     for (const core::Body& body : model.bodies) {
-        bodies.push_back(&body);
+        if (geometry::holdsSolid(body.shape)) {
+            bodies.push_back(&body);
+        }
     }
     std::ranges::stable_sort(bodies, std::greater{},
                              [](const core::Body* body) { return countOf(body->shape, TopAbs_FACE); });

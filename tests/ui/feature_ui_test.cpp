@@ -2,18 +2,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/session/design_session.h"
+#include "app/session/step_import.h"
 #include "app/shell/main_window.h"
 #include "app/view/camera_commands.h"
+#include "geometry/exchange.h"
+#include "geometry/shapes.h"
 #include "scenario.h"
 #include "ui_test.h"
 
 #include <gtest/gtest.h>
 
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS_Shape.hxx>
+#include <gp_Trsf.hxx>
+
 #include <QElapsedTimer>
+#include <QStatusBar>
+#include <QTextBrowser>
 
 #include <algorithm>
 #include <cstdio>
 #include <numbers>
+#include <optional>
+#include <vector>
 
 namespace kalve137::uitest {
 namespace {
@@ -145,6 +158,117 @@ TEST_F(FeatureTest, DrillsAHoleInTheTopFace)
     EXPECT_LT(volume(*ui), kBlockVolume - std::numbers::pi * 9.0 * 8.0 + kTolerance) << ui->state().dump(2);
     EXPECT_GT(faces(*ui), 6);
     expectHealthy();
+}
+
+constexpr double kSkinSide = 16.0;
+const gp_Pnt kSkinTop(40, 0, kSkinSide);
+const gp_Pnt kSkinEdge(40, -kSkinSide / 2, kSkinSide);
+const QString kSurfaceRefusal =
+    QStringLiteral("Pick a solid body. This one is made of surfaces, which this tool can't change");
+
+TopoDS_Shape skinAt(const gp_Pnt& corner, double width, double depth, double height)
+{
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(gp_Pnt(), corner));
+    return TopExp_Explorer(geometry::makeBox(width, depth, height), TopAbs_SHELL)
+        .Current()
+        .Moved(TopLoc_Location(move));
+}
+
+void addSkin(UiDriver& ui, const TopoDS_Shape& skin)
+{
+    ui.window().addImport("skin.step", {.parts = {{"Skin", skin, std::nullopt}}, .meshes = {}, .surfaceParts = 1});
+    homeView(ui);
+}
+
+TEST_F(FeatureTest, ASurfaceBodyIsRefusedByFilletAndTakenByMove)
+{
+    addSkin(*ui, skinAt(gp_Pnt(40 - kSkinSide / 2, -kSkinSide / 2, 0), kSkinSide, kSkinSide, kSkinSide));
+    ASSERT_EQ(ui->state()["bodies"].size(), 2U) << ui->state().dump(2);
+    const std::size_t features = ui->document().features().size();
+    struct Refused {
+        const char* command;
+        gp_Pnt at;
+    };
+    for (const auto& [command, at] :
+         {Refused{"Fillet", kSkinEdge}, Refused{"Chamfer", kSkinEdge}, Refused{"Shell", kSkinTop},
+          Refused{"Press Pull", kSkinTop}, Refused{"Press Pull", kSkinEdge}, Refused{"Pattern", kSkinTop},
+          Refused{"Hole", kSkinTop}}) {
+        SCOPED_TRACE(command);
+        ui->trigger(command);
+        ui->click(at);
+        EXPECT_EQ(ui->statusText(), kSurfaceRefusal);
+        EXPECT_TRUE(ui->state()["featurePanel"]) << "a refused pick keeps the tool open";
+        ui->save(std::string("refused by ") + command);
+        ui->key(Qt::Key_Escape);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    }
+    EXPECT_EQ(ui->document().features().size(), features);
+
+    ui->trigger("Fillet");
+    ui->window().statusBar()->clearMessage();
+    const QPointF corner(10, 10);
+    ui->drag(corner, QPointF(ui->canvas()->width() - 10, ui->canvas()->height() - 10));
+    EXPECT_TRUE(ui->selectionText().startsWith("9 Edges")) << ui->selectionText().toStdString();
+    EXPECT_NE(ui->statusText(), kSurfaceRefusal) << "a box selection skips surfaces quietly";
+    ui->key(Qt::Key_Escape);
+
+    ui->trigger("Move");
+    ui->click(kSkinTop);
+    ui->fill("Z distance", "5");
+    ui->save("moved skin");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(ui->document().features().size(), features + 1);
+    EXPECT_NEAR(geometry::areaCentroid(ui->session().model().bodies[1].shape).Z(), kSkinSide / 2 + 5.0, kTolerance);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+    expectHealthy();
+}
+
+TEST_F(FeatureTest, PropertiesGiveASurfaceBodyNoVolume)
+{
+    addSkin(*ui, skinAt(gp_Pnt(40 - kSkinSide / 2, -kSkinSide / 2, 0), kSkinSide, kSkinSide, kSkinSide));
+    QString text;
+    answerDialog([&text](QWidget& widget) {
+        text = widget.findChild<QTextBrowser*>()->toPlainText();
+        widget.close();
+    });
+    ui->trigger("Properties...");
+    const QString volumeRow = QStringLiteral("%1 mm³").arg(kBlockVolume, 0, 'f', 2);
+    EXPECT_EQ(text.count("Surface area"), 3) << text.toStdString();
+    EXPECT_EQ(text.count("Volume"), 2) << text.toStdString();
+    EXPECT_EQ(text.count("Center of mass"), 2) << text.toStdString();
+    EXPECT_EQ(text.count(volumeRow), 2) << "the total leaves the surface out\n" << text.toStdString();
+}
+
+TEST_F(FeatureTest, ASurfaceOnASolidLeavesItsFacesAndEdgesPickable)
+{
+    ui->session().reset({}, {});
+    const gp_Pnt corner(-kBlockWidth / 2, -kBlockDepth / 2, 0);
+    const TopoDS_Shape skin = skinAt(corner, kBlockWidth, kBlockDepth, kBlockHeight);
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(gp_Pnt(), corner));
+    const TopoDS_Shape solid = geometry::makeBox(kBlockWidth, kBlockDepth, kBlockHeight).Moved(TopLoc_Location(move));
+    ui->window().addImport(
+        "coated.step",
+        {.parts = {{"Skin", skin, std::nullopt}, {"Block", solid, std::nullopt}}, .meshes = {}, .surfaceParts = 1});
+    homeView(*ui);
+    ui->session().setBodyVisible(ui->session().model().bodies[0].key(), false);
+    ui->settle();
+
+    const auto pick = [this](const char* command, const gp_Pnt& at, const QString& field, const QString& value) {
+        SCOPED_TRACE(command);
+        ui->trigger(command);
+        ui->click(at);
+        ui->fill(field, value);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        expectHealthy();
+        EXPECT_LT(volume(*ui, 1), kBlockVolume - 1.0);
+        ui->trigger("Undo");
+        EXPECT_NEAR(volume(*ui, 1), kBlockVolume, kTolerance);
+    };
+    pick("Fillet", kTopFrontEdge, "Radius", "2");
+    pick("Shell", kTopFace, "Thickness", "2");
+    pick("Hole", gp_Pnt(0, 0, kBlockHeight), "Depth", "8");
 }
 
 TEST_F(FeatureTest, UndoesToEmptyAndRedoesToTheEnd)

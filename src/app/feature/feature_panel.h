@@ -111,6 +111,7 @@ private:
     void updateHandles(const Resolved& resolved);
     void publishHandles();
     void onSelectionChanged();
+    bool changesSolids() const;
     void togglePick(const Pick& pick);
     bool handOffPressPull(const Pick& pick);
     void toggleProfile(core::ProfileRef& ref, const Pick& pick);

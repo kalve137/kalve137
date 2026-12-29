@@ -65,7 +65,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Marking menu list sits lower and skips disabled and duplicate recent commands
 - Clicking dimension label edits it without moving mouse first
 - Autosave no longer risks damaged recovery file when shapes change while it writes
-- STEP import reports skipped surface pieces and files that hold only surfaces
+- STEP import keeps parts made of surfaces as bodies to view, move, color and measure
 - STEP export keeps names and colors of moved and copied bodies
 - STEP import names unnamed parts after their folder or file
 - Damaged shape file shows message instead of crashing Kalve 137

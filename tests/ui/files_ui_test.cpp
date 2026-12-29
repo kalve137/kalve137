@@ -89,9 +89,9 @@ QToolButton* openCancel(app::MainWindow& window)
     return nullptr;
 }
 
-QString skippedNotice(const app::MainWindow& window)
+QString surfaceNotice(const app::MainWindow& window)
 {
-    const auto* notice = window.findChild<QLabel*>("skippedSurfaces");
+    const auto* notice = window.findChild<QLabel*>("surfaceParts");
     return notice != nullptr && notice->isVisible() ? notice->text() : QString();
 }
 
@@ -245,11 +245,11 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
     EXPECT_LE(pendingAnswers(), 1U);
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
-    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The file holds solids only";
+    EXPECT_EQ(surfaceNotice(ui->window()), QString()) << "The file holds solids only";
     ui->save("imported");
 }
 
-TEST_F(FilesTest, ImportSaysHowManySurfacesItSkippedUntilDismissed)
+TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
 {
     const TopoDS_Shape box = geometry::makeBox(kBoxSide, kBoxSide, kBoxSide);
     const auto apart = [](TopAbs_ShapeEnum kind) {
@@ -272,61 +272,73 @@ TEST_F(FilesTest, ImportSaysHowManySurfacesItSkippedUntilDismissed)
     const QStatusBar& bar = *ui->window().statusBar();
 
     importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}, {"Patch", patch, std::nullopt}});
-    ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
-    const QString two = QStringLiteral("2 surface pieces were skipped. Kalve 137 imports solids only.");
-    EXPECT_EQ(skippedNotice(ui->window()), two);
+    ASSERT_EQ(ui->state()["bodies"].size(), 3U) << ui->state().dump(2);
+    const QString two = QStringLiteral("2 parts are made of surfaces and can't be cut");
+    EXPECT_EQ(surfaceNotice(ui->window()), two);
     EXPECT_EQ(bar.currentMessage(), QStringLiteral("Imported mixed.step"));
     ASSERT_TRUE(QTest::qWaitFor([&bar] { return bar.currentMessage().isEmpty(); }, kStatusTimeoutMs));
-    EXPECT_EQ(skippedNotice(ui->window()), two) << "The notice went with the status message";
+    EXPECT_EQ(surfaceNotice(ui->window()), two) << "The notice went with the status message";
 
     const QSize wide = ui->window().size();
     for (const app::theme::Scheme scheme : {app::theme::Scheme::Dark, app::theme::Scheme::Light}) {
         app::theme::setScheme(scheme);
         const std::string theme = scheme == app::theme::Scheme::Dark ? "dark" : "light";
-        ui->save(theme + " skipped surfaces");
+        ui->save(theme + " surface parts");
         ui->window().resize(kNarrowWindowWidth, wide.height());
         ui->settle(kLateResultMs);
         ASSERT_EQ(ui->window().width(), kNarrowWindowWidth);
-        for (const char* name : {"skippedSurfaces", "skippedDismiss"}) {
+        for (const char* name : {"surfaceParts", "surfaceDismiss"}) {
             const auto* part = bar.findChild<QWidget*>(name);
             EXPECT_TRUE(bar.rect().contains(part->geometry())) << name << " leaves a narrow window";
             EXPECT_GE(part->width(), part->sizeHint().width()) << name << " is cut off in a narrow window";
         }
-        ui->save(theme + " skipped surfaces narrow");
+        ui->save(theme + " surface parts narrow");
         ui->window().resize(wide);
         ui->settle(kLateResultMs);
     }
     app::theme::setScheme(app::theme::Scheme::Dark);
 
-    ui->click(bar.findChild<QToolButton*>("skippedDismiss"));
-    EXPECT_EQ(skippedNotice(ui->window()), QString());
+    ui->click(bar.findChild<QToolButton*>("surfaceDismiss"));
+    EXPECT_EQ(surfaceNotice(ui->window()), QString());
 
     importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}});
-    EXPECT_EQ(skippedNotice(ui->window()),
-              QStringLiteral("1 surface piece was skipped. Kalve 137 imports solids only."));
+    EXPECT_EQ(surfaceNotice(ui->window()), QStringLiteral("1 part is made of surfaces and can't be cut"));
     importParts({{"Box", box, std::nullopt}});
-    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The last import skipped nothing";
+    EXPECT_EQ(surfaceNotice(ui->window()), QString()) << "The last import holds solids only";
 
     importParts({{"Box", box, std::nullopt}, {"Skin", skin, std::nullopt}});
-    EXPECT_NE(skippedNotice(ui->window()), QString());
+    EXPECT_NE(surfaceNotice(ui->window()), QString());
     ui->session().markSaved({});
     ui->trigger("New Design");
-    EXPECT_EQ(skippedNotice(ui->window()), QString()) << "The notice outlived its design";
+    EXPECT_EQ(surfaceNotice(ui->window()), QString()) << "The notice outlived its design";
 
-    allowProblem("Import Failed");
-    choose({{"Skin", skin, std::nullopt}});
+    const auto exportStl = [this](const char* name) {
+        const std::filesystem::path stl = scratch() / name;
+        answerFile(stl);
+        ui->trigger("Export STL...");
+        return std::filesystem::exists(stl);
+    };
+    importParts({{"Skin", skin, std::nullopt}});
+    ASSERT_EQ(ui->state()["bodies"].size(), 1U) << "A file with only surfaces opens";
+    EXPECT_EQ(surfaceNotice(ui->window()), QStringLiteral("1 part is made of surfaces and can't be cut"));
+    allowProblem("Export Failed");
     QString refusal;
+    answerFile(scratch() / "none.stl");
     answerDialog([&refusal](QWidget& widget) {
         if (const auto* message = qobject_cast<QMessageBox*>(&widget)) {
             refusal = message->text();
         }
         widget.close();
     });
-    ui->trigger("Import STEP...");
-    EXPECT_EQ(refusal, QStringLiteral("The STEP file holds only surfaces. Kalve 137 imports solids only."));
-    EXPECT_TRUE(ui->document().features().empty());
-    EXPECT_FALSE(ui->state()["dirty"]);
-    EXPECT_EQ(skippedNotice(ui->window()), QString());
+    ui->trigger("Export STL...");
+    EXPECT_EQ(refusal, QStringLiteral("No solids to export"));
+
+    importParts({{"Box", box, std::nullopt}});
+    EXPECT_TRUE(exportStl("one.stl"));
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Exported one.stl without 1 part made of surfaces"));
+    importParts({{"Patch", patch, std::nullopt}});
+    EXPECT_TRUE(exportStl("two.stl"));
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Exported two.stl without 2 parts made of surfaces"));
 }
 
 TEST_F(FilesTest, EveryWayToStartADesignLeavesOriginBehind)
