@@ -5,6 +5,7 @@
 
 #include "app/session/design_load.h"
 #include "core/document.h"
+#include "core/history.h"
 #include "core/naming.h"
 #include "core/recompute.h"
 #include "core/snapshot_cache.h"
@@ -49,6 +50,8 @@ public:
     const std::filesystem::path& path() const { return m_path; }
     bool isDirty() const { return m_visibilityUnsaved || !m_undo.isSaved(); }
     void markSaved(std::filesystem::path path);
+    const std::optional<core::FileStamp>& onDisk() const { return m_onDisk; }
+    bool isChangedOutside() const;
     QString displayName() const;
 
     bool isVisible(core::FeatureId id) const { return m_document.isVisible(id); }
@@ -80,6 +83,7 @@ private:
     pick::SceneRays m_rays;
     core::UndoStack m_undo;
     std::filesystem::path m_path;
+    std::optional<core::FileStamp> m_onDisk;
     bool m_visibilityUnsaved = false;
     double m_recomputeMs = 0.0;
 };

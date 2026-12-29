@@ -5,6 +5,7 @@
 #include "ui_test.h"
 
 #include "app/diagnostics/problem_report.h"
+#include "app/feature/feature_panel.h"
 #include "app/panels/parameters_dialog.h"
 #include "app/session/autosave.h"
 #include "app/session/design_load.h"
@@ -35,11 +36,15 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSessionManager>
+#include <QSettings>
 #include <QSize>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -51,8 +56,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -184,6 +191,23 @@ std::filesystem::path plantRecovery(const std::filesystem::path& design, const s
     return recovery;
 }
 
+void noteRecovery(const std::filesystem::path& recovery, const std::string& name, const std::filesystem::path& source)
+{
+    std::filesystem::path note = recovery;
+    note.replace_extension(".json");
+    std::ofstream(note) << nlohmann::json{{"name", name}, {"source", log::utf8(source)}}.dump();
+}
+
+std::size_t designsUnder(const std::filesystem::path& folder)
+{
+    std::size_t count = 0;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder, ec)) {
+        count += entry.path().extension() == ".k137" && entry.is_regular_file() ? 1 : 0;
+    }
+    return count;
+}
+
 void drawFrame(UiDriver& ui)
 {
     if (render::Viewport* canvas = ui.viewport()) {
@@ -205,26 +229,65 @@ std::vector<std::filesystem::path> recoveries()
     return found;
 }
 
+void choose(QWidget& widget, const QString& choice)
+{
+    for (QAbstractButton* button : widget.findChildren<QAbstractButton*>()) {
+        if (button->text() == choice) {
+            button->click();
+            return;
+        }
+    }
+    ADD_FAILURE() << "No " << choice.toStdString() << " button";
+    widget.close();
+}
+
 void answerRecovery(const QString& choice)
 {
     answerDialog([choice](QWidget& widget) {
-        auto* box = qobject_cast<QMessageBox*>(&widget);
+        EXPECT_EQ(widget.windowTitle(), QStringLiteral("Recover Design"));
+        choose(widget, choice);
+    });
+}
+
+void answerRecoveryOf(const QString& name, const QString& choice, bool& asked)
+{
+    answerDialog([name, choice, &asked](QWidget& widget) {
+        const auto* box = qobject_cast<QMessageBox*>(&widget);
         ASSERT_NE(box, nullptr);
-        EXPECT_EQ(box->windowTitle(), QStringLiteral("Recover Design"));
-        for (QAbstractButton* button : box->buttons()) {
-            if (button->text() == choice) {
-                button->click();
-                return;
-            }
-        }
-        ADD_FAILURE() << "No " << choice.toStdString() << " button";
-        box->close();
+        EXPECT_EQ(box->text(), QStringLiteral("Kalve 137 closed before %1 was saved.").arg(name));
+        asked = true;
+        choose(widget, choice);
+    });
+}
+
+void answerReplace(const QString& question, const QString& choice)
+{
+    answerDialog([question, choice](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr) << widget.windowTitle().toStdString();
+        EXPECT_EQ(box->text(), question);
+        EXPECT_EQ(box->defaultButton(), box->button(QMessageBox::Cancel));
+        choose(*box, choice);
     });
 }
 
 QTimer* autosaveTimer(UiDriver& ui)
 {
     return ui.window().findChild<app::Autosave*>()->findChild<QTimer*>();
+}
+
+bool autosave(UiDriver& ui)
+{
+    QTimer* timer = autosaveTimer(ui);
+    timer->start(0);
+    return QTest::qWaitFor([timer] { return !timer->isActive(); });
+}
+
+bool failAutosave(UiDriver& ui)
+{
+    QTimer* timer = autosaveTimer(ui);
+    timer->start(0);
+    return QTest::qWaitFor([timer] { return timer->remainingTime() > 0; });
 }
 
 void importBoxes(UiDriver& ui, int count)
@@ -383,9 +446,7 @@ TEST_F(FilesTest, WorkSurvivesFolderAndFileNamesWithAnyLetters)
     ui->trigger("Version History...");
     EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "The first version is not back";
 
-    QTimer* timer = autosaveTimer(*ui);
-    timer->start(0);
-    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ASSERT_TRUE(autosave(*ui));
     ui.reset();
     answerRecovery("Recover");
     ui = std::make_unique<UiDriver>();
@@ -596,6 +657,65 @@ TEST_F(FilesTest, NewDesignAsksBeforeDroppingChanges)
     EXPECT_EQ(discardText, QStringLiteral("Don't Save"));
     EXPECT_TRUE(ui->document().features().empty());
     EXPECT_FALSE(ui->state()["dirty"]);
+}
+
+TEST_F(FilesTest, AnOpenToolWithAResultCountsAsUnsaved)
+{
+    const std::vector<std::pair<const char*, std::function<void()>>> ways{
+        {"New Design", [this] { ui->trigger("New Design"); }},
+        {"Open Design", [this] { ui->trigger("Open Design..."); }},
+        {"Open Sample", [this] { ui->trigger("Open Sample"); }},
+        {"file open event", [] { requestOpen(sample()); }},
+        {"close", [this] { EXPECT_FALSE(ui->window().close()); }},
+    };
+    const auto expectQuestion = [&](const QString& tool) {
+        for (const auto& [name, leave] : ways) {
+            SCOPED_TRACE(name);
+            answerDialog([&tool](QWidget& widget) {
+                const auto* box = qobject_cast<QMessageBox*>(&widget);
+                EXPECT_EQ(box != nullptr ? box->informativeText().toStdString() : "no question",
+                          "The open " + tool.toStdString() + " is not finished and won't be saved.");
+                widget.close();
+            });
+            leave();
+            EXPECT_EQ(pendingAnswers(), 0U) << "The open tool went without a question";
+            EXPECT_TRUE(ui->state()["featurePanel"]);
+        }
+    };
+    const auto saved = [this] {
+        ui->trigger("Save");
+        return ui->statusText().toStdString();
+    };
+
+    block(*ui);
+    answerFile(scratch() / "part.k137");
+    ui->trigger("Save");
+    ui->trigger("Fillet");
+    ASSERT_TRUE(ui->state()["featurePanel"]);
+    EXPECT_EQ(saved(), "Saved part.k137") << "A tool without a result has nothing to lose";
+    ui->key(Qt::Key_Escape);
+
+    ui->trigger("Offset Plane");
+    ui->click(ui->originPlane(core::OriginPlane::XY));
+    ASSERT_TRUE(ui->button("OK")->isEnabled());
+    expectQuestion("Offset Plane");
+    EXPECT_EQ(saved(), "Saved part.k137 without the open Offset Plane");
+    EXPECT_TRUE(ui->state()["featurePanel"]);
+    ui->key(Qt::Key_Escape);
+    ASSERT_FALSE(ui->state()["featurePanel"]);
+
+    auto* panel = ui->window().findChild<app::FeaturePanel*>();
+    panel->edit(ui->document().features().back().id);
+    ASSERT_TRUE(ui->button("OK")->isEnabled());
+    EXPECT_EQ(saved(), "Saved part.k137") << "An edit that changes nothing has nothing to lose";
+    ui->fill("Distance", "25", false);
+    expectQuestion("Extrude");
+    EXPECT_EQ(saved(), "Saved part.k137 without the open Extrude");
+
+    answerMessage(QMessageBox::Discard);
+    ui->trigger("New Design");
+    EXPECT_TRUE(ui->document().features().empty());
+    EXPECT_FALSE(ui->state()["featurePanel"]);
 }
 
 TEST_F(FilesTest, ClosingTheRecoveryPromptKeepsTheAutosave)
@@ -951,6 +1071,126 @@ TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
     EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
 }
 
+TEST_F(FilesTest, ARecoveryOlderThanTheSavedDesignSaysSo)
+{
+    block(*ui);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+    const std::filesystem::path recovery = plantRecovery(design, "older");
+    noteRecovery(recovery, "part", design);
+    const auto shortTime = [](const std::filesystem::path& file) {
+        const QFileInfo info(QString::fromStdU16String(file.u16string()));
+        return QLocale().toString(info.lastModified(), QLocale::ShortFormat);
+    };
+    std::filesystem::last_write_time(recovery, std::filesystem::last_write_time(design) - std::chrono::hours(1));
+
+    answerDialog([&](QWidget& widget) {
+        auto* box = qobject_cast<QMessageBox*>(&widget);
+        ASSERT_NE(box, nullptr);
+        EXPECT_EQ(box->text(), QStringLiteral("part was saved again after this recovery."));
+        const QString details = box->informativeText();
+        EXPECT_TRUE(details.contains(shortTime(recovery))) << details.toStdString();
+        EXPECT_TRUE(details.contains(shortTime(design))) << details.toStdString();
+        EXPECT_TRUE(details.endsWith("Recover the older state?")) << details.toStdString();
+        ASSERT_NE(box->defaultButton(), nullptr);
+        EXPECT_EQ(box->defaultButton()->text(), QStringLiteral("Not Now"));
+        EXPECT_FALSE(box->defaultButton()->isHidden());
+        box->defaultButton()->click();
+    });
+    ui = std::make_unique<UiDriver>();
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_TRUE(ui->document().features().empty());
+    EXPECT_TRUE(std::filesystem::exists(recovery));
+}
+
+TEST_F(FilesTest, EveryWaitingRecoveryIsOfferedNewestFirst)
+{
+    block(*ui);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+    const auto plant = [&design](const std::string& name, int hoursAgo) {
+        const std::filesystem::path recovery = plantRecovery(design, name);
+        noteRecovery(recovery, name, {});
+        std::filesystem::last_write_time(recovery,
+                                         std::filesystem::last_write_time(design) - std::chrono::hours(hoursAgo));
+        return recovery;
+    };
+    const std::filesystem::path third = plant("alpha", 3);
+    const std::filesystem::path first = plant("bravo", 1);
+    const std::filesystem::path fourth = plant("charlie", 4);
+    const std::filesystem::path second = plant("delta", 2);
+
+    std::array<bool, 4> asked{};
+    answerRecoveryOf("bravo", "Discard", asked[0]);
+    answerRecoveryOf("delta", "Recover", asked[1]);
+    answerRecoveryOf("alpha", "Recover", asked[2]);
+    answerMessage(QMessageBox::Cancel);
+    answerRecoveryOf("charlie", "Discard", asked[3]);
+    ui = std::make_unique<UiDriver>();
+    EXPECT_TRUE(QTest::qWaitFor([&asked] { return asked[3]; }, kStartupOpenMs));
+    ui->settle(kLateResultMs);
+    EXPECT_EQ(asked, (std::array<bool, 4>{true, true, true, true}));
+    EXPECT_FALSE(std::filesystem::exists(first));
+    EXPECT_TRUE(std::filesystem::exists(second)) << "The recovered design has no file on disk";
+    EXPECT_TRUE(std::filesystem::exists(third)) << "Cancel before a second recovery threw it away";
+    EXPECT_FALSE(std::filesystem::exists(fourth));
+    EXPECT_EQ(ui->document().features().size(), 2U);
+    EXPECT_TRUE(ui->state()["dirty"]);
+}
+
+TEST_F(FilesTest, ADesignGivenDuringRecoveryWaitsAndAsks)
+{
+    block(*ui);
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    ui->trigger("Save");
+    ui.reset();
+    const std::filesystem::path recovery = plantRecovery(design, "manual-recovery");
+
+    for (const bool atLaunch : {false, true}) {
+        SCOPED_TRACE(atLaunch ? "command line" : "file open event");
+        app::MainWindow window(app::startupFromEnvironment());
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(kStartupWindowSize);
+        const auto* session = window.findChild<app::DesignSession*>();
+        ASSERT_NE(session, nullptr);
+        answerDialog([atLaunch, &window](QWidget& widget) {
+            QTest::qWait(kLateResultMs);
+            if (!atLaunch) {
+                QTimer::singleShot(0, &window, [&window] {
+                    EXPECT_TRUE(window.isOpening());
+                    requestOpen(sample());
+                });
+            }
+            choose(widget, "Recover");
+        });
+        bool asked = false;
+        answerDialog([&asked, session](QWidget& widget) {
+            const auto* box = qobject_cast<QMessageBox*>(&widget);
+            ASSERT_NE(box, nullptr);
+            EXPECT_EQ(box->text(), QStringLiteral("Save changes to Untitled?"));
+            EXPECT_EQ(session->document().features().size(), 2U);
+            asked = true;
+            box->button(QMessageBox::Cancel)->click();
+        });
+        if (atLaunch) {
+            window.openDesignWhenShown(sample());
+        }
+        window.show();
+        EXPECT_TRUE(QTest::qWaitFor([&asked] { return asked; }, kStatusTimeoutMs))
+            << "The given design pushed the recovered one out";
+        QTest::qWait(kLateResultMs);
+        EXPECT_EQ(session->document().features().size(), 2U);
+        EXPECT_TRUE(session->isDirty());
+        EXPECT_TRUE(std::filesystem::exists(recovery));
+        pendingAnswers();
+    }
+}
+
 TEST_F(FilesTest, RecoveringKeepsTheAutosaveUntilTheDesignIsSaved)
 {
     block(*ui);
@@ -972,7 +1212,7 @@ TEST_F(FilesTest, RecoveringKeepsTheAutosaveUntilTheDesignIsSaved)
         EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
         EXPECT_TRUE(ui->state()["dirty"]);
         const app::FoundRecoveries secondStart = app::Autosave::findRecoveries();
-        EXPECT_FALSE(secondStart.newest.has_value()) << "A second Kalve offers what the first one holds";
+        EXPECT_TRUE(secondStart.newestFirst.empty()) << "A second Kalve offers what the first one holds";
         EXPECT_TRUE(secondStart.unreadable.empty());
     }
 
@@ -997,15 +1237,10 @@ TEST_F(FilesTest, AutosaveAfterRecoveringReplacesTheOldOneOnlyWhenComplete)
     ASSERT_TRUE(ui->window().waitUntilOpened());
     importBoxes(*ui, 2);
 
-    const auto autosave = [this] {
-        QTimer* timer = autosaveTimer(*ui);
-        timer->start(0);
-        EXPECT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
-    };
     const std::filesystem::path blocker = recoveryFolder() / "manual-recovery.k137.saving";
     std::filesystem::create_directories(blocker);
     allowProblem("Autosave failed");
-    autosave();
+    EXPECT_TRUE(failAutosave(*ui)) << "Autosave gave up";
     ui.reset();
     std::filesystem::remove(blocker);
     EXPECT_EQ(recoveries(), std::vector{recovery});
@@ -1015,7 +1250,7 @@ TEST_F(FilesTest, AutosaveAfterRecoveringReplacesTheOldOneOnlyWhenComplete)
     ASSERT_TRUE(ui->window().waitUntilOpened());
     EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "A failed autosave cost the recovery";
     importBoxes(*ui, 2);
-    autosave();
+    EXPECT_TRUE(autosave(*ui));
     ui.reset();
     EXPECT_EQ(recoveries(), std::vector{recovery}) << "The next start offers the same work twice";
 
@@ -1027,6 +1262,74 @@ TEST_F(FilesTest, AutosaveAfterRecoveringReplacesTheOldOneOnlyWhenComplete)
     answerMessage(QMessageBox::Discard);
     ui->trigger("New Design");
     EXPECT_TRUE(recoveries().empty()) << "Discarded work is offered again";
+}
+
+TEST_F(FilesTest, AFailingAutosaveSaysSoOnceAndTriesAgain)
+{
+    allowProblem("Autosave failed");
+    const QTimer* timer = autosaveTimer(*ui);
+    const auto autosaveFails = [&] {
+        importBoxes(*ui, 1);
+        ui->window().statusBar()->clearMessage();
+        EXPECT_TRUE(failAutosave(*ui)) << "Autosave gave up";
+        return ui->window().statusBar()->currentMessage().toStdString();
+    };
+    importBoxes(*ui, 1);
+    EXPECT_TRUE(autosave(*ui));
+    ASSERT_TRUE(QTest::qWaitFor([] { return recoveries().size() == 1; }));
+    const std::filesystem::path recovery = recoveries().front();
+    std::filesystem::path blocker = recovery;
+    blocker += ".saving";
+
+    for (const char* run : {"first run of failures", "second run of failures"}) {
+        SCOPED_TRACE(run);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !std::filesystem::exists(blocker); }));
+        std::filesystem::create_directories(blocker);
+        EXPECT_EQ(autosaveFails(), "Autosave failed, save to keep your changes");
+        EXPECT_EQ(autosaveFails(), "") << "The same run of failures is told twice";
+
+        std::filesystem::remove(blocker);
+        EXPECT_TRUE(autosave(*ui));
+        const std::size_t features = ui->document().features().size();
+        EXPECT_TRUE(QTest::qWaitFor([&] { return core::peekDesign(recovery).features == features; }));
+        ui->settle(kLateResultMs);
+        EXPECT_FALSE(timer->isActive());
+    }
+}
+
+TEST_F(FilesTest, SigningOutKeepsUnsavedWorkWithoutAsking)
+{
+    block(*ui);
+    EXPECT_TRUE(recoveries().empty());
+    alignas(QSessionManager) std::array<std::byte, sizeof(QSessionManager)> manager{};
+    emit qApp->commitDataRequest(*reinterpret_cast<QSessionManager*>(manager.data()));
+    ASSERT_EQ(recoveries().size(), 1U) << "Signing out loses what changed since the last autosave";
+    EXPECT_EQ(core::peekDesign(recoveries().front()).features, 2U);
+}
+
+TEST_F(FilesTest, SaveSaysOnceWhenTheVersionBeforeItIsNotKept)
+{
+    allowProblem("Keeping the previous version failed");
+    const std::filesystem::path design = scratch() / "part.k137";
+    const std::filesystem::path history = scratch() / core::kHistoryFolderName;
+    const auto savedMessage = [this] {
+        importBoxes(*ui, 1);
+        ui->trigger("Save");
+        EXPECT_FALSE(ui->state()["dirty"]);
+        return ui->statusText().toStdString();
+    };
+    answerFile(design);
+    EXPECT_EQ(savedMessage(), "Saved part.k137");
+    for (const char* run : {"first run of failures", "second run of failures"}) {
+        SCOPED_TRACE(run);
+        std::filesystem::remove_all(history);
+        std::ofstream(history) << "in the way";
+        EXPECT_EQ(savedMessage(), "Saved part.k137, the version before it could not be kept");
+        EXPECT_EQ(savedMessage(), "Saved part.k137");
+        std::filesystem::remove(history);
+        EXPECT_EQ(savedMessage(), "Saved part.k137");
+        EXPECT_EQ(core::versions(design).size(), 1U);
+    }
 }
 
 TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
@@ -1085,14 +1388,139 @@ TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
     EXPECT_TRUE(std::filesystem::exists(kept));
 }
 
+TEST_F(FilesTest, SaveAsksOnceBeforeReplacingAFileThatChangedOutside)
+{
+    const std::filesystem::path design = scratch() / "part.k137";
+    const std::filesystem::path other = scratch() / "other.k137";
+    const QString question = QStringLiteral("part.k137 was changed outside this window. Replace it?");
+    const auto featuresIn = [](const std::filesystem::path& file) { return core::peekDesign(file).features; };
+    const auto changeOutside = [&design] {
+        core::ShapeStore shapes(core::shapeFolder(design));
+        core::saveDesign(core::Document{}, design, shapes);
+    };
+    block(*ui);
+    answerFile(design);
+    ui->trigger("Save");
+    ui->trigger("Save");
+    EXPECT_TRUE(core::versions(design).empty()) << "Save without a change kept a version";
+
+    changeOutside();
+    answerReplace(question, "Cancel");
+    ui->trigger("Save");
+    EXPECT_EQ(featuresIn(design), 0U) << "Cancel replaced the file";
+
+    answerReplace(question, "Save As");
+    answerFile(other);
+    ui->trigger("Save");
+    EXPECT_EQ(featuresIn(design), 0U) << "Save As replaced the changed file";
+    EXPECT_EQ(featuresIn(other), 2U);
+
+    ui->window().openDesignAt(design);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->trigger("Save");
+    EXPECT_EQ(pendingAnswers(), 0U) << "Save asked nothing about the changed file";
+    std::filesystem::copy_file(other, design, std::filesystem::copy_options::overwrite_existing);
+    answerReplace(question, "Replace");
+    ui->trigger("Save");
+    EXPECT_EQ(pendingAnswers(), 0U) << "Save asked nothing about the changed file";
+    EXPECT_EQ(featuresIn(design), 0U);
+    ASSERT_EQ(core::versions(design).size(), 1U) << "The replaced file is gone";
+    EXPECT_EQ(featuresIn(core::versions(design).front().path), 2U);
+    ui->trigger("Save");
+    EXPECT_EQ(core::versions(design).size(), 1U);
+}
+
+TEST_F(FilesTest, SaveAsksWhereWhenTheDesignIsNoLongerInItsPlace)
+{
+    const std::filesystem::path folder = scratch() / "gone";
+    const std::filesystem::path design = folder / "part.k137";
+    const std::filesystem::path renamed = folder / "bracket.k137";
+    std::filesystem::create_directories(folder);
+    importBoxes(*ui, 1);
+    answerFile(design);
+    ui->trigger("Save");
+    const auto saveAndCancel = [this](const std::filesystem::path& start) {
+        answerDialog([start](QWidget& widget) {
+            const auto* dialog = qobject_cast<QFileDialog*>(&widget);
+            ASSERT_NE(dialog, nullptr);
+            std::error_code ec;
+            const std::filesystem::path shown(dialog->directory().absolutePath().toStdU16String());
+            EXPECT_TRUE(std::filesystem::equivalent(shown, start, ec)) << log::utf8(shown);
+            const QStringList names = dialog->selectedFiles();
+            EXPECT_EQ(QFileInfo(names.value(0)).fileName(), QStringLiteral("part.k137"));
+            widget.close();
+        });
+        ui->trigger("Save");
+        EXPECT_EQ(pendingAnswers(), 0U) << "Save went to the old place";
+        EXPECT_TRUE(ui->state()["dirty"]);
+        EXPECT_EQ(ui->statusText(), QStringLiteral("part.k137 is no longer in its folder, choose where to save it"));
+    };
+
+    std::filesystem::rename(design, renamed);
+    importBoxes(*ui, 1);
+    saveAndCancel(folder);
+    EXPECT_FALSE(std::filesystem::exists(design)) << "Save made a second file at the old place";
+
+    std::filesystem::rename(folder, scratch() / "moved");
+    QSettings().setValue("lastFolder", QString::fromStdU16String(scratch().u16string()));
+    saveAndCancel(scratch());
+    EXPECT_FALSE(std::filesystem::exists(folder)) << "Save built the old folder again";
+
+    answerFile(scratch() / "moved" / "bracket.k137");
+    answerMessage(QMessageBox::Yes);
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_EQ(core::peekDesign(scratch() / "moved" / "bracket.k137").features, 2U);
+}
+
+TEST_F(FilesTest, AFileWhoseEndingKalveAddsIsNotReplacedUnasked)
+{
+    block(*ui);
+    for (const auto& [command, ending] : std::vector<std::pair<const char*, const char*>>{
+             {"Save As...", ".k137"}, {"Export STEP...", ".step"}, {"Export STL...", ".stl"}}) {
+        SCOPED_TRACE(command);
+        const std::filesystem::path file = scratch() / (std::string("part") + ending);
+        const QString question = QStringLiteral("part%1 already exists. Replace it?").arg(ending);
+        std::ofstream(file) << "taken";
+        const auto isUntouched = [&file] { return core::readFile(file) == "taken"; };
+
+        answerFile(scratch() / "part");
+        answerReplace(question, "Cancel");
+        answerDialog([](QWidget& widget) {
+            EXPECT_NE(qobject_cast<QFileDialog*>(&widget), nullptr) << "Cancel didn't lead back to the file dialog";
+            widget.close();
+        });
+        ui->trigger(command);
+        EXPECT_EQ(pendingAnswers(), 0U);
+        EXPECT_TRUE(isUntouched());
+
+        answerFile(scratch() / "part");
+        answerReplace(question, "Replace");
+        ui->trigger(command);
+        EXPECT_EQ(pendingAnswers(), 0U);
+        EXPECT_FALSE(isUntouched());
+    }
+}
+
 TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
 {
     const std::filesystem::path design = scratch() / "part.k137";
-    const std::filesystem::path renamed = scratch() / "renamed.k137";
+    const std::filesystem::path renamed = scratch() / "moved" / "renamed.k137";
+    const auto versionSizes = [&design] {
+        std::vector<std::size_t> sizes;
+        for (const core::Version& version : core::versions(design)) {
+            sizes.push_back(core::peekDesign(version.path).features);
+        }
+        return sizes;
+    };
     importBoxes(*ui, 2);
     answerFile(design);
     ui->trigger("Save");
+    importBoxes(*ui, 2);
+    ui->trigger("Save");
+    ASSERT_EQ(versionSizes(), std::vector<std::size_t>{2});
     ui->trigger("New Design");
+    std::filesystem::create_directories(renamed.parent_path());
     std::filesystem::rename(design, renamed);
 
     importBoxes(*ui, 1);
@@ -1102,7 +1530,9 @@ TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
     ui->trigger("Save");
     EXPECT_FALSE(ui->state()["dirty"]);
     core::ShapeStore shapes(core::shapeFolder(design));
-    EXPECT_EQ(core::loadDesign(renamed, shapes).features().size(), 2U);
+    EXPECT_EQ(core::loadDesign(renamed, shapes).features().size(), 4U);
+    EXPECT_EQ(versionSizes(), std::vector<std::size_t>{1}) << "The new design lists versions of the renamed one";
+    EXPECT_EQ(designsUnder(scratch() / ".history"), 2U) << "A version of the renamed design is gone";
 
     const std::filesystem::path other = scratch() / "other.k137";
     ui->trigger("New Design");
@@ -1148,12 +1578,10 @@ TEST_F(FilesTest, AVisibilityChangeAloneIsKeptForRecovery)
     EXPECT_FALSE(timer->isActive());
     ui->session().setBodyVisible(body, false);
     ASSERT_TRUE(timer->isActive()) << "Autosave never heard of the change";
-    timer->start(0);
-    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ASSERT_TRUE(autosave(*ui));
     ui->session().setOriginVisible(true);
     ASSERT_TRUE(timer->isActive()) << "Autosave heard only of the first change";
-    timer->start(0);
-    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ASSERT_TRUE(autosave(*ui));
     ui.reset();
 
     answerRecovery("Recover");

@@ -52,9 +52,21 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 
 - Closing Recover Design prompt keeps autosave
 - Recovered design stays recoverable after another crash until it is saved or autosaved again
+- Recover Design shows when design was saved again after its recovery and doesn't suggest Recover then
+- Every unsaved design from crash is offered at next start, newest first
+- Design opened from file manager during recovery waits and asks before it replaces recovered one
+- Status bar shows when autosave fails and autosave tries again
+- Status bar shows when Save could not keep version before it
+- Unsaved work is autosaved when system signs out
+- Close, New and Open ask before they drop open tool that has result. Save names tool it leaves out
 - Recovery files that can't be read are kept and reported instead of deleted
 - Saving new design under name of renamed one keeps shapes of renamed design
 - Design given at launch asks before it replaces unsaved changes
+- Save asks before it replaces design file that changed outside window and keeps that file as version
+- Save asks for new place when design file was moved, renamed or its drive is gone
+- New design under name of renamed one starts with its own version history
+- Saving design keeps imported parts that other designs in its folder use
+- Save As and Export ask before they replace file when Kalve 137 adds ending to typed name
 - STEP files import with any letters in name
 - STL exports to folders and files with any letters in name
 - Log file is written with any letters in Windows user name

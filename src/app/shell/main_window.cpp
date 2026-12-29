@@ -223,6 +223,9 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             },
             Qt::QueuedConnection);
     }
+    connect(m_autosave, &Autosave::failed, this,
+            [this] { statusBar()->showMessage(tr("Autosave failed, save to keep your changes"), kMessageTimeoutMs); });
+    connect(qApp, &QGuiApplication::commitDataRequest, m_autosave, &Autosave::writeNow);
     connect(m_cameraCommands, &CameraCommands::menuRequested, this, &MainWindow::showMarkingMenu);
     if (m_viewportPicker != nullptr) {
         connect(m_cameraCommands, &CameraCommands::tapped, this, [this](QPointF position) {

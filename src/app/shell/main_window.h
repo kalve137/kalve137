@@ -69,6 +69,7 @@ struct FindingState;
 struct ImportedStep;
 struct LoadedDesign;
 struct Pick;
+struct Recovery;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -135,7 +136,10 @@ private:
     };
 
     void restoreSession();
-    void offerRecovery();
+    void offerRecoveries();
+    void offerNextRecovery();
+    bool wantsRecovery(const Recovery& recovery);
+    void recover(const std::shared_ptr<Recovery>& recovery);
     void startOpening(Opening opening, std::function<std::unique_ptr<LoadedDesign>(LoadProgress&)> job);
     void adoptOpened(const std::shared_ptr<LoadedDesign>& design);
     void failOpening(const QString& message);
@@ -150,6 +154,8 @@ private:
     core::ShapeStore& shapesOf(const std::filesystem::path& design);
     void newDesign();
     void openDesign();
+    void announceOpening(const std::filesystem::path& path);
+    void openWhenFree(const std::filesystem::path& path);
     void openRequestedDesign();
     void openSample();
     void newProject();
@@ -243,6 +249,9 @@ private:
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
     bool m_opensWhenShown = false;
+    std::vector<Recovery> m_waitingRecoveries;
+    bool m_offeringRecoveries = true;
+    std::optional<std::filesystem::path> m_toldVersionLost;
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;

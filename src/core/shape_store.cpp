@@ -114,14 +114,24 @@ void ShapeStore::prune(const std::set<std::string>& keep)
     }
 }
 
-void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep)
+std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep)
 {
+    std::vector<std::filesystem::path> unused;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
         const std::filesystem::path& file = entry.path();
         if (file.extension() == kShapeExtension && !keep.contains(log::utf8(file.stem()))) {
-            std::filesystem::remove(file, error);
+            unused.push_back(file);
         }
+    }
+    return unused;
+}
+
+void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep)
+{
+    std::error_code error;
+    for (const std::filesystem::path& file : unusedShapes(folder, keep)) {
+        std::filesystem::remove(file, error);
     }
 }
 

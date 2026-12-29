@@ -203,6 +203,14 @@ void FeaturePanel::setHandleIncrements(double length, double angle)
     m_handle->setArcIncrement(angle);
 }
 
+QString FeaturePanel::unsavedTool()
+{
+    if (m_previewTimer->isActive()) {
+        updatePreview();
+    }
+    return isActive() && m_ok->isEnabled() && !changesNothing() ? titleOf(*m_data) : QString();
+}
+
 void FeaturePanel::schedulePreview()
 {
     if (!m_previewTimer->isActive()) {
@@ -704,7 +712,7 @@ void FeaturePanel::accept()
             emit message(tr("The feature being edited no longer exists"));
             return;
         }
-        if (expressions == edited->expressions && core::savesTheSame(accepted, edited->data)) {
+        if (changesNothing()) {
             K137_INFO(App, "{} is unchanged, no edit made", edited->name);
             finish();
             return;
@@ -775,6 +783,12 @@ void FeaturePanel::finish()
     m_scene.setPickMode(PickMode::None);
     emit selectionSummary({});
     emit activeChanged(false);
+}
+
+bool FeaturePanel::changesNothing() const
+{
+    const core::Feature* edited = m_session.document().find(m_editing);
+    return edited != nullptr && m_expressions == edited->expressions && core::savesTheSame(*m_data, edited->data);
 }
 
 core::Document FeaturePanel::candidate() const
