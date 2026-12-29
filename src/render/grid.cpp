@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace kalve137::render {
 
@@ -12,11 +13,34 @@ namespace {
 
 constexpr double kGridRecenterFraction = 0.1;
 constexpr double kGridShrinkFraction = 0.6;
+constexpr double kGridLabelRadius = 0.5;
+constexpr double kGridLabelGap = 0.4;
 
 double smoothstep(double t)
 {
     t = std::clamp(t, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+std::string formatValue(double value, double step)
+{
+    constexpr int kMaxDecimals = 6;
+    int decimals = std::max(0, static_cast<int>(std::ceil(-std::log10(step))));
+    while (decimals < kMaxDecimals) {
+        const double scaled = step * std::pow(10.0, decimals);
+        if (std::abs(scaled - std::round(scaled)) < 1e-6 * scaled) {
+            break;
+        }
+        ++decimals;
+    }
+    std::string text = std::format("{:.{}f}", value, decimals);
+    if (text.find('.') != std::string::npos) {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (text.back() == '.') {
+            text.pop_back();
+        }
+    }
+    return text;
 }
 
 } // namespace
@@ -93,6 +117,36 @@ std::vector<GridLine> gridLines(const GridLayout& layout)
         }
     }
     return lines;
+}
+
+std::vector<GridLabel> gridLabels(const GridLayout& layout)
+{
+    std::vector<GridLabel> labels;
+    if (layout.step <= 0.0 || layout.radius <= 0.0) {
+        return labels;
+    }
+    const double majorStep = layout.step * kGridMajorEvery;
+    const double reach = layout.radius * kGridLabelRadius;
+    const double gap = layout.step * kGridLabelGap;
+    for (const bool alongV : {false, true}) {
+        const double center = alongV ? layout.center.v : layout.center.u;
+        const double across = alongV ? layout.center.u : layout.center.v;
+        if (std::abs(across) >= reach) {
+            continue;
+        }
+        const auto first = static_cast<long long>(std::ceil((center - reach) / majorStep));
+        const auto last = static_cast<long long>(std::floor((center + reach) / majorStep));
+        for (long long i = first; i <= last; ++i) {
+            if (i == 0) {
+                continue;
+            }
+            const double value = static_cast<double>(i) * majorStep;
+            labels.push_back({.text = formatValue(value, layout.step),
+                              .at = alongV ? GridPoint{-gap, value} : GridPoint{value, -gap},
+                              .alongV = alongV});
+        }
+    }
+    return labels;
 }
 
 double gridFade(const GridLayout& layout, double u, double v)

@@ -17,9 +17,10 @@ namespace kalve137::render {
 
 class GlyphAtlas {
 public:
-    explicit GlyphAtlas(QString family);
+    GlyphAtlas(QString family, double textPixels);
 
     void setFamily(const QString& family);
+    bool isReady(double ratio) const { return m_built && ratio == m_layout.ratio; }
     bool prepare(double ratio, std::span<const Label> labels);
     const AtlasLayout& layout() const { return m_layout; }
     const QImage& image() const { return m_image; }
@@ -32,6 +33,7 @@ private:
     QPoint place(QSize size);
 
     QString m_family;
+    double m_textPixels;
     QFont m_font;
     QImage m_image;
     AtlasLayout m_layout;

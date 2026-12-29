@@ -33,6 +33,10 @@ layout(std140, binding = 0) uniform Frame {
     vec4 hidden;
     mat4 wideViewProjection;
     vec4 overlay;
+    vec4 overlayBias;
+    vec4 overlayScale;
+    vec4 overlayPlane;
+    vec4 grid;
 };
 
 const vec4 outside = vec4(2.0, 2.0, 2.0, 1.0);
@@ -43,7 +47,8 @@ void main()
     edge = border;
     frame = box;
     panel = vec4(floor(style.x * 255.0 + 0.5), shape, 0.0);
-    vec4 clip = viewProjection * vec4(anchor, 1.0);
+    bool onGrid = grid.y > 0.5;
+    vec4 clip = viewProjection * vec4(onGrid ? anchor + overlay.xyz : anchor, 1.0);
     if (clip.w <= 0.0) {
         gl_Position = outside;
         local = vec2(0.0);
@@ -56,5 +61,9 @@ void main()
     local = unit * box.xy;
     vec2 pixel = floor(screen + 0.5) + offset + local;
     vec2 placed = vec2(pixel.x / target.x * 2.0 - 1.0, up * (1.0 - pixel.y / target.y * 2.0));
-    gl_Position = vec4(placed, overlay.w > 0.5 ? 0.5 : 0.0, 1.0);
+    float depth = overlay.w > 0.5 ? 0.5 : 0.0;
+    if (onGrid) {
+        depth = grid.x > 0.5 ? 1.0 : clamp(clip.z / clip.w, overlay.w > 0.5 ? 0.0 : -1.0, 1.0);
+    }
+    gl_Position = vec4(placed, depth, 1.0);
 }

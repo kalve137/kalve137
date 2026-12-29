@@ -28,6 +28,8 @@
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QImage>
 
 #include <TopLoc_Location.hxx>
@@ -251,6 +253,43 @@ TEST_F(ViewportTest, ANormalStartBuildsNoOldView)
     app::theme::setScheme(app::theme::Scheme::Light);
     ui->settle();
     expectNone("theme changed");
+}
+
+TEST_F(ViewportTest, LabelGridPreferenceSwitchesLabelsWhileSketching)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const auto expectLabels = [&](bool shown, const char* step) {
+        ui->settle();
+        canvas->grabFramebuffer();
+        EXPECT_NE(canvas->grid().draw(canvas->camera(), canvas->viewport()).labels.empty(), shown) << step;
+    };
+    const auto choose = [&](bool labels) {
+        answerDialog([labels](QWidget& dialog) {
+            for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+                if (box->text() == QStringLiteral("Label grid while sketching")) {
+                    EXPECT_NE(box->isChecked(), labels);
+                    box->setChecked(labels);
+                }
+            }
+            auto* box = qobject_cast<QDialog*>(&dialog);
+            ASSERT_NE(box, nullptr);
+            box->accept();
+        });
+        ui->trigger("Preferences...");
+    };
+    expectLabels(false, "before a sketch");
+    ui->trigger("Create Sketch");
+    ui->click(ui->originPlane(core::OriginPlane::XY));
+    expectLabels(true, "labels are on by default");
+    choose(false);
+    expectLabels(false, "switched off");
+    choose(true);
+    expectLabels(true, "switched on");
+    ui->trigger("Finish Sketch");
+    expectLabels(false, "after the sketch");
 }
 
 TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)

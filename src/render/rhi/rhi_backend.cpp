@@ -215,6 +215,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayHoverFill.reset();
     m_gridWash.reset();
     m_gridLines.reset();
+    m_gridText.reset();
     m_datumFill.reset();
     m_datumLines.reset();
     m_originFill.reset();
@@ -287,10 +288,12 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
                                 pass, samples, m_active.lineBindings.get());
     m_annotationQuads =
         make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::Off, 0, 0.0F, Blend::Alpha});
+    m_gridText =
+        make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::LessOrEqual, 0, 0.0F, Blend::Alpha});
     return createHandlePipelines(pass, samples) && createViewCubePipelines(pass, samples) &&
-           m_annotationQuads != nullptr && m_activeFills != nullptr && m_activeLines != nullptr &&
-           m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr && m_halo != nullptr &&
-           m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
+           m_annotationQuads != nullptr && m_gridText != nullptr && m_activeFills != nullptr &&
+           m_activeLines != nullptr && m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr &&
+           m_halo != nullptr && m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
            m_hiddenFaces.at(1) != nullptr && m_hiddenEdges != nullptr && m_overlayFill != nullptr &&
            m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_gridWash != nullptr &&
            m_gridLines != nullptr && m_datumFill != nullptr && m_datumLines != nullptr && m_originFill != nullptr &&
@@ -453,7 +456,7 @@ void RhiBackend::writeUniforms(const DrawList& list, QRhiResourceUpdateBatch* up
     }
     updates->updateDynamicBuffer(m_uniforms.get(), 0, sizeof(Uniforms), &uniforms);
     Uniforms grid = uniforms;
-    grid.grid.at(0) = list.grid.behind ? 1.0F : 0.0F;
+    grid.grid = {list.grid.behind ? 1.0F : 0.0F, 1.0F, 0.0F, 0.0F};
     updates->updateDynamicBuffer(m_gridUniforms.get(), 0, sizeof(Uniforms), &grid);
     Uniforms sketch = uniforms;
     sketch.overlayBias = {};
@@ -674,11 +677,12 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     if (!refreshHandles(list.handles, updates)) {
         return lacks("its drag handles");
     }
-    if (m_annotationsFailed) {
-        m_annotations.quads.count = 0;
-    } else if (!refreshAnnotations(list.annotations, list.frame.pixelRatio, updates)) {
+    const AnnotationDraw gridLabels{.revision = list.grid.revision, .badges = {}, .labels = list.grid.labels};
+    if (!m_annotationsFailed && (!refreshAnnotations(list.annotations, list.frame.pixelRatio, m_annotations, updates) ||
+                                 !refreshAnnotations(gridLabels, list.frame.pixelRatio, m_gridLabels, updates))) {
         m_annotationsFailed = true;
         m_annotations.quads.count = 0;
+        m_gridLabels.quads.count = 0;
         K137_ERROR(Viewer, "Viewport could not create GPU resources for its badges and labels, it draws "
                            "without them");
     }
@@ -795,6 +799,7 @@ void RhiBackend::drawGrid(QRhiCommandBuffer* buffer, const QRhiViewport& viewpor
 {
     drawFill(buffer, m_gridWash.get(), m_grid.washBindings.get(), m_grid.wash, viewport);
     drawLines(buffer, m_gridLines.get(), m_grid.lineBindings.get(), m_grid.lines, viewport);
+    drawLines(buffer, m_gridText.get(), m_gridLabels.bindings.get(), m_gridLabels.quads, viewport);
 }
 
 void RhiBackend::drawFill(QRhiCommandBuffer* buffer, QRhiGraphicsPipeline* pipeline,

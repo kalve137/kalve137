@@ -4,6 +4,7 @@
 #pragma once
 
 #include "camera/camera.h"
+#include "render/annotations.h"
 #include "render/draw_list.h"
 #include "render/grid.h"
 #include "snapshot/color.h"
@@ -21,12 +22,14 @@ struct GridColors {
     snapshot::Color axisX;
     snapshot::Color axisY;
     snapshot::Color axisZ;
+    snapshot::Color label;
 
     bool operator==(const GridColors&) const = default;
 };
 
 struct GridSettings {
     bool visible = false;
+    bool labels = false;
     bool adaptive = true;
     double spacing = 10.0;
     GridPlane plane;
@@ -56,6 +59,7 @@ private:
     std::uint64_t m_revision = 0;
     std::vector<OverlayVertex> m_wash;
     std::vector<OverlayLine> m_lines;
+    std::vector<Label> m_labels;
 };
 
 } // namespace kalve137::render

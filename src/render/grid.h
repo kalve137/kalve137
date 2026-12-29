@@ -6,6 +6,7 @@
 #include "camera/math.h"
 
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace kalve137::render {
@@ -16,6 +17,7 @@ inline constexpr double kGridMinCellPixels = 12.0;
 inline constexpr double kGridRadiusFactor = 2.5;
 inline constexpr double kGridDepthPixels = 1.0;
 inline constexpr double kGridFadeStart = 0.35;
+inline constexpr double kGridLabelPixels = 12.0;
 
 struct GridPlane {
     camera::Vec3 origin;
@@ -54,12 +56,19 @@ struct GridLine {
     double end = 0.0;
 };
 
+struct GridLabel {
+    std::string text;
+    GridPoint at;
+    bool alongV = false;
+};
+
 double niceGridStep(double minimum);
 double gridStep(bool adaptive, double spacing, double minimum);
 GridLayout layoutGrid(const GridPlane& plane, double step, const camera::Vec3& viewTarget, double viewRadius,
                       const std::optional<GridExtent>& extent);
 bool isGridStale(const GridLayout& current, const GridLayout& wanted);
 std::vector<GridLine> gridLines(const GridLayout& layout);
+std::vector<GridLabel> gridLabels(const GridLayout& layout);
 double gridFade(const GridLayout& layout, double u, double v);
 camera::Vec3 gridPoint(const GridPlane& plane, double u, double v);
 camera::Vec3 gridAxisDirection(const GridPlane& plane, const GridLine& line);

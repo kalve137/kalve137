@@ -99,7 +99,8 @@ void MainWindow::startCreateSketch()
     updatePickMode();
     render::GridSettings grid = m_grid;
     grid.extent = previewGridExtent(m_session->model());
-    showGrid(grid, m_preferences.sketchGridLabels);
+    grid.labels = m_preferences.sketchGridLabels;
+    showGrid(grid);
     updateStatus();
 }
 
@@ -113,7 +114,8 @@ void MainWindow::stopPickingPlane()
     render::GridSettings grid = m_grid;
     grid.extent = std::nullopt;
     grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
-    showGrid(grid, false);
+    grid.labels = false;
+    showGrid(grid);
     updateStatus();
 }
 
@@ -169,7 +171,8 @@ void MainWindow::beginSketch(core::FeatureId id)
     refreshScene();
     render::GridSettings grid = m_grid;
     grid.plane = viewer::gridPlaneOf(plane);
-    showGrid(grid, m_preferences.sketchGridLabels);
+    grid.labels = m_preferences.sketchGridLabels;
+    showGrid(grid);
     if (m_preferences.lookAtSketch) {
         if (!alreadySketching || !m_cameraCommands->hasSavedView()) {
             m_cameraCommands->saveView();
@@ -198,7 +201,8 @@ void MainWindow::finishSketch()
     updatePickMode();
     render::GridSettings grid = m_grid;
     grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
-    showGrid(grid, false);
+    grid.labels = false;
+    showGrid(grid);
     refreshScene();
     updateActions();
     updateStatus();
@@ -256,7 +260,7 @@ void MainWindow::onViewHover()
     if (const std::optional<gp_Ax3> plane = hovered ? sketchPlaneOf(*hovered) : std::nullopt) {
         render::GridSettings grid = m_grid;
         grid.plane = viewer::gridPlaneOf(*plane);
-        showGrid(grid, m_gridLabels);
+        showGrid(grid);
     }
 }
 

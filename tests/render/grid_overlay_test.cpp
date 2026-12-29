@@ -33,7 +33,8 @@ constexpr GridColors kColors{.background = kCanvas,
                              .major = {0.5F, 0.5F, 0.5F},
                              .axisX = {0.9F, 0.1F, 0.1F},
                              .axisY = {0.1F, 0.9F, 0.1F},
-                             .axisZ = {0.1F, 0.1F, 0.9F}};
+                             .axisZ = {0.1F, 0.1F, 0.9F},
+                             .label = {0.7F, 0.7F, 0.6F}};
 constexpr camera::Viewport kViewport{320, 240, 1.0};
 
 GridSettings visibleGrid()
@@ -167,6 +168,40 @@ TEST(GridOverlay, WashesOnlyWithoutAnExtentAndHidesWhole)
     overlay.update(camera, kViewport, {});
     EXPECT_TRUE(overlay.draw(camera, kViewport).empty());
     EXPECT_FALSE(overlay.bounds().has_value());
+}
+
+TEST(GridOverlay, LabelsFollowTheirSwitchAndTheLayout)
+{
+    const camera::Camera camera = lookingAt({}, -60.0, 90.0, 120.0);
+    const snapshot::Point origin{3.0, 4.0, 5.0};
+    GridOverlay overlay;
+    GridSettings settings = visibleGrid();
+    overlay.setSettings(settings);
+    overlay.update(camera, kViewport, origin);
+    EXPECT_TRUE(overlay.draw(camera, kViewport).labels.empty());
+
+    settings.labels = true;
+    overlay.setSettings(settings);
+    overlay.update(camera, kViewport, origin);
+    const GridDraw grid = overlay.draw(camera, kViewport);
+    const std::vector<GridLabel> expected = gridLabels(overlay.layout());
+    ASSERT_FALSE(expected.empty());
+    ASSERT_EQ(grid.labels.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const Label& label = grid.labels[i];
+        EXPECT_EQ(label.glyphs, std::u32string(expected[i].text.begin(), expected[i].text.end()));
+        EXPECT_NEAR(label.position[0], expected[i].at.u - origin[0], 1e-5);
+        EXPECT_NEAR(label.position[1], expected[i].at.v - origin[1], 1e-5);
+        EXPECT_EQ(label.color, vertexColor(kColors.label));
+        EXPECT_EQ(label.fill[3] + label.border[3], 0) << "grid labels have no box";
+    }
+    overlay.update(camera, kViewport, origin);
+    EXPECT_EQ(overlay.draw(camera, kViewport).revision, grid.revision) << "same layout keeps the labels";
+
+    settings.visible = false;
+    overlay.setSettings(settings);
+    overlay.update(camera, kViewport, origin);
+    EXPECT_TRUE(overlay.draw(camera, kViewport).labels.empty());
 }
 
 TEST(GridOverlay, ShiftsOnePixelAwayFromTheEye)

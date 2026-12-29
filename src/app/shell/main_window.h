@@ -188,7 +188,7 @@ private:
     void fitMinimumToScreen();
     void applyViewportTheme();
     void applyViewportStyle();
-    void showGrid(const render::GridSettings& grid, bool labels);
+    void showGrid(const render::GridSettings& grid);
     void lookAtSketch();
 
     static constexpr int kMessageTimeoutMs = 5000;
@@ -203,7 +203,6 @@ private:
     render::Viewport* m_viewport = nullptr;
     std::unique_ptr<render::Viewport> m_unshownViewport;
     render::GridSettings m_grid{.visible = true};
-    bool m_gridLabels = false;
     CameraCommands* m_cameraCommands = nullptr;
     std::unique_ptr<Scene> m_scene;
     PickSource* m_picks = nullptr;

@@ -80,6 +80,8 @@ struct Badge {
     bool operator==(const Badge&) const = default;
 };
 
+enum class LabelHold : std::uint8_t { Center, Top, Right };
+
 struct Label {
     Position position{};
     PixelOffset offset{};
@@ -87,6 +89,7 @@ struct Label {
     AnnotationColor color{};
     AnnotationColor fill{};
     AnnotationColor border{};
+    LabelHold hold = LabelHold::Center;
 
     bool operator==(const Label&) const = default;
 };

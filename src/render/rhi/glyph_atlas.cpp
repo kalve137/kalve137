@@ -73,7 +73,7 @@ QImage blankImage(QSize size)
 
 } // namespace
 
-GlyphAtlas::GlyphAtlas(QString family) : m_family(std::move(family)) {}
+GlyphAtlas::GlyphAtlas(QString family, double textPixels) : m_family(std::move(family)), m_textPixels(textPixels) {}
 
 void GlyphAtlas::setFamily(const QString& family)
 {
@@ -87,7 +87,7 @@ void GlyphAtlas::setFamily(const QString& family)
 bool GlyphAtlas::prepare(double ratio, std::span<const Label> labels)
 {
     const std::uint64_t before = m_revision;
-    if (!m_built || ratio != m_layout.ratio) {
+    if (!isReady(ratio)) {
         rebuild(ratio);
     }
     const std::u32string missing = missingGlyphs(labels, m_layout);
@@ -109,7 +109,7 @@ void GlyphAtlas::rebuild(double ratio)
     m_shelfY = 0;
     m_shelfHeight = 0;
     m_font = QFont(m_family);
-    m_font.setPixelSize(static_cast<int>(std::lround(kLabelTextPixels * ratio)));
+    m_font.setPixelSize(static_cast<int>(std::lround(m_textPixels * ratio)));
     const QFontMetricsF metrics(m_font);
     m_layout.ascent = static_cast<float>(metrics.ascent());
     m_layout.descent = static_cast<float>(metrics.descent());
