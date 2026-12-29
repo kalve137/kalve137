@@ -237,6 +237,7 @@ set(ui_new_only
 )
 set(ui_old_only
     DimensionTest.LayoutPutsTextAndArrowsWhereTheOldViewDoes
+    SketchInputTest.HitsThroughTheCameraMatchTheView
 )
 set(ui_neutral
     BoxCompareTest.*

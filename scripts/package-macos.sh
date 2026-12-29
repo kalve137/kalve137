@@ -381,7 +381,10 @@ smoke_out="$smoke_root/out"
 mkdir -p "$smoke_out"
 unset DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES DYLD_FALLBACK_LIBRARY_PATH QT_QPA_PLATFORM
 exe="$unpacked_app/Contents/MacOS/kalve137"
-if ! "$exe" --smoke "$sample" "$smoke_out"; then
+smoke_status=0
+"$exe" --smoke "$sample" "$smoke_out" || smoke_status=$?
+cat "$smoke_out/smoke.txt" || true
+if [[ "$smoke_status" -ne 0 ]]; then
     echo "Smoke failed" >&2
     exit 1
 fi

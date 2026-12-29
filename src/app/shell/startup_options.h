@@ -33,6 +33,7 @@ struct ParsedStartup {
     QString error;
 };
 
+QString viewName(ViewKind view);
 ParsedStartup parseStartup(QStringList arguments, const QString& viewVariable);
 ParsedStartup parseStartupVariables(const QString& viewVariable, const QString& graphicsApiVariable);
 bool captureFromVariable(const QString& captureVariable);

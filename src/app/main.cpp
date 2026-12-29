@@ -132,7 +132,7 @@ int main(int argc, char** argv)
     if (smoke) {
         constexpr qsizetype kSmokeArguments = 4;
         result = arguments.size() == kSmokeArguments
-                     ? kalve137::app::runSmoke(std::filesystem::path(arguments.at(2).toStdU16String()),
+                     ? kalve137::app::runSmoke(startup.options, std::filesystem::path(arguments.at(2).toStdU16String()),
                                                std::filesystem::path(arguments.at(3).toStdU16String()))
                      : 2;
     } else if (importBatch) {

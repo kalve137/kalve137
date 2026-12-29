@@ -32,7 +32,7 @@
 2. Unzip anywhere. Nothing is installed and nothing outside the folder changes apart from settings and autosave data.
 3. Run `bin\kalve137.exe`. Dodecahedron above ships as `bin\samples\dodecahedron.k137`.
 
-Zip carries its own Qt, OpenCascade and Visual C++ runtime. To check an unpacked copy without opening a window, run `kalve137.exe --smoke <design.k137> <output folder>`. It loads the design, renders it offscreen, exports STEP and STL and writes `smoke.txt`.
+Zip carries its own Qt, OpenCascade and Visual C++ runtime. To check an unpacked copy without opening a window, run `kalve137.exe --smoke <design.k137> <output folder>`. It loads the design, renders it offscreen, exports STEP and STL and writes `smoke.txt`, which also names view and graphics device.
 
 ### Unsigned builds on macOS
 

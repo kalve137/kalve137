@@ -133,7 +133,7 @@ void MainWindow::createFindingCapture(ViewKind view)
 FindingState MainWindow::findingState(ViewKind view) const
 {
     FindingState state;
-    state.view = view == ViewKind::New ? QStringLiteral("new") : QStringLiteral("old");
+    state.view = viewName(view);
     state.command = activeCommand();
     state.selection = m_selectionStatus->text();
     state.theme = theme::isDark() ? QStringLiteral("dark") : QStringLiteral("light");

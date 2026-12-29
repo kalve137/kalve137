@@ -201,7 +201,7 @@ private:
     Autosave* m_autosave = nullptr;
     viewer::OcctViewWidget* m_view = nullptr;
     render::Viewport* m_viewport = nullptr;
-    std::unique_ptr<viewer::OcctViewWidget> m_hiddenView;
+    std::unique_ptr<render::Viewport> m_unshownViewport;
     render::GridSettings m_grid{.visible = true};
     bool m_gridLabels = false;
     CameraCommands* m_cameraCommands = nullptr;

@@ -15,7 +15,6 @@
 #include "sketch/dimension.h"
 #include "sketch/sketch.h"
 #include "ui_test.h"
-#include "viewer/occt_view_widget.h"
 
 #include <QApplication>
 #include <QColor>
@@ -145,10 +144,6 @@ QRectF sketchBox(UiDriver& ui, double margin)
 Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& name, std::ofstream& record)
 {
     Counts counts;
-    const bool oldView = ui.viewport() == nullptr;
-    if (!oldView) {
-        ui.window().oldView()->setSyncedCamera(ui.viewport()->camera(), ui.viewport()->viewport());
-    }
     const QRectF box = sketchBox(ui, kMargin);
     const Lattice lattice = fullChecks() ? kEveryThirdPixel : kGoldenLattice;
     int listed = 0;
@@ -174,17 +169,19 @@ Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& n
             }
         }
     }
-    editor.setCameraInput(!oldView);
+    editor.setCameraInput(false);
     return counts;
 }
 
 TEST_F(SketchInputTest, HitsThroughTheCameraMatchTheView)
 {
+    if (ui->viewport() != nullptr) {
+        GTEST_SKIP() << "Compares with the old view's hits";
+    }
     sketch::Vec2 label;
     app::SketchEditor* editor = openInputSketch(*ui, label);
     ASSERT_NE(editor, nullptr);
-    ASSERT_EQ(editor->hasCameraInput(), ui->viewport() != nullptr);
-    const bool oldView = ui->viewport() == nullptr;
+    ASSERT_FALSE(editor->hasCameraInput());
     std::ofstream record(ui->save("sketch input").parent_path() / "sketch-input.tsv");
     record << "case\tx\ty\tview_kind\tview_id\tcamera_kind\tcamera_id\n";
     std::map<std::string, Counts> results;
@@ -203,9 +200,7 @@ TEST_F(SketchInputTest, HitsThroughTheCameraMatchTheView)
                                          counts.geometry, counts.constraint));
         EXPECT_GT(counts.pixels, 0) << name;
         EXPECT_EQ(counts.geometry, 0) << name;
-        if (oldView) {
-            EXPECT_LT(counts.constraint, counts.pixels * kConstraintShare) << name;
-        }
+        EXPECT_LT(counts.constraint, counts.pixels * kConstraintShare) << name;
     }
 }
 
@@ -214,6 +209,8 @@ TEST_F(SketchInputTest, DrawsAndEditsWithoutTheOldView)
     sketch::Vec2 label;
     app::SketchEditor* editor = openInputSketch(*ui, label);
     ASSERT_NE(editor, nullptr);
+    editor->setCameraInput(false);
+    ASSERT_EQ(editor->hasCameraInput(), ui->viewport() != nullptr) << "no old view to project through";
     ui->trigger("Top");
     ui->trigger("Fit All");
     ui->settle(kRescaleSettleMs);

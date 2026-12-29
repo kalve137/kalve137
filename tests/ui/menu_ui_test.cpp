@@ -170,10 +170,10 @@ TEST_F(MenuTest, BrowserHidesAndShowsABody)
     const bool drawsBodies = ui->viewport() == nullptr;
     const auto displayed = [this] {
         NCollection_List<Handle(AIS_InteractiveObject)> shown;
-        ui->window().oldView()->aisContext()->DisplayedObjects(shown);
+        ui->view().aisContext()->DisplayedObjects(shown);
         return shown.Size();
     };
-    const auto before = displayed();
+    const auto before = drawsBodies ? displayed() : 0;
     const auto* browser = ui->window().findChild<app::BrowserPanel*>();
     const std::size_t rebuilds = browser->rebuilds();
     ui->contextMenu(ui->browserItem("Body1"), "Hide");

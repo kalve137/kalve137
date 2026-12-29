@@ -25,7 +25,7 @@ Each subsystem logs to its own channel:
 | `core` | Design edits, undo, recompute |
 | `geometry` | Modeling failures |
 | `sketch` | Constraint solver |
-| `viewer` | OpenGL setup, OpenCascade messages |
+| `viewer` | Graphics device and view startup, drawing and picking problems, OpenCascade messages |
 | `input` | Mouse, picking and selection |
 | `io` | Save, open, autosave, import and export |
 

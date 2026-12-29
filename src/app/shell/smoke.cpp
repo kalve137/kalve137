@@ -5,6 +5,7 @@
 
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
+#include "app/shell/startup_options.h"
 #include "app/theme/fonts.h"
 
 #include "core/recompute.h"
@@ -12,6 +13,7 @@
 #include "core/shape_store.h"
 #include "geometry/exchange.h"
 #include "log/log.h"
+#include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QCoreApplication>
@@ -27,6 +29,7 @@
 #include <exception>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -86,19 +89,60 @@ BodyCounts countsOf(const std::vector<geometry::StepPart>& parts)
     return counts;
 }
 
-bool waitForFrame(viewer::OcctViewWidget* view)
+std::optional<ViewKind> shownView(const MainWindow& window)
+{
+    if (window.centralWidget() == window.viewport()) {
+        return ViewKind::New;
+    }
+    if (window.centralWidget() == window.oldView()) {
+        return ViewKind::Old;
+    }
+    return std::nullopt;
+}
+
+std::string graphicsOf(const MainWindow& window)
+{
+    const render::Viewport* viewport = window.viewport();
+    const QString backend = viewport != nullptr ? viewport->backendName() : QStringLiteral("OpenGL");
+    const QString device = viewport != nullptr ? viewport->deviceName() : window.oldView()->deviceName();
+    return std::format("{} on {}", backend.toStdString(), device.toStdString());
+}
+
+template <typename Condition>
+bool waitFor(const Condition& done)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!done() && timer.elapsed() < kRenderTimeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, kEventSliceMs);
+    }
+    return done();
+}
+
+bool waitForFrame(viewer::OcctViewWidget& view)
 {
     bool rendered = false;
     const QMetaObject::Connection connection =
-        QObject::connect(view, &viewer::OcctViewWidget::rendered, [&rendered] { rendered = true; });
-    view->update();
-    QElapsedTimer timer;
-    timer.start();
-    while (!rendered && timer.elapsed() < kRenderTimeoutMs) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, kEventSliceMs);
-    }
+        QObject::connect(&view, &viewer::OcctViewWidget::rendered, [&rendered] { rendered = true; });
+    view.update();
+    waitFor([&rendered] { return rendered; });
     QObject::disconnect(connection);
     return rendered;
+}
+
+bool waitForFrame(render::Viewport& viewport)
+{
+    return waitFor([&viewport] { return viewport.isReady() || viewport.hasFailed(); }) &&
+           viewport.benchFrame().has_value() && !viewport.hasFailed();
+}
+
+bool waitForFrame(const MainWindow& window)
+{
+    const std::optional<ViewKind> shown = shownView(window);
+    if (!shown) {
+        return false;
+    }
+    return *shown == ViewKind::New ? waitForFrame(*window.viewport()) : waitForFrame(*window.oldView());
 }
 
 std::string utf8(const std::filesystem::path& path)
@@ -119,7 +163,7 @@ void prepareSmoke()
     }
 }
 
-int runSmoke(const std::filesystem::path& design, const std::filesystem::path& out)
+int runSmoke(const StartupOptions& options, const std::filesystem::path& design, const std::filesystem::path& out)
 {
     Report report;
     std::error_code error;
@@ -131,12 +175,18 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
     report.check(fonts::families().qt == QStringLiteral("Roboto"),
                  std::format("UI font {}", fonts::families().qt.toStdString()));
 
-    MainWindow window;
+    MainWindow window(options);
     window.setAttribute(Qt::WA_DontShowOnScreen);
     window.resize(kWindowWidth, kWindowHeight);
     window.show();
-    auto* view = window.findChild<viewer::OcctViewWidget*>();
-    report.check(view != nullptr && waitForFrame(view), "OpenGL view rendered");
+    const std::optional<ViewKind> shown = shownView(window);
+    const std::string asked = viewName(options.view).toStdString();
+    report.check(shown == options.view,
+                 std::format("Shows {} view, {} view asked for", shown ? viewName(*shown).toStdString() : "no", asked));
+    if (shown) {
+        const bool rendered = waitForFrame(window);
+        report.check(rendered, std::format("Rendered with {}", graphicsOf(window)));
+    }
 
     bool loaded = false;
     try {
@@ -160,7 +210,7 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
         report.check(failed == 0 && !model.bodies.empty(),
                      std::format("Recomputed {} with {} bodies and {} failed features", utf8(design.filename()),
                                  model.bodies.size(), failed));
-        report.check(view != nullptr && waitForFrame(view), "OpenGL view rendered the design");
+        report.check(waitForFrame(window), "Rendered the design");
 
         const std::filesystem::path step = out / "smoke.step";
         const std::filesystem::path stl = out / "smoke.stl";
