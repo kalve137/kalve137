@@ -34,9 +34,10 @@ void SketchEditor::addDimension(sketch::Constraint constraint, QPointF pos)
     const Id label = current().nextId();
     const auto build = [this, constraint = std::move(constraint)](double typed, const std::string& expression) {
         sketch::Sketch candidate = current();
-        const Id id = candidate.addConstraint(constraint.kind, constraint.refs, typed);
-        candidate.constraint(id)->labelOffset = constraint.labelOffset;
-        candidate.constraint(id)->expression = expression;
+        sketch::Constraint added = constraint;
+        added.value = typed;
+        added.expression = expression;
+        candidate.insertConstraint(candidate.nextId(), std::move(added));
         return candidate;
     };
     promptValue(
@@ -80,7 +81,7 @@ void SketchEditor::editDimension(Id constraint, QPointF pos)
                 return;
             }
             sketch::Sketch candidate = build(typed, typedExpression);
-            if (kind == ConstraintKind::Offset) {
+            if (kind == ConstraintKind::Offset && !isBroken()) {
                 sketch::Sketch probe = candidate;
                 if (!sketch::solve(probe).solved) {
                     emit message(tr("A %1 mm offset doesn't fit these curves").arg(formatValue(typed)));
@@ -149,7 +150,12 @@ void SketchEditor::showValue(double value, const QString& expression)
 
 TypedValue SketchEditor::enteredValue() const
 {
-    return m_valueEditor->isModified() ? readTyped(m_valueEditor->text(), m_valueQuantity, valueNames()) : m_shownValue;
+    TypedValue typed =
+        m_valueEditor->isModified() ? readTyped(m_valueEditor->text(), m_valueQuantity, valueNames()) : m_shownValue;
+    if (!typed.error && m_valueQuantity == core::Quantity::Angle && !sketch::holdsAngle(typed.value)) {
+        typed.error = outOfRange(typed.value, m_valueQuantity, QString::fromLatin1(core::kSketchAngleHint));
+    }
+    return typed;
 }
 
 void SketchEditor::previewValue()

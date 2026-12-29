@@ -108,6 +108,14 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Value with more than 100 nested steps shows error instead of crashing Kalve 137
 - Number out of range shows error in panels, at arrow and in grid settings instead of changing or being ignored
 - Negative Distance in Extrude panel turns direction around as it does at arrow
+- Angle dimension shows angle of corner its arc is drawn in
+- Click that places angle dimension picks one of four corners at crossing
+- Angle typed while drawing line stays as typed in finished dimension
+- Angle outside 0 to 180 shows error in dimension box, while drawing line and in parameters
+- Sketch that can't be solved takes deletions and new values one at a time
+- Warning of sketch that can't be solved shows that it has size from its last edit
+- Typed move that constraints hold back shows message and moves nothing
+- Fix takes lines and circles that already have constraints
 
 ## [0.1.0] - 2026-11-11
 

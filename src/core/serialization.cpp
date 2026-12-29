@@ -94,8 +94,10 @@ json sketchToJson(const sketch::Sketch& s)
         if (c.labelOffset) {
             constraint["label"] = {c.labelOffset->x, c.labelOffset->y};
         }
-        if (c.kind == sketch::ConstraintKind::Offset) {
+        if (!c.sides.empty()) {
             constraint["sides"] = c.sides;
+        }
+        if (c.kind == sketch::ConstraintKind::Offset) {
             json joints = json::array();
             for (const sketch::OffsetJoint& joint : c.joints) {
                 joints.push_back({{"point", joint.point}, {"tangent", joint.tangent}});

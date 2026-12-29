@@ -17,6 +17,8 @@ namespace kalve137::app {
 QString formatValue(double value, core::Quantity quantity, int decimals);
 std::optional<double> parseValue(const QString& text, core::Quantity quantity);
 
+core::ExpressionError outOfRange(double value, core::Quantity quantity, const QString& hint);
+
 struct ValueRange {
     double minimum = -1e9;
     double maximum = 1e9;

@@ -426,7 +426,9 @@ private:
                 const Vec2 d0 = signDirection(ref(0));
                 const Vec2 d1 = signDirection(ref(1));
                 const double sign = cross(d0, d1) >= 0.0 ? 1.0 : -1.0;
-                sys.addConstraintL2LAngle(*l0, *l1, value(sign * c.value * kDegToRad), tag);
+                const bool againstOneLine = c.sides.size() == 2 && c.sides[0] != c.sides[1];
+                const double degrees = againstOneLine ? 180.0 - c.value : c.value;
+                sys.addConstraintL2LAngle(*l0, *l1, value(sign * degrees * kDegToRad), tag);
             }
             break;
         case ConstraintKind::Symmetric:

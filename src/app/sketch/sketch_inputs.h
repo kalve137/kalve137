@@ -16,7 +16,13 @@ class QLineEdit;
 class QString;
 class QWidget;
 
+namespace kalve137::core {
+struct ExpressionError;
+}
+
 namespace kalve137::app {
+
+class FieldError;
 
 class SketchInputs : public QObject {
     Q_OBJECT
@@ -35,6 +41,7 @@ public:
     void setPlaceholder(std::size_t index, const QString& text);
     QSizeF boxSize(std::size_t index) const;
     std::optional<double> held(std::size_t index) const;
+    void refuse(std::size_t index, const core::ExpressionError& error);
 
 signals:
     void edited();
@@ -48,6 +55,7 @@ private:
         Kind kind = Kind::Length;
         QLineEdit* edit = nullptr;
         QAction* lock = nullptr;
+        FieldError* error = nullptr;
         std::optional<double> held;
         bool typed = false;
     };

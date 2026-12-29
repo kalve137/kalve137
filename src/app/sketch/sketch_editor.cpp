@@ -20,6 +20,7 @@
 #include "sketch/dimension.h"
 #include "sketch/dimension_layout.h"
 #include "sketch/draft.h"
+#include "sketch/edit.h"
 #include "sketch/offset.h"
 #include "sketch/profiles.h"
 #include "sketch/select.h"
@@ -395,7 +396,7 @@ QString SketchEditor::solveSummary() const
     if (!isActive()) {
         return {};
     }
-    if (!m_solve.solved || !m_solve.conflicting.empty()) {
+    if (isBroken()) {
         return tr("Over-constrained");
     }
     if (m_solve.dof == 0) {
@@ -568,7 +569,9 @@ void SketchEditor::onPress(QPointF pos, Qt::KeyboardModifiers modifiers)
         break;
     }
     case Tool::Line:
-        clickLine(snapAt(*p));
+        if (!refusesLineAngle()) {
+            clickLine(snapAt(*p));
+        }
         break;
     case Tool::Rectangle:
         clickRectangle(snapAt(*p));
@@ -840,13 +843,15 @@ bool SketchEditor::commit(const QString& label, sketch::Sketch candidate)
         redraw();
         return true;
     }
+    const bool repairs = isBroken() && sketch::addsNothing(current(), candidate);
     const sketch::SolveResult result = sketch::solve(candidate);
-    if (!result.solved || !result.conflicting.empty()) {
+    if (!repairs && (!result.solved || !result.conflicting.empty())) {
         emit message(tr("That would over-constrain the sketch"));
         redraw();
         return false;
     }
-    if (result.redundant.size() > m_solve.redundant.size()) {
+    const bool sameConstraints = candidate.constraints() == current().constraints();
+    if (!repairs && !sameConstraints && result.redundant.size() > m_solve.redundant.size()) {
         emit message(tr("That constraint is already implied by others"));
         redraw();
         return false;

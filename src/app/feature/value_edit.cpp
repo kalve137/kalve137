@@ -55,6 +55,13 @@ std::optional<double> parseValue(const QString& text, core::Quantity quantity)
     return core::evaluate(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())), quantity);
 }
 
+core::ExpressionError outOfRange(double value, core::Quantity quantity, const QString& hint)
+{
+    return {"range",
+            ValueEdit::tr("%1 is out of range").arg(formatValue(value, quantity, kRefusedDecimals)).toStdString(),
+            hint.toStdString()};
+}
+
 ValueEdit::ValueEdit(core::Quantity quantity, double value, QWidget* parent)
     : QLineEdit(parent), m_quantity(quantity), m_value(value), m_committed(value)
 {
@@ -283,11 +290,9 @@ bool ValueEdit::commit()
     if (!error && !allows(value)) {
         const QString hint =
             m_range.smallest > 0.0 ? tr("Use a value from %1 to %2 other than 0") : tr("Use a value from %1 to %2");
-        error = core::ExpressionError{
-            "range", tr("%1 is out of range").arg(formatValue(typed.value, m_quantity, kRefusedDecimals)).toStdString(),
-            hint.arg(formatValue(m_range.minimum, m_quantity, m_decimals),
-                     formatValue(m_range.maximum, m_quantity, m_decimals))
-                .toStdString()};
+        error = outOfRange(typed.value, m_quantity,
+                           hint.arg(formatValue(m_range.minimum, m_quantity, m_decimals),
+                                    formatValue(m_range.maximum, m_quantity, m_decimals)));
     }
     if (error) {
         setInvalid(true);

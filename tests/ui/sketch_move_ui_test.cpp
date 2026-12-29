@@ -4,6 +4,8 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/session/design_session.h"
+#include "core/document.h"
 #include "core/feature.h"
 #include "sketch/sketch.h"
 
@@ -145,6 +147,38 @@ TEST_F(SketchMoveTest, TypedOffsetsMoveTheSelection)
         EXPECT_EQ(pos.x, after.at(id).x) << "Esc leaves the geometry where it was";
         EXPECT_EQ(pos.y, after.at(id).y);
     }
+}
+
+TEST_F(SketchMoveTest, ATypedMoveThatIsHeldBackSaysSo)
+{
+    core::Document document;
+    core::SketchFeature feature;
+    sketch::Sketch& s = feature.sketch;
+    const sketch::Id edge = s.addLine(s.addPoint({-20.0, -20.0}, true), s.addPoint({-20.0, 20.0}, true));
+    const sketch::Id center = s.addPoint({10.0, 0.0});
+    s.addCircle(center, 5.0);
+    s.addConstraint(sketch::ConstraintKind::Distance, {center, edge}, 30.0);
+    const core::FeatureId id = document.add(std::move(feature));
+    ui->session().reset(std::move(document), {});
+    homeView(*ui);
+    ui->doubleClick(ui->timelineChip(id));
+    ASSERT_EQ(ui->state()["sketch"], id) << ui->state().dump(2);
+    ui->click(gp_Pnt(15, 0, 0));
+    const auto before = positions(*ui);
+
+    ui->trigger("Move");
+    ui->type("10");
+    ui->key(Qt::Key_Return);
+    ui->save("move held back");
+    EXPECT_EQ(ui->statusText(), "The constraints don't allow that offset");
+    EXPECT_EQ(positions(*ui), before);
+    EXPECT_FALSE(ui->session().isDirty()) << "No undo step for a move that didn't happen";
+
+    ui->enterValue("0", false);
+    ui->enterValue("7");
+    ui->save("moved along the edge");
+    EXPECT_NEAR(positions(*ui).at(center).x, 10.0, kRigid);
+    EXPECT_NEAR(positions(*ui).at(center).y, 7.0, kRigid) << "Along the edge the circle is free";
 }
 
 } // namespace

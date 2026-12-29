@@ -2,12 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "scenario.h"
+#include "sketch/sketch.h"
 #include "ui_test.h"
 
+#include <QLabel>
 #include <QLineEdit>
 #include <QRectF>
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <vector>
 
 namespace kalve137::uitest {
 namespace {
@@ -60,6 +67,82 @@ TEST_F(LineTest, AngleBoxStaysOffAShallowLine)
     ui->save("sharp fold back");
     expectClear(*ui, joint, end);
     expectClear(*ui, start, joint);
+}
+
+TEST_F(LineTest, TypedCornerHoldsWhatWasTyped)
+{
+    startSketch(*ui, "Line");
+    ui->click(gp_Pnt(-30, 0, 0));
+    ui->click(gp_Pnt(20, 0, 0));
+    ui->move(ui->at(gp_Pnt(0, 25, 0)));
+    ui->type("30");
+    ui->key(Qt::Key_Tab);
+    ui->type("60");
+    ui->key(Qt::Key_Return);
+    ui->save("corner of 60");
+
+    const sketch::Sketch* s = lastSketch(*ui);
+    ASSERT_NE(s, nullptr);
+    const auto angle = std::ranges::find_if(
+        s->constraints(), [](const auto& entry) { return entry.second.kind == sketch::ConstraintKind::Angle; });
+    ASSERT_NE(angle, s->constraints().end());
+    EXPECT_NEAR(angle->second.value, 60.0, 1e-9);
+    const sketch::Id id = angle->first;
+    const std::vector<sketch::Id> lines = angle->second.refs;
+    const auto cornerDegrees = [&] {
+        const sketch::Sketch& now = *lastSketch(*ui);
+        const std::vector<sketch::Id>& first = now.curve(lines[0])->points;
+        const std::vector<sketch::Id>& second = now.curve(lines[1])->points;
+        const sketch::Vec2 back = now.point(first[0])->pos - now.point(first[1])->pos;
+        const sketch::Vec2 out = now.point(second[1])->pos - now.point(second[0])->pos;
+        return std::abs(std::atan2(cross(back, out), dot(back, out))) * 180.0 / std::numbers::pi;
+    };
+    EXPECT_NEAR(cornerDegrees(), 60.0, 1e-6);
+
+    editDimension(*ui, id, "45");
+    ui->save("corner of 45");
+    EXPECT_NEAR(lastSketch(*ui)->constraint(id)->value, 45.0, 1e-9);
+    EXPECT_NEAR(cornerDegrees(), 45.0, 1e-6);
+}
+
+TEST_F(LineTest, TypedCornerThatCantBeHeldIsRefused)
+{
+    startSketch(*ui, "Line");
+    ui->click(gp_Pnt(-30, 0, 0));
+    ui->click(gp_Pnt(20, 0, 0));
+    ui->move(ui->at(gp_Pnt(0, 25, 0)));
+    ui->key(Qt::Key_Tab);
+    for (const char* refused : {"180", "200", "0", "-30"}) {
+        ui->enterValue(refused);
+        EXPECT_EQ(lastSketch(*ui)->curves().size(), 1U) << refused;
+        const auto errors = ui->canvas()->findChildren<QLabel*>("fieldError");
+        const auto shown = std::ranges::find_if(errors, [](const QLabel* label) { return label->isVisible(); });
+        ASSERT_NE(shown, errors.end()) << refused;
+        EXPECT_EQ((*shown)->text(), QString::fromUtf8("%1\u00B0 is out of range\nAngles go from above 0 to below 180")
+                                        .arg(QString::fromLatin1(refused)));
+        ui->save("corner refused");
+    }
+    ui->click(gp_Pnt(0, 25, 0));
+    EXPECT_EQ(lastSketch(*ui)->curves().size(), 1U) << "A click takes the refused angle no more than Enter";
+    ui->enterValue("90");
+    EXPECT_EQ(lastSketch(*ui)->curves().size(), 2U);
+}
+
+TEST_F(LineTest, FirstLineTakesAnglesFromZeroToAHalfTurn)
+{
+    startSketch(*ui, "Line");
+    ui->click(gp_Pnt(-10, 0, 0));
+    ui->move(ui->at(gp_Pnt(5, 20, 0)));
+    ui->type("20");
+    ui->key(Qt::Key_Tab);
+    ui->enterValue("200");
+    EXPECT_TRUE(lastSketch(*ui)->curves().empty());
+    ui->enterValue("0");
+    const sketch::Sketch* s = lastSketch(*ui);
+    ASSERT_EQ(s->curves().size(), 1U);
+    const std::vector<sketch::Id>& ends = s->curves().begin()->second.points;
+    EXPECT_NEAR(s->point(ends[1])->pos.x - s->point(ends[0])->pos.x, 20.0, 1e-6);
+    EXPECT_NEAR(s->point(ends[1])->pos.y, s->point(ends[0])->pos.y, 1e-6);
 }
 
 } // namespace

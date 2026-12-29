@@ -4,6 +4,8 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/session/design_session.h"
+#include "core/document.h"
 #include "core/feature.h"
 #include "sketch/sketch.h"
 
@@ -60,6 +62,42 @@ TEST_F(ConstraintTest, ConcentricJoinsTwoCircleCenters)
     const sketch::Vec2 b = s.point(centers[1])->pos;
     EXPECT_NEAR(a.x, b.x, kTolerance);
     EXPECT_NEAR(a.y, b.y, kTolerance);
+}
+
+TEST_F(ConstraintTest, FixTakesLinesAndCirclesThatHaveConstraints)
+{
+    sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(-20, -10, 0), gp_Pnt(20, 10, 0));
+    core::FeatureId id = 0;
+    sketch::Id bottom = 0;
+    sketch::Id circle = 0;
+    sketch::Id width = 0;
+    ui->session().edit(QStringLiteral("Dimensions"), [&](core::Document& document) {
+        id = document.features().back().id;
+        sketch::Sketch& s = std::get<core::SketchFeature>(document.find(id)->data).sketch;
+        bottom = s.curves().begin()->first;
+        width = s.addConstraint(sketch::ConstraintKind::Distance, {bottom}, 40.0);
+        circle = s.addCircle(s.addPoint({0.0, 0.0}), 5.0);
+        s.addConstraint(sketch::ConstraintKind::Diameter, {circle}, 10.0);
+    });
+    ui->doubleClick(ui->timelineChip(id));
+    ASSERT_EQ(ui->state()["sketch"], id) << ui->state().dump(2);
+    ui->trigger("Fix");
+    ui->click(gp_Pnt(8, -10, 0));
+    EXPECT_TRUE(lastSketch(*ui)->curve(bottom)->fixed) << ui->statusText().toStdString();
+    ui->click(gp_Pnt(5, 0, 0));
+    EXPECT_TRUE(lastSketch(*ui)->curve(circle)->fixed) << ui->statusText().toStdString();
+    ui->save("fixed line and circle");
+
+    const std::size_t constraints = lastSketch(*ui)->constraints().size();
+    ui->trigger("Horizontal");
+    ui->click(gp_Pnt(8, -10, 0));
+    EXPECT_EQ(lastSketch(*ui)->constraints().size(), constraints) << "A constraint that adds nothing is still refused";
+    editDimension(*ui, width, "50");
+    EXPECT_NEAR(lastSketch(*ui)->constraint(width)->value, 40.0, kTolerance) << "A fixed line keeps its length";
+
+    ui->trigger("Fix");
+    ui->click(gp_Pnt(8, -10, 0));
+    EXPECT_FALSE(lastSketch(*ui)->curve(bottom)->fixed);
 }
 
 } // namespace

@@ -8,10 +8,12 @@
 
 #include <QAbstractItemView>
 #include <QCompleter>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QStringListModel>
+#include <QStyle>
 #include <QTimer>
 
 #include <algorithm>
@@ -144,8 +146,13 @@ void FieldError::showError(const core::ExpressionError& error)
         m_form->setRowVisible(this, true);
         return;
     }
-    setProperty("floating", true);
-    ensurePolished();
+    if (!property("floating").toBool()) {
+        setProperty("floating", true);
+        style()->unpolish(this);
+        style()->polish(this);
+        QEvent restyled(QEvent::StyleChange);
+        QCoreApplication::sendEvent(this, &restyled);
+    }
     placeByField();
     raise();
     show();
