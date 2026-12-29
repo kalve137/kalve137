@@ -156,7 +156,7 @@ void FeaturePanel::buildForm()
                     fields->setRowVisible(distance, byDistance);
                     fields->setRowVisible(second, byDistance && shown.extent == core::ExtrudeExtent::TwoSides);
                     fields->setRowVisible(target, toObject);
-                    fields->setRowVisible(flip, !toObject);
+                    fields->setRowVisible(flip, !toObject && shown.extent != core::ExtrudeExtent::Symmetric);
                 };
                 showRows(f, m_target);
                 const auto apply = [this, distance, extent, end, second, flip, taper, operation, showRows, changed] {
@@ -175,7 +175,11 @@ void FeaturePanel::buildForm()
                     changed();
                 };
                 connect(distance, &ValueEdit::valueChanged, this, apply);
-                connect(distance, &ValueEdit::turnedAround, flip, &QPushButton::toggle);
+                connect(distance, &ValueEdit::turnedAround, flip, [extent, flip] {
+                    if (extent->currentIndex() != static_cast<int>(core::ExtrudeExtent::Symmetric)) {
+                        flip->toggle();
+                    }
+                });
                 connect(distance, &ValueEdit::accepted, this, &FeaturePanel::accept);
                 connect(second, &ValueEdit::valueChanged, this, apply);
                 connect(second, &ValueEdit::accepted, this, &FeaturePanel::accept);

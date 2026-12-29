@@ -234,6 +234,9 @@ void FeaturePanel::setExtrudeDistance(double distance)
     if (extrude == nullptr || m_distance == nullptr) {
         return;
     }
+    if (extrude->extent == core::ExtrudeExtent::Symmetric) {
+        distance = std::copysign(distance, m_flip->isChecked() ? -1.0 : 1.0);
+    }
     replaceValue(m_distance, std::abs(distance));
     if (m_flip->isChecked() != (distance < 0.0)) {
         m_flip->setChecked(distance < 0.0);

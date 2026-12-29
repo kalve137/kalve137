@@ -10,6 +10,7 @@
 #include "core/serialization.h"
 #include "core/shape_store.h"
 #include "geometry/exchange.h"
+#include "geometry/modeling.h"
 #include "geometry/shapes.h"
 #include "scenario.h"
 #include "ui_test.h"
@@ -26,6 +27,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -37,6 +39,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
 #include <numbers>
 #include <optional>
 #include <utility>
@@ -569,6 +572,25 @@ TEST_F(OperationFeatureTest, AChoiceMadeByHandStays)
     expectOperation("Join", kMissed);
 }
 
+TEST_F(OperationFeatureTest, ASymmetricExtrudeHasNoFlip)
+{
+    ui->trigger("Extrude");
+    ui->fill("Distance", "62", false);
+    expectOperation("Join");
+    const QAbstractButton* flip = ui->button("Flip");
+    ASSERT_NE(flip, nullptr);
+    ui->choose("Extent", "Symmetric");
+    EXPECT_FALSE(flip->isVisible());
+    ui->save("symmetric");
+    ui->fill("Distance", "-62", false);
+    expectOperation("Join");
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().extent, core::ExtrudeExtent::Symmetric);
+    EXPECT_EQ(extrudeData().distance, 62.0);
+    EXPECT_EQ(extrudeData().operation, core::Operation::Join);
+}
+
 TEST_F(OperationFeatureTest, AnArrowThroughTheFaceCuts)
 {
     ui->session().setBodyVisible(ui->session().model().bodies[1].key(), false);
@@ -727,6 +749,45 @@ TEST_F(FeatureTest, OkAcceptsAnEdgeFoundByItsPlaceOnly)
     expectHealthy();
     ui->trigger("Undo");
     EXPECT_EQ(status().health, core::FeatureHealth::Warning);
+}
+
+TEST_F(FeatureTest, AnEdgeSplitLaterIsStillOneRowInThePanel)
+{
+    const core::Body body = ui->session().model().bodies.front();
+    const auto edge = geometry::findEdge(body.shape, kTopFrontEdge, kTolerance);
+    ASSERT_TRUE(edge.has_value());
+    core::FeatureId chamfer = 0;
+    ui->session().edit(QStringLiteral("Slot"), [&](core::Document& document) {
+        const std::size_t before = document.features().size();
+        chamfer = document.add(core::ChamferFeature{{core::edgeRef(body, *edge, kTopFrontEdge)}, 2.0});
+        document.setMarker(before);
+        core::SketchFeature slot;
+        slot.plane = gp_Ax3(gp_Pnt(0, 0, kBlockHeight), gp::DZ(), gp::DX());
+        slot.sketch.addCircle(slot.sketch.addPoint({0, -kBlockDepth / 2}), 3.0);
+        core::ExtrudeFeature cut;
+        cut.profiles = {document.add(std::move(slot)), {{{0, -kBlockDepth / 2}}}};
+        cut.distance = -5.0;
+        cut.operation = core::Operation::Cut;
+        document.add(std::move(cut));
+        document.setMarker(document.features().size());
+    });
+    ui->settle();
+    expectHealthy();
+    ui->doubleClick(ui->timelineChip(chamfer));
+    const auto rows = [this] {
+        QStringList texts;
+        for (const QLabel* row : ui->window().findChildren<QLabel*>("selectionItem")) {
+            if (row->isVisible()) {
+                texts << row->text();
+            }
+        }
+        return texts.join(", ").toStdString();
+    };
+    EXPECT_EQ(rows(), std::format("Edge 1   {:.2f} mm", kBlockWidth - 6.0));
+    ui->save("split edge");
+    ui->click(gp_Pnt(kBlockWidth / 4, -kBlockDepth / 2, kBlockHeight));
+    ui->settle(kPreviewWaitMs);
+    EXPECT_EQ(rows(), "") << "A click on one piece takes back the pick";
 }
 
 TEST_F(FeatureTest, PicksPutBackAreNoEdit)

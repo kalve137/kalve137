@@ -36,22 +36,6 @@ namespace {
 constexpr double kLostShare = 1e-3;
 constexpr const char* kNotClosed = "Not a closed solid";
 
-bool everySolidIsClosed(const TopoDS_Shape& shape)
-{
-    for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
-        TopExp_Explorer shell(solid.Current(), TopAbs_SHELL);
-        if (!shell.More()) {
-            return false;
-        }
-        for (; shell.More(); shell.Next()) {
-            if (!BRep_Tool::IsClosed(shell.Current())) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 double solidVolume(const TopoDS_Shape& shape)
 {
     double total = 0.0;
@@ -98,6 +82,22 @@ TopoDS_Shape cut(const TopoDS_Shape& base, const TopoDS_Shape& tool, BRepTools_H
         record(history, op.History());
         return op.Shape();
     });
+}
+
+bool everySolidIsClosed(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
+        TopExp_Explorer shell(solid.Current(), TopAbs_SHELL);
+        if (!shell.More()) {
+            return false;
+        }
+        for (; shell.More(); shell.Next()) {
+            if (!BRep_Tool::IsClosed(shell.Current())) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)

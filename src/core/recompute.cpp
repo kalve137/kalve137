@@ -17,7 +17,6 @@
 #include <BRepBndLib.hxx>
 #include <BRepTools_History.hxx>
 #include <Bnd_Box.hxx>
-#include <TopLoc_Location.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Trsf.hxx>
 
@@ -55,6 +54,13 @@ std::string byPlaceMessage(std::size_t count, const std::string& what)
 {
     return std::to_string(count) + " " + what + (count == 1 ? " was found by its" : " were found by their") +
            " place only, check " + (count == 1 ? "it" : "them");
+}
+
+std::string notClosedMessage(const std::vector<std::string>& open)
+{
+    return open.size() == 1 ? open.front() + " is not a closed solid, so this feature leaves it as it is"
+                            : open.front() + " and " + std::to_string(open.size() - 1) +
+                                  " more are not closed solids, so this feature leaves them as they are";
 }
 
 std::string sentences(const std::vector<std::string>& parts)
@@ -157,8 +163,8 @@ private:
             case ExtrudeExtent::OneSide:
                 break;
             case ExtrudeExtent::Symmetric:
-                from = to * -0.5;
-                to *= 0.5;
+                to = normal * (std::abs(data.distance) * 0.5);
+                from = to * -1.0;
                 break;
             case ExtrudeExtent::TwoSides: {
                 const double side = data.distance < 0.0 ? 1.0 : -1.0;
@@ -185,7 +191,11 @@ private:
             geometry::extrude(picked.faces, from, to, data.taperDegrees * std::numbers::pi / 180.0);
         std::vector<TopoDS_Shape> caps;
         std::ranges::transform(prisms, std::back_inserter(caps), &geometry::Swept::cap);
-        const auto [tool, toolNames] = joinSwept(feature.id, prisms, state, picked, extrusionRoles(state, from, to));
+        const FaceRoles roles = extrusionRoles(state, from, to);
+        const bool turnedAround =
+            data.end == ExtrudeEnd::Distance && data.extent == ExtrudeExtent::Symmetric && data.distance < 0.0;
+        const auto [tool, toolNames] =
+            joinSwept(feature.id, prisms, state, picked, roles, turnedAround ? extrusionRoles(state, to, from) : roles);
         m_model.tool = {.feature = feature.id, .shape = tool, .caps = std::move(caps)};
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
         if (m_notes.byPlace > 0) {
@@ -195,7 +205,7 @@ private:
 
     std::pair<TopoDS_Shape, ToolNames> joinSwept(FeatureId id, const std::vector<geometry::Swept>& solids,
                                                  const SketchState& state, const PickedProfiles& picked,
-                                                 const FaceRoles& roles) const
+                                                 const FaceRoles& roles, const FaceRoles& olderRoles) const
     {
         std::vector<TopoDS_Shape> shapes;
         std::vector<geometry::FaceNames> names;
@@ -210,7 +220,7 @@ private:
         auto [tool, now] = joinNamed(id, shapes, names);
         ToolNames toolNames{.now = std::move(now), .old = {}};
         if (m_model.keepsOldNames) {
-            toolNames.old = olderSweepNames(tool, namePrefix(id), state, picked, roles);
+            toolNames.old = olderSweepNames(tool, namePrefix(id), state, picked, olderRoles);
         }
         return {tool, std::move(toolNames)};
     }
@@ -288,8 +298,9 @@ private:
         const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
         const gp_Ax1 axis = resolveAxis(data.axis);
         const double angle = std::clamp(data.angleDegrees, 0.0, 360.0) * std::numbers::pi / 180.0;
-        const auto [tool, toolNames] = joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), state,
-                                                 picked, revolutionRoles(state, axis));
+        const FaceRoles roles = revolutionRoles(state, axis);
+        const auto [tool, toolNames] =
+            joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), state, picked, roles, roles);
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
     }
 
@@ -464,7 +475,6 @@ private:
         gp_Trsf placement;
         placement.SetTranslation(data.translation);
         placement.Multiply(rotation);
-        const TopLoc_Location location(placement);
         std::vector<bool> found;
         for (const MovedBody& moved : data.bodies) {
             found.push_back(m_model.body(moved.key) != nullptr);
@@ -477,19 +487,14 @@ private:
             const MovedBody& moved = data.bodies.items()[i];
             auto body = std::ranges::find(m_model.bodies, moved.key, &Body::key);
             if (!data.copy) {
-                body->shape = body->shape.Moved(location);
-                body->turn = placement.GetRotation() * body->turn;
+                turnBody(*body, placement);
                 continue;
             }
-            Body copy = *body;
-            copy.id = feature.id;
-            copy.part = numbers[i];
-            copy.faceNames = body->faceNames.marked(copyMark(copy.key()));
+            Body copy = copyOf(*body, {feature.id, numbers[i]});
             if (!moved.copyName.empty()) {
                 copy.name = moved.copyName;
             }
-            copy.shape = body->shape.Moved(location);
-            copy.turn = placement.GetRotation() * body->turn;
+            turnBody(copy, placement);
             m_model.bodies.push_back(std::move(copy));
         }
         const auto lost = std::ranges::count(found, false);
@@ -521,16 +526,15 @@ private:
         }
         ShapeAncestors shapes(m_model.bodies);
         for (const TopoRef& ref : data.faces) {
-            const std::optional<FaceHit> hit = faceOf(shapes, ref);
-            if (!hit) {
-                ++lost;
-                continue;
-            }
-            Body& body = m_model.bodies[hit->body];
-            if (data.color) {
-                body.faceColors.set(hit->face, *data.color);
-            } else {
-                body.faceColors.clear(hit->face);
+            const std::vector<FaceHit> pieces = facesOf(shapes, ref);
+            lost += pieces.empty() ? 1 : 0;
+            for (const FaceHit& piece : pieces) {
+                Body& body = m_model.bodies[piece.body];
+                if (data.color) {
+                    body.faceColors.set(piece.face, *data.color);
+                } else {
+                    body.faceColors.clear(piece.face);
+                }
             }
         }
         if (lost == data.bodies.size() + data.faces.size()) {
@@ -709,20 +713,26 @@ private:
             return;
         case Operation::Join: {
             std::vector<std::size_t> targets;
+            std::vector<std::string> open;
             bool missed = false;
             for (std::size_t i = 0; i < bodies.size(); ++i) {
                 if (!geometry::holdsSolid(bodies[i].shape)) {
                     continue;
                 }
-                if (onBody(bodies[i], [&] { return geometry::touches(bodies[i].shape, tool); })) {
+                if (!onBody(bodies[i], [&] { return geometry::touches(bodies[i].shape, tool); })) {
+                    missed = true;
+                } else if (geometry::everySolidIsClosed(bodies[i].shape)) {
                     targets.push_back(i);
                 } else {
-                    missed = true;
+                    open.push_back(bodies[i].name);
                 }
+            }
+            if (!open.empty()) {
+                warn(id, notClosedMessage(open));
             }
             if (targets.empty()) {
                 addBody();
-                if (missed) {
+                if (missed && open.empty()) {
                     warn(id, "This join touches no body, so it is a body of its own");
                 }
                 return;
@@ -732,6 +742,7 @@ private:
                 BRepTools_History history;
                 const TopoDS_Shape fused = onBody(first, [&] { return geometry::fuse(first.shape, tool, &history); });
                 reshape(first, fused, history, id, tool, toolNames);
+                first.joined.insert({id, 0});
             }
             for (std::size_t i = targets.size(); i-- > 1;) {
                 Body& absorbed = bodies[targets[i]];
@@ -745,6 +756,9 @@ private:
                         {.now = absorbed.faceNames, .old = absorbed.oldNames});
                 followColors(absorbed, fused, history);
                 first.faceColors.merge(absorbed.faceColors);
+                first.joined.merge(absorbed.joined);
+                first.joined.insert(absorbed.key());
+                first.joinedBeforeCut.merge(absorbed.joinedBeforeCut);
                 bodies.erase(bodies.begin() + static_cast<std::ptrdiff_t>(targets[i]));
             }
             return;
@@ -760,18 +774,35 @@ private:
 
     using ToolOperation = TopoDS_Shape (*)(const TopoDS_Shape&, const TopoDS_Shape&, BRepTools_History*);
 
+    static bool reaches(const TopoDS_Shape& tool, const Body& body, std::vector<std::string>& open)
+    {
+        if (!geometry::holdsSolid(body.shape)) {
+            return false;
+        }
+        try {
+            return onBody(body, [&] { return geometry::overlaps(body.shape, tool); });
+        } catch (const std::runtime_error&) {
+            if (geometry::everySolidIsClosed(body.shape)) {
+                throw;
+            }
+            open.push_back(body.name);
+            return false;
+        }
+    }
+
     void applyTool(FeatureId id, const TopoDS_Shape& tool, const ToolNames& toolNames, ToolOperation op,
                    const char* missed)
     {
         auto& bodies = m_model.bodies;
         bool any = false;
+        std::vector<std::string> open;
         for (auto body = bodies.begin(); body != bodies.end();) {
-            if (geometry::holdsSolid(body->shape) &&
-                onBody(*body, [&] { return geometry::overlaps(body->shape, tool); })) {
+            if (reaches(tool, *body, open)) {
                 BRepTools_History history;
                 const TopoDS_Shape result = onBody(*body, [&] { return op(body->shape, tool, &history); });
                 reshape(*body, result, history, id, tool,
                         {.now = toolNames.now.marked(copyMark(body->key())), .old = toolNames.old});
+                body->joinedBeforeCut.insert_or_assign({id, body->key()}, body->joined);
                 any = true;
                 if (!geometry::holdsSolid(body->shape)) {
                     body = bodies.erase(body);
@@ -781,7 +812,10 @@ private:
             ++body;
         }
         if (!any) {
-            throw FeatureError(missed);
+            throw FeatureError(open.empty() ? missed : notClosedMessage(open));
+        }
+        if (!open.empty()) {
+            warn(id, notClosedMessage(open));
         }
     }
 
@@ -807,16 +841,19 @@ private:
         ShapeAncestors shapes(m_model.bodies);
         for (std::size_t i = 0; i < refs.size(); ++i) {
             TopoRef now;
-            const std::optional<EdgeHit> hit = resolveEdge(shapes, *refs[i], &now);
-            if (!hit) {
+            const std::vector<EdgeHit> pieces = resolveEdges(shapes, *refs[i], &now);
+            if (pieces.empty()) {
                 ++lost;
                 continue;
             }
-            m_notes.add(*refs[i], std::move(now), hit->placeOnly);
-            Picked& picked = edgesByBody[hit->body];
-            if (std::ranges::none_of(picked.edges, [&](const TopoDS_Edge& edge) { return edge.IsSame(hit->edge); })) {
-                picked.edges.push_back(hit->edge);
-                picked.sizes.push_back(sizes.at(i));
+            m_notes.add(*refs[i], std::move(now), pieces.front().placeOnly);
+            for (const EdgeHit& piece : pieces) {
+                Picked& picked = edgesByBody[piece.body];
+                if (std::ranges::none_of(picked.edges,
+                                         [&](const TopoDS_Edge& edge) { return edge.IsSame(piece.edge); })) {
+                    picked.edges.push_back(piece.edge);
+                    picked.sizes.push_back(sizes.at(i));
+                }
             }
         }
         if (edgesByBody.empty()) {
@@ -841,14 +878,13 @@ private:
         std::size_t lost = 0;
         ShapeAncestors shapes(m_model.bodies);
         for (const TopoRef& ref : refs) {
-            const std::optional<FaceHit> hit = faceOf(shapes, ref);
-            if (!hit) {
-                ++lost;
-                continue;
-            }
-            std::vector<TopoDS_Face>& faces = facesByBody[hit->body];
-            if (std::ranges::none_of(faces, [&](const TopoDS_Face& face) { return face.IsSame(hit->face); })) {
-                faces.push_back(hit->face);
+            const std::vector<FaceHit> pieces = facesOf(shapes, ref);
+            lost += pieces.empty() ? 1 : 0;
+            for (const FaceHit& piece : pieces) {
+                std::vector<TopoDS_Face>& faces = facesByBody[piece.body];
+                if (std::ranges::none_of(faces, [&](const TopoDS_Face& face) { return face.IsSame(piece.face); })) {
+                    faces.push_back(piece.face);
+                }
             }
         }
         if (facesByBody.empty()) {
@@ -887,6 +923,16 @@ private:
             m_notes.add(ref, std::move(now), hit->placeOnly);
         }
         return hit;
+    }
+
+    std::vector<FaceHit> facesOf(ShapeAncestors& shapes, const TopoRef& ref)
+    {
+        TopoRef now;
+        std::vector<FaceHit> pieces = resolveFaces(shapes, ref, m_lookup, &now);
+        if (!pieces.empty()) {
+            m_notes.add(ref, std::move(now), pieces.front().placeOnly);
+        }
+        return pieces;
     }
 
     Model& m_model;

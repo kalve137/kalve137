@@ -45,6 +45,7 @@ constexpr int kVisibleItems = 5;
 FeaturePanel::Resolved FeaturePanel::resolve() const
 {
     Resolved resolved;
+    core::ShapeAncestors shapes(m_baseModel.bodies);
     const auto collectProfiles = [&](const core::ProfileRef& ref) {
         auto state = m_baseModel.sketches.find(ref.sketch);
         if (state == m_baseModel.sketches.end()) {
@@ -65,24 +66,28 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
     };
     const auto collectEdges = [&](const std::vector<core::TopoRef>& refs) {
         for (std::size_t i = 0; i < refs.size(); ++i) {
-            if (const std::optional<core::EdgeHit> hit = core::resolveEdge(m_baseModel.bodies, refs[i])) {
-                resolved.items.push_back(tr("Edge %1   %2 mm").arg(i + 1).arg(geometry::length(hit->edge), 0, 'f', 2));
-                resolved.edges.push_back(hit->edge);
-                resolved.lastEdgeBody = m_baseModel.bodies[hit->body].shape;
-            } else {
-                resolved.items.push_back(tr("Edge %1 is missing").arg(i + 1));
+            double length = 0.0;
+            const std::vector<core::EdgeHit> pieces = core::resolveEdges(shapes, refs[i]);
+            for (const core::EdgeHit& piece : pieces) {
+                length += geometry::length(piece.edge);
+                resolved.edges.push_back(piece.edge);
+                resolved.lastEdgeBody = m_baseModel.bodies[piece.body].shape;
             }
+            resolved.items.push_back(pieces.empty() ? tr("Edge %1 is missing").arg(i + 1)
+                                                    : tr("Edge %1   %2 mm").arg(i + 1).arg(length, 0, 'f', 2));
         }
         resolved.complete = !refs.empty();
     };
     const auto collectFaces = [&](const std::vector<core::TopoRef>& refs) {
         for (std::size_t i = 0; i < refs.size(); ++i) {
-            if (const std::optional<core::FaceHit> hit = core::resolveFace(m_baseModel.bodies, refs[i])) {
-                resolved.items.push_back(tr("Face %1   %2 mm²").arg(i + 1).arg(geometry::area(hit->face), 0, 'f', 2));
-                resolved.faces.push_back(hit->face);
-            } else {
-                resolved.items.push_back(tr("Face %1 is missing").arg(i + 1));
+            double area = 0.0;
+            const std::vector<core::FaceHit> pieces = core::resolveFaces(shapes, refs[i]);
+            for (const core::FaceHit& piece : pieces) {
+                area += geometry::area(piece.face);
+                resolved.faces.push_back(piece.face);
             }
+            resolved.items.push_back(pieces.empty() ? tr("Face %1 is missing").arg(i + 1)
+                                                    : tr("Face %1   %2 mm²").arg(i + 1).arg(area, 0, 'f', 2));
         }
         resolved.complete = !refs.empty();
     };
@@ -93,7 +98,7 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
                 collectProfiles(f.profiles);
                 if (f.end == core::ExtrudeEnd::ToObject) {
                     if (f.toFace) {
-                        if (const auto hit = core::resolveFace(m_baseModel.bodies, *f.toFace)) {
+                        if (const auto hit = core::resolveFace(shapes, *f.toFace)) {
                             resolved.faces.push_back(hit->face);
                         }
                     }
@@ -108,8 +113,8 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
                         continue;
                     }
                     for (const core::TopoRef& ref : set.edges) {
-                        if (const std::optional<core::EdgeHit> hit = core::resolveEdge(m_baseModel.bodies, ref)) {
-                            resolved.edges.push_back(hit->edge);
+                        for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
+                            resolved.edges.push_back(piece.edge);
                         }
                     }
                 }
@@ -454,10 +459,12 @@ void FeaturePanel::toggleEdgeRun(std::vector<core::TopoRef>& refs, std::size_t b
     std::vector<TopoDS_Edge> run =
         m_tangentChain ? geometry::tangentChain(body.shape, edge) : std::vector<TopoDS_Edge>{edge};
     std::ranges::stable_partition(run, [&](const TopoDS_Edge& member) { return !member.IsSame(edge); });
+    core::ShapeAncestors shapes(m_baseModel.bodies);
     const auto refOf = [&](const TopoDS_Edge& target) {
         return std::ranges::find_if(refs, [&](const core::TopoRef& ref) {
-            const std::optional<core::EdgeHit> hit = core::resolveEdge(m_baseModel.bodies, ref);
-            return hit && hit->body == bodyIndex && hit->edge.IsSame(target);
+            return std::ranges::any_of(core::resolveEdges(shapes, ref), [&](const core::EdgeHit& piece) {
+                return piece.body == bodyIndex && piece.edge.IsSame(target);
+            });
         });
     };
     const bool selected = refOf(edge) != refs.end();
@@ -486,16 +493,16 @@ std::optional<std::pair<std::size_t, TopoDS_Edge>> FeaturePanel::blendSourceOf(c
     if (!blend) {
         return std::nullopt;
     }
-    for (std::size_t i = 0; i < m_baseModel.bodies.size(); ++i) {
-        std::vector<TopoDS_Edge> edges;
-        for (const core::TopoRef& ref : refs) {
-            if (const std::optional<core::EdgeHit> hit = core::resolveEdge(m_baseModel.bodies, ref);
-                hit && hit->body == i) {
-                edges.push_back(hit->edge);
-            }
+    std::vector<std::vector<TopoDS_Edge>> edges(m_baseModel.bodies.size());
+    core::ShapeAncestors shapes(m_baseModel.bodies);
+    for (const core::TopoRef& ref : refs) {
+        for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
+            edges[piece.body].push_back(piece.edge);
         }
+    }
+    for (std::size_t i = 0; i < edges.size(); ++i) {
         const TopoDS_Shape& shape = m_baseModel.bodies[i].shape;
-        if (auto source = geometry::blendSource(shape, edges, blend->second, blend->first, picked)) {
+        if (auto source = geometry::blendSource(shape, edges[i], blend->second, blend->first, picked)) {
             return std::pair{i, *source};
         }
     }
@@ -515,9 +522,11 @@ void FeaturePanel::toggleFace(std::vector<core::TopoRef>& refs, const Pick& pick
         return;
     }
     const TopoDS_Face& face = TopoDS::Face(base->shape);
+    core::ShapeAncestors shapes(m_baseModel.bodies);
     const auto existing = std::ranges::find_if(refs, [&](const core::TopoRef& ref) {
-        const std::optional<core::FaceHit> hit = core::resolveFace(m_baseModel.bodies, ref);
-        return hit && hit->body == base->body && hit->face.IsSame(face);
+        return std::ranges::any_of(core::resolveFaces(shapes, ref), [&](const core::FaceHit& piece) {
+            return piece.body == base->body && piece.face.IsSame(face);
+        });
     });
     if (existing == refs.end()) {
         refs.push_back(core::faceRef(m_baseModel.bodies[base->body], face, geometry::facePoint(face)));

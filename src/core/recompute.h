@@ -21,9 +21,16 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kalve137::core {
+
+struct NameTurns {
+    int made = 0;
+    int split = 0;
+    int changed = 0;
+};
 
 struct Body {
     FeatureId id = 0;
@@ -36,6 +43,10 @@ struct Body {
     geometry::FaceNames faceNames;
     geometry::FaceNames oldNames;
     gp_Quaternion turn;
+    int turns = 0;
+    std::map<std::string, NameTurns> nameTurns;
+    std::set<BodyKey> joined;
+    std::map<std::pair<FeatureId, BodyKey>, std::set<BodyKey>> joinedBeforeCut;
 
     BodyKey key() const { return {id, part}; }
 };
