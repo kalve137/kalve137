@@ -1334,6 +1334,12 @@ TEST(Serialization, RejectsDamagedProjections)
     rejects("twin merged by a number", [](nlohmann::json& p, nlohmann::json&) {
         p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"merged", 1}};
     });
+    rejects("twin lost by a number", [](nlohmann::json& p, nlohmann::json&) {
+        p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"lost", 1}};
+    });
+    rejects("twin beside a number", [](nlohmann::json& p, nlohmann::json&) {
+        p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"beside", {1}}};
+    });
     rejects("twin without the others",
             [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}}; });
 

@@ -133,6 +133,8 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Features stay on top and bottom of Extrude when it changes to Symmetric and back, also with Flip on
 - Extrude to both sides through All has no Flip, since it changed nothing
 - Color, fillet or pull on one half of split face or edge stays on that half when its cut is suppressed and comes back
+- Pick on one half that is cut away stays lost until that half is back, instead of moving to another piece without message
+- Pick on one half fails with message instead of moving to other half without one when cuts move while its feature is rolled back
 - Cut, join or intersect that reaches body that is no closed solid leaves it as it is, says so and changes other bodies
 - Features stay on walls and edges of cut or hole when its body is joined with another one
 - Holes keep their place without warning when height of plate changes and cut splits its face later

@@ -82,12 +82,20 @@ public:
         std::visit([&](const auto& data) { buildFeature(feature, data); }, feature.data);
     }
 
-    void keepRefs(const Feature& feature)
+    void skip(const Feature& feature)
+    {
+        m_notes = {};
+        keepRefs(feature, m_model.bodies);
+    }
+
+    void keepRefs(const Feature& feature, const std::vector<Body>& bodiesBefore)
     {
         std::vector<std::optional<TopoRef>> refs;
-        forEachRef(feature.data, [&](const TopoRef& ref, RefTo) {
+        ShapeAncestors shapes(bodiesBefore);
+        forEachRef(feature.data, [&](const TopoRef& ref, RefTo to) {
             const auto now = m_notes.now.find(&ref);
-            refs.push_back(now == m_notes.now.end() ? std::nullopt : std::optional(now->second));
+            refs.push_back(now == m_notes.now.end() ? followed(shapes, ref, to, feature.data)
+                                                    : std::optional(now->second));
         });
         m_model.refsNow.insert_or_assign(feature.id, std::move(refs));
     }
@@ -398,9 +406,6 @@ private:
             for (const TopoRef& ref : data.facePoints) {
                 const std::optional<FaceHit> hit = faceOf(shapes, ref, Take::Drilled);
                 const std::optional<gp_Ax1> axis = hit ? holeAxis(hit->face, ref.point) : std::nullopt;
-                if (const auto now = m_notes.now.find(&ref); now != m_notes.now.end()) {
-                    now->second.point = ref.point;
-                }
                 found.push_back(axis.has_value());
                 if (axis) {
                     axes.push_back(*axis);
@@ -939,6 +944,7 @@ bool buildOne(Builder& builder, Model& model, const Feature& feature)
     model.tool = {};
     if (feature.suppressed) {
         model.status[feature.id] = {FeatureHealth::Suppressed, {}};
+        builder.skip(feature);
         return false;
     }
     model.status[feature.id] = {FeatureHealth::Ok, {}};
@@ -952,7 +958,7 @@ bool buildOne(Builder& builder, Model& model, const Feature& feature)
     } catch (...) {
         failure = "Unknown error";
     }
-    builder.keepRefs(feature);
+    builder.keepRefs(feature, bodiesBefore);
     const bool failed = !failure.empty();
     if (failed) {
         model.bodies = std::move(bodiesBefore);

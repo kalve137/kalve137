@@ -12,6 +12,7 @@ add_executable(kalve137_tests
     app/batch_import_test.cpp
     app/body_opacity_test.cpp
     app/design_session_test.cpp
+    app/edit_tasks_test.cpp
     app/finding_test.cpp
     app/panel_picks_test.cpp
     app/preferences_test.cpp
@@ -25,7 +26,6 @@ add_executable(kalve137_tests
     camera/occt_compare.h
     camera/views_test.cpp
     core/core_test.cpp
-    core/edit_tasks_test.cpp
     core/expression_test.cpp
     core/feature_test.cpp
     core/history_test.cpp

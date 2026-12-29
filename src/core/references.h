@@ -110,6 +110,7 @@ std::optional<VertexHit> resolveVertex(const std::vector<Body>& bodies, const To
 std::optional<VertexHit> resolveVertex(ShapeAncestors& shapes, const TopoRef& ref, TopoRef* now = nullptr);
 std::optional<gp_Ax1> holeAxis(const TopoDS_Face& face, const gp_Pnt& point);
 
+std::optional<TopoRef> followed(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, const FeatureData& data);
 bool holdsOlderNames(const Document& document);
 void acceptPlaces(FeatureData& data, const std::vector<Body>& bodies);
 

@@ -7,6 +7,7 @@
 #include "geometry/closest_points.h"
 #include "geometry/modeling.h"
 #include "geometry/topology.h"
+#include "log/log.h"
 
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -234,32 +236,72 @@ Spread spreadOf(std::span<const Body> bodies, const std::vector<Found>& twins)
     return spread;
 }
 
-std::optional<Twin> twinOf(std::span<const Body> bodies, const std::vector<Found>& twins, std::size_t place)
+std::set<std::string> namesBeside(ShapeAncestors& shapes, const Found& found)
+{
+    const bool isFace = found.shape.ShapeType() == TopAbs_FACE;
+    const AncestorMap& facesAround = shapes.facesAround(found.body, isFace ? RefTo::Edge : RefTo::Vertex);
+    const geometry::FaceNames& names = shapes.bodies()[found.body].faceNames;
+    std::set<std::string> beside;
+    for (TopExp_Explorer it(found.shape, isFace ? TopAbs_EDGE : TopAbs_VERTEX); it.More(); it.Next()) {
+        const NCollection_List<TopoDS_Shape>* around = facesAround.Seek(it.Current());
+        if (around == nullptr) {
+            continue;
+        }
+        for (const TopoDS_Shape& face : *around) {
+            const std::vector<std::string>* held = face.IsSame(found.shape) ? nullptr : names.find(face);
+            if (held != nullptr) {
+                beside.insert(held->begin(), held->end());
+            }
+        }
+    }
+    return beside;
+}
+
+std::set<std::string> namesOnlyBeside(ShapeAncestors& shapes, const std::vector<Found>& twins, std::size_t place)
+{
+    std::set<std::string> own = namesBeside(shapes, twins[place]);
+    for (std::size_t i = 0; i < twins.size(); ++i) {
+        if (i != place) {
+            const std::set<std::string> others = namesBeside(shapes, twins[i]);
+            std::erase_if(own, [&](const std::string& name) { return others.contains(name); });
+        }
+    }
+    return own;
+}
+
+std::optional<Twin> twinOf(ShapeAncestors& shapes, const std::vector<Found>& twins, std::size_t place)
 {
     if (twins.size() < 2) {
         return std::nullopt;
     }
-    const Spread spread = spreadOf(bodies, twins);
+    const Spread spread = spreadOf(shapes.bodies(), twins);
     return Twin{.of = static_cast<int>(twins.size()),
                 .fromMiddle = spread.fromMiddle[place],
                 .fromMiddleInBody = spread.fromMiddleInBody[place],
-                .apart = spread.apart(place)};
+                .apart = spread.apart(place),
+                .beside = namesOnlyBeside(shapes, twins, place)};
 }
 
-std::optional<Twin> twinNow(std::span<const Body> bodies, const std::vector<Found>& twins, std::size_t place,
+std::optional<Twin> twinNow(ShapeAncestors& shapes, const std::vector<Found>& twins, std::size_t place,
                             const TopoRef& ref)
 {
     if (!ref.twin || twins.size() > 1) {
-        return twinOf(bodies, twins, place);
+        return twinOf(shapes, twins, place);
     }
     Twin kept = *ref.twin;
     kept.merged = true;
+    kept.lost = false;
     return kept;
 }
 
 bool isMerged(const std::optional<Twin>& twin)
 {
     return twin && twin->merged;
+}
+
+bool isLost(const std::optional<Twin>& twin)
+{
+    return twin && twin->lost;
 }
 
 std::optional<gp_Pnt> footOn(const TopoDS_Shape& shape, const gp_Pnt& point)
@@ -346,29 +388,86 @@ std::optional<Placed> placeByPosition(const Spread& spread, const Twin& twin, Se
     return Placed{.place = place, .unclear = hasDirection && stored.Angle(offsets[place]) > kLargestTurn};
 }
 
-std::optional<Placed> placeAmong(std::span<const Body> bodies, const std::vector<Found>& twins, const TopoRef& ref,
-                                 Take take)
+bool isStillBeside(ShapeAncestors& shapes, const Found& found, const Twin& twin)
+{
+    if (twin.beside.empty()) {
+        return true;
+    }
+    const std::set<std::string> now = namesBeside(shapes, found);
+    return std::ranges::any_of(twin.beside, [&](const std::string& name) { return now.contains(name); });
+}
+
+std::optional<Placed> placeByNote(ShapeAncestors& shapes, const std::vector<Found>& twins, const TopoRef& ref,
+                                  Take take)
+{
+    const std::span<const Body> bodies = shapes.bodies();
+    const Twin& twin = *ref.twin;
+    std::optional<Placed> placed = placeByPosition(spreadOf(bodies, twins), twin, viewFor(bodies, twins, ref.faces));
+    if (!placed) {
+        return std::nullopt;
+    }
+    const auto holdsPoint = [&](const Found& found) { return holds(found.shape, ref, take); };
+    const auto isBeside = [&](const Found& found) { return isStillBeside(shapes, found, twin); };
+    const bool known = isBeside(twins[placed->place]);
+    if (known && holdsPoint(twins[placed->place])) {
+        return placed;
+    }
+    const bool sameFaces = !twin.lost && (known || std::ranges::any_of(twins, isBeside)) &&
+                           (!twin.merged || std::ranges::any_of(twins, holdsPoint));
+    if (!sameFaces) {
+        return std::nullopt;
+    }
+    placed->unclear = placed->unclear || !known;
+    return placed;
+}
+
+std::optional<Placed> placeByNames(ShapeAncestors& shapes, const std::vector<Found>& twins, const Twin& twin,
+                                   std::size_t held)
+{
+    std::vector<std::size_t> beside;
+    for (std::size_t i = 0; i < twins.size(); ++i) {
+        if (isStillBeside(shapes, twins[i], twin)) {
+            beside.push_back(i);
+        }
+    }
+    if (std::ranges::find(beside, held) != beside.end()) {
+        return Placed{.place = held};
+    }
+    if (twin.lost) {
+        return std::nullopt;
+    }
+    if (twin.merged && twins.size() == 1) {
+        return Placed{.unclear = true};
+    }
+    return beside.size() == 1 ? std::optional(Placed{.place = beside.front()}) : std::nullopt;
+}
+
+std::optional<Placed> placeAmong(ShapeAncestors& shapes, const std::vector<Found>& twins, const TopoRef& ref, Take take)
 {
     if (!ref.twin && twins.size() == 1) {
         return Placed{};
     }
     if (ref.twin && twins.size() == static_cast<std::size_t>(ref.twin->of)) {
-        return placeByPosition(spreadOf(bodies, twins), *ref.twin, viewFor(bodies, twins, ref.faces));
+        return placeByNote(shapes, twins, ref, take);
     }
-    std::optional<Placed> holding;
+    std::optional<std::size_t> held;
     for (std::size_t i = 0; i < twins.size(); ++i) {
         if (!holds(twins[i].shape, ref, take)) {
             continue;
         }
-        if (holding) {
+        if (held) {
             return std::nullopt;
         }
-        holding = Placed{.place = i};
+        held = i;
     }
-    if (!holding && isMerged(ref.twin) && twins.size() == 1) {
-        return Placed{.unclear = true};
+    if (!held) {
+        const bool isWhole = isMerged(ref.twin) && !isLost(ref.twin) && twins.size() == 1;
+        return isWhole ? std::optional(Placed{.unclear = true}) : std::nullopt;
     }
-    return holding;
+    if (ref.twin && take != Take::Drilled) {
+        return placeByNames(shapes, twins, *ref.twin, *held);
+    }
+    return Placed{.place = *held};
 }
 
 std::size_t pastDigits(std::string_view text, std::size_t at)
@@ -488,7 +587,7 @@ std::optional<Found> sinceJoined(ShapeAncestors& shapes, const TopoRef& ref, Ref
     if (same.size() != 1 || !holds(same.front().shape, ref, take)) {
         return std::nullopt;
     }
-    same.front().twin = twinNow(shapes.bodies(), same, 0, ref);
+    same.front().twin = twinNow(shapes, same, 0, ref);
     return std::move(same.front());
 }
 
@@ -531,14 +630,14 @@ std::vector<Found> find(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, Ta
     if (cameApart && take == Take::EveryPiece) {
         return same;
     }
-    const std::optional<Placed> held = placeAmong(shapes.bodies(), same, ref, take);
+    const std::optional<Placed> held = placeAmong(shapes, same, ref, take);
     if (!held && !cameApart) {
         return {};
     }
     const std::size_t place = held ? held->place : nearestTo(ref.point, same);
     Found found = same[place];
     found.placeOnly = !held || held->unclear;
-    found.twin = twinNow(shapes.bodies(), same, place, ref);
+    found.twin = twinNow(shapes, same, place, ref);
     return {std::move(found)};
 }
 
@@ -570,7 +669,7 @@ TopoRef refTo(ShapeAncestors& shapes, std::size_t body, const TopoDS_Shape& shap
     const auto own =
         std::ranges::find_if(twins, [&](const Found& twin) { return twin.body == body && twin.shape.IsSame(shape); });
     if (own != twins.end()) {
-        ref.twin = twinOf(shapes.bodies(), twins, static_cast<std::size_t>(own - twins.begin()));
+        ref.twin = twinOf(shapes, twins, static_cast<std::size_t>(own - twins.begin()));
     }
     return ref;
 }
@@ -758,6 +857,9 @@ std::vector<Found> resolve(ShapeAncestors& shapes, const TopoRef& ref, RefTo to,
     std::vector<Found> found = ref.isOlder() ? alone(older(shapes, ref, to, lookup)) : find(shapes, ref, to, take);
     if (!found.empty() && now != nullptr) {
         bringUpToDate(shapes, ref, found[nearestTo(ref.point, found)], to, *now);
+        if (take == Take::Drilled) {
+            now->point = ref.point;
+        }
     }
     return found;
 }
@@ -953,6 +1055,29 @@ std::optional<gp_Ax1> holeAxis(const TopoDS_Face& face, const gp_Pnt& point)
     }
     const std::optional<gp_Dir> outward = geometry::faceNormal(face, at);
     return outward ? std::optional<gp_Ax1>(gp_Ax1(at, outward->Reversed())) : std::nullopt;
+}
+
+std::optional<TopoRef> followed(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, const FeatureData& data)
+{
+    if (ref.isOlder()) {
+        return std::nullopt;
+    }
+    TopoRef now;
+    try {
+        if (!resolve(shapes, ref, to, takeOf(data), nullptr, &now).empty()) {
+            return now;
+        }
+    } catch (const std::exception& error) {
+        K137_DEBUG(Core, "A pick can't be followed: {}", error.what());
+    }
+    if (!ref.twin) {
+        return std::nullopt;
+    }
+    Twin lost = *ref.twin;
+    lost.lost = true;
+    now = ref;
+    now.twin = std::move(lost);
+    return now;
 }
 
 bool holdsOlderNames(const Document& document)
