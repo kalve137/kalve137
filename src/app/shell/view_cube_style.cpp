@@ -5,6 +5,7 @@
 
 #include "app/sketch/sketch_view_items.h"
 #include "app/theme/theme.h"
+#include "render/style.h"
 #include "viewer/style.h"
 
 namespace kalve137::app {
@@ -18,6 +19,7 @@ render::ViewCubeStyle viewCubeStyle()
         .side = colorOf(colors.viewport.cubeSide),
         .edge = colorOf(colors.viewport.cubeEdge),
         .corner = colorOf(colors.viewport.cubeCorner),
+        .line = colorOf(colors.viewport.cubeLine, 1.0 - render::kCubeLineAlpha),
         .glow = shading.glow,
         .diffuse = shading.diffuse,
         .label = colorOf(colors.viewport.cubeLabel),

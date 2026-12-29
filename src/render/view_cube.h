@@ -22,6 +22,7 @@ struct ViewCubeStyle {
     snapshot::Color side;
     snapshot::Color edge;
     snapshot::Color corner;
+    snapshot::Color line;
     double glow = 0.0;
     double diffuse = 0.0;
     snapshot::Color label;

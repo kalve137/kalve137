@@ -40,6 +40,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Large STEP imports show up sooner since faces are meshed in parallel
 - View cube is a shaded rhombicuboctahedron with larger edge and corner targets
 - View cube parts stand apart in both themes, with larger labels and solid gold hover
+- View cube in new view has soft lines between its parts and around its outline
 - Toolbars switch to small icons without labels in narrow windows, so every tool stays in reach
 - Finish Sketch stays visible in narrow windows, next to a button for tools that don't fit
 - Viewport lines and grid labels follow display scaling

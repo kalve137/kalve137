@@ -45,6 +45,7 @@ ViewCubeStyle darkStyle()
     return {.side = hex(0x465872),
             .edge = hex(0x3C4C63),
             .corner = hex(0x334155),
+            .line = {0.6F, 0.7F, 0.8F, 0.55F},
             .glow = 0.5,
             .diffuse = 0.9,
             .label = hex(0xEDEFF2),
@@ -100,6 +101,40 @@ std::size_t trianglesOf(const ViewCubeGeometry& cube, const snapshot::Color& col
 {
     const auto count = std::ranges::count(cube.triangles, render::vertexColor(color), &render::OverlayVertex::color);
     return static_cast<std::size_t>(count) / 3;
+}
+
+double distanceToBorder(const CubeView& view, const ScreenPoint& point)
+{
+    double nearest = 1e9;
+    for (const CubeFacet& facet : render::cubeFacets()) {
+        if (dot(facet.normal, view.back) <= 1e-6) {
+            continue;
+        }
+        for (std::size_t i = 0; i < facet.corners.size(); ++i) {
+            const ScreenPoint a = view.at(facet.corners.at(i));
+            const ScreenPoint b = view.at(facet.corners.at((i + 1) % facet.corners.size()));
+            const Vec3 along{b.x - a.x, b.y - a.y, 0.0};
+            const Vec3 toPoint{point.x - a.x, point.y - a.y, 0.0};
+            const double share = std::clamp(dot(toPoint, along) / dot(along, along), 0.0, 1.0);
+            nearest = std::min(nearest, length(toPoint - along * share));
+        }
+    }
+    return nearest;
+}
+
+int trianglesOver(const std::vector<render::OverlayVertex>& triangles, const ScreenPoint& point)
+{
+    int count = 0;
+    for (std::size_t i = 0; i < triangles.size(); i += 3) {
+        std::array<double, 3> turns{};
+        for (std::size_t corner = 0; corner < turns.size(); ++corner) {
+            const render::Position& a = triangles.at(i + corner).position;
+            const render::Position& b = triangles.at(i + ((corner + 1) % turns.size())).position;
+            turns.at(corner) = ((b[0] - a[0]) * (point.y - a[1])) - ((b[1] - a[1]) * (point.x - a[0]));
+        }
+        count += std::ranges::min(turns) > 0.0 || std::ranges::max(turns) < 0.0 ? 1 : 0;
+    }
+    return count;
 }
 
 } // namespace
@@ -190,6 +225,36 @@ TEST(ViewCube, OnlyTheHoveredFacetTurnsGold)
     for (const render::CubeLabel& label : front.labels) {
         const bool isFront = std::string_view(render::kCubeTexts.at(label.text)) == "FRONT";
         EXPECT_EQ(label.color == render::vertexColor(style.hoverLabel), isFront);
+    }
+}
+
+TEST(ViewCube, DrawsEachBorderOnceAsAnEvenLineOverTheFacets)
+{
+    constexpr int kSamples = 226;
+    const ViewCubeStyle style = darkStyle();
+    const render::VertexColor color = render::vertexColor(style.line);
+    for (const Vec3& back :
+         {Vec3{1.0, -1.0, 1.0}, Vec3{-1.0, 1.2, -0.7}, Vec3{0.01, -1.0, 0.004}, Vec3{0.0, -1.0, 0.0}}) {
+        const CubeView view = facing(back);
+        const ViewCubeGeometry cube = render::placeViewCube(view, style, std::nullopt);
+        const auto first = std::ranges::find(cube.triangles, color, &render::OverlayVertex::color);
+        const std::vector<render::OverlayVertex> lines(first, cube.triangles.begin() + cube.layers.at(1).triangleEnd);
+        ASSERT_FALSE(lines.empty());
+        EXPECT_TRUE(std::ranges::all_of(lines, [&](const auto& vertex) { return vertex.color == color; }));
+        for (int column = 0; column < kSamples; ++column) {
+            for (int row = 0; row < kSamples; ++row) {
+                const ScreenPoint point{kCenter.x - 80.013 + (column * 0.71), kCenter.y - 80.027 + (row * 0.71)};
+                const double away = distanceToBorder(view, point);
+                const int layers = trianglesOver(lines, point);
+                if (away < 0.499) {
+                    ASSERT_EQ(layers, 1) << back.x << " " << back.y << " " << back.z << " at " << point.x << " "
+                                         << point.y;
+                } else if (away > 0.75) {
+                    ASSERT_EQ(layers, 0) << back.x << " " << back.y << " " << back.z << " at " << point.x << " "
+                                         << point.y;
+                }
+            }
+        }
     }
 }
 

@@ -112,6 +112,8 @@ inline constexpr double kCubeAxisAmbient = 0.35;
 inline constexpr double kCubeLabelPixels = 12.0;
 inline constexpr double kCubeAxisLabelPixels = 15.0;
 inline constexpr double kCubeEdgeOnDegrees = 10.0;
+inline constexpr double kCubeLineWidth = 1.0;
+inline constexpr double kCubeLineAlpha = 0.55;
 
 struct ViewportStyle {
     snapshot::Color background;
