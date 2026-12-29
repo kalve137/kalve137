@@ -495,9 +495,9 @@ bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b)
     }
 }
 
-bool isEmpty(const TopoDS_Shape& shape)
+bool holdsSolid(const TopoDS_Shape& shape)
 {
-    return shape.IsNull() || !TopExp_Explorer(shape, TopAbs_SOLID).More();
+    return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More();
 }
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,
@@ -702,7 +702,7 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Fac
         record(history, op.History());
         return unify(op.Shape(), history);
     });
-    if (isEmpty(result)) {
+    if (!holdsSolid(result)) {
         fail("Press Pull removes the whole body");
     }
     return result;

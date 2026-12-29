@@ -46,13 +46,17 @@ QString row(const QString& label, const QString& value)
 QString section(const QString& title, const geometry::BodyProperties& p)
 {
     const gp_Pnt size(p.boxMax.X() - p.boxMin.X(), p.boxMax.Y() - p.boxMin.Y(), p.boxMax.Z() - p.boxMin.Z());
-    return QStringLiteral("<h3>%1</h3><table>").arg(title.toHtmlEscaped()) +
-           row(QDialog::tr("Volume"),
-               QDialog::tr("%1 mm³ (%2 cm³)")
-                   .arg(number(p.volume), number(p.volume / kCubicMillimetersPerCubicCentimeter))) +
-           row(QDialog::tr("Surface area"), QDialog::tr("%1 mm²").arg(number(p.area))) +
-           row(QDialog::tr("Center of mass"), point(p.centerOfMass)) + row(QDialog::tr("Size X, Y, Z"), point(size)) +
-           QStringLiteral("</table>");
+    QString html = QStringLiteral("<h3>%1</h3><table>").arg(title.toHtmlEscaped());
+    if (p.volume) {
+        html += row(QDialog::tr("Volume"),
+                    QDialog::tr("%1 mm³ (%2 cm³)")
+                        .arg(number(*p.volume), number(*p.volume / kCubicMillimetersPerCubicCentimeter)));
+    }
+    html += row(QDialog::tr("Surface area"), QDialog::tr("%1 mm²").arg(number(p.area)));
+    if (p.centerOfMass) {
+        html += row(QDialog::tr("Center of mass"), point(*p.centerOfMass));
+    }
+    return html + row(QDialog::tr("Size X, Y, Z"), point(size)) + QStringLiteral("</table>");
 }
 
 } // namespace
@@ -65,9 +69,11 @@ void showProperties(QWidget* parent, const core::Model& model)
     for (std::size_t i = 0; i < model.bodies.size(); ++i) {
         const geometry::BodyProperties p = geometry::properties(model.bodies[i].shape);
         html += section(QString::fromStdString(model.bodies[i].name), p);
-        total.volume += p.volume;
         total.area += p.area;
-        weighted += p.centerOfMass.XYZ() * p.volume;
+        if (p.volume && p.centerOfMass) {
+            total.volume = total.volume.value_or(0.0) + *p.volume;
+            weighted += p.centerOfMass->XYZ() * *p.volume;
+        }
         if (i == 0) {
             total.boxMin = p.boxMin;
             total.boxMax = p.boxMax;
@@ -81,8 +87,8 @@ void showProperties(QWidget* parent, const core::Model& model)
     if (model.bodies.empty()) {
         html = QDialog::tr("There are no bodies yet.");
     } else if (model.bodies.size() > 1) {
-        if (total.volume > 0.0) {
-            total.centerOfMass = gp_Pnt(weighted / total.volume);
+        if (total.volume && *total.volume > 0.0) {
+            total.centerOfMass = gp_Pnt(weighted / *total.volume);
         }
         html += section(QDialog::tr("All bodies"), total);
     }

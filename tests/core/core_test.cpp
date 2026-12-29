@@ -17,9 +17,13 @@
 #include <gtest/gtest.h>
 
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Vertex.hxx>
 
@@ -29,6 +33,8 @@
 #include <filesystem>
 #include <numbers>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace kalve137;
@@ -75,6 +81,15 @@ double totalVolume(const Model& model)
     double total = 0.0;
     for (const Body& body : model.bodies) {
         total += geometry::volume(body.shape);
+    }
+    return total;
+}
+
+double totalVolumeOfSolids(const Model& model)
+{
+    double total = 0.0;
+    for (const Body& body : model.bodies) {
+        total += geometry::holdsSolid(body.shape) ? geometry::volume(body.shape) : 0.0;
     }
     return total;
 }
@@ -129,6 +144,28 @@ FeatureId addRingSketch(Document& doc)
     data.sketch.addCircle(data.sketch.addPoint({50, 0}), 20.0);
     data.sketch.addCircle(data.sketch.addPoint({60, 0}), 3.0);
     return doc.add(std::move(data));
+}
+
+TopoDS_Shape boxAt(const gp_Pnt& corner, double dx, double dy, double dz)
+{
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(gp_Pnt(), corner));
+    return geometry::makeBox(dx, dy, dz).Moved(TopLoc_Location(move));
+}
+
+TopoDS_Shape skinAt(const gp_Pnt& corner, double dx, double dy, double dz)
+{
+    return TopExp_Explorer(boxAt(corner, dx, dy, dz), TopAbs_SHELL).Current();
+}
+
+TopoDS_Shape togetherWith(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    builder.Add(all, a);
+    builder.Add(all, b);
+    return all;
 }
 
 const double kBlockWithHoleVolume = 40.0 * 20.0 * 10.0 - std::numbers::pi * 25.0 * 10.0;
@@ -230,6 +267,125 @@ TEST(Recompute, JoinFusesTouchingBodies)
     const Model model = recompute(doc);
     ASSERT_EQ(model.bodies.size(), 1u);
     EXPECT_NEAR(totalVolume(model), 8000.0 + std::numbers::pi * 25.0 * 5.0, 1e-3);
+}
+
+TEST(Recompute, ToolsKeepSurfaceBodies)
+{
+    const std::vector<geometry::StepPart> parts{
+        {"Left", boxAt({0, 0, 0}, 19.0, 20.0, 10.0)},
+        {"Through", skinAt({15, 5, -10}, 10.0, 10.0, 30.0)},
+        {"Right", boxAt({21, 0, 0}, 19.0, 20.0, 10.0)},
+        {"Away", skinAt({100, 0, 0}, 5.0, 5.0, 5.0)},
+        {"Touching", TopExp_Explorer(boxAt({15, 5, 15}, 10.0, 10.0, 5.0), TopAbs_FACE).Current()},
+        {"Both", togetherWith(skinAt({18, 8, 2}, 4.0, 4.0, 4.0), skinAt({200, 0, 0}, 5.0, 5.0, 5.0))},
+    };
+    const auto check = [&](const char* what, const auto& addTool, std::size_t solids, auto&& changed) {
+        Document doc;
+        doc.add(ImportFeature{"board.step", parts});
+        const double before = totalVolumeOfSolids(recompute(doc));
+        const FeatureId tool = addTool(doc);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Ok) << what << model.status.at(tool).message;
+        EXPECT_TRUE(changed(before, totalVolumeOfSolids(model))) << what;
+        std::size_t left = 0;
+        for (const Body& body : model.bodies) {
+            left += geometry::holdsSolid(body.shape) ? 1 : 0;
+        }
+        EXPECT_EQ(left, solids) << what;
+        for (const geometry::StepPart& part : parts) {
+            if (geometry::holdsSolid(part.shape)) {
+                continue;
+            }
+            EXPECT_EQ(std::ranges::count_if(
+                          model.bodies,
+                          [&](const Body& body) { return body.name == part.name && body.shape.IsSame(part.shape); }),
+                      1)
+                << what << " changed " << part.name;
+        }
+    };
+    const auto extrudeWith = [](Operation op) {
+        return [op](Document& doc) { return addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, op); };
+    };
+    const auto less = [](double before, double after) { return after < before - 1.0; };
+    const auto more = [](double before, double after) { return after > before + 1.0; };
+    check("Cut", extrudeWith(Operation::Cut), 2, less);
+    check("Intersect", extrudeWith(Operation::Intersect), 2, less);
+    check("Join", extrudeWith(Operation::Join), 1, more);
+    check(
+        "Hole",
+        [](Document& doc) {
+            SketchFeature data;
+            data.plane = gp_Ax3(gp_Pnt(0, 0, 10), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+            data.planeName = "Face";
+            const sketch::Id center = data.sketch.addPoint({20, 10});
+            HoleFeature hole;
+            hole.sketch = doc.add(std::move(data));
+            hole.sketchPoints = {center};
+            hole.throughAll = true;
+            return doc.add(std::move(hole));
+        },
+        2, less);
+}
+
+TEST(Recompute, AToolThatMeetsOnlySurfacesTreatsThemAsMissed)
+{
+    const auto run = [](Operation op) {
+        Document doc;
+        doc.add(ImportFeature{"skin.step", {{"Skin", skinAt({10, 0, 0}, 20.0, 20.0, 10.0)}}});
+        const FeatureId tool = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, op);
+        const Model model = recompute(doc);
+        return std::pair(model.status.at(tool).message, model.bodies.size());
+    };
+    EXPECT_EQ(run(Operation::Cut), std::pair(std::string("The cut does not intersect any body"), std::size_t{1}));
+    EXPECT_EQ(run(Operation::Intersect),
+              std::pair(std::string("The intersection does not overlap any body"), std::size_t{1}));
+    EXPECT_EQ(run(Operation::Join), std::pair(std::string(), std::size_t{2})) << "a join with no solid adds a body";
+}
+
+TEST(Recompute, ACutStillErasesABodyItRemoves)
+{
+    Document doc;
+    doc.add(ImportFeature{"parts.step",
+                          {{"Gone", boxAt({2, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Gone too", boxAt({10, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Skin", skinAt({20, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Trimmed", boxAt({30, 0, 0}, 20.0, 20.0, 10.0)},
+                           {"Gone last", boxAt({2, 10, 2}, 3.0, 3.0, 3.0)}}});
+    addExtrude(doc, addBaseSketch(doc), {5, 5}, 10.0, Operation::Cut);
+    const Model model = recompute(doc);
+    ASSERT_EQ(model.bodies.size(), 2u);
+    EXPECT_EQ(model.bodies[0].name, "Skin");
+    EXPECT_EQ(model.bodies[1].name, "Trimmed");
+    EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 10.0 * 20.0 * 10.0, 1e-3);
+}
+
+TEST(Recompute, ToolsRefuseASurfaceBody)
+{
+    const TopoDS_Shape skin = skinAt({0, 0, 0}, 40.0, 20.0, 10.0);
+    PatternFeature pattern;
+    pattern.body = {1, 0};
+    pattern.count = 3;
+    pattern.spacing = 50.0;
+    const gp_Pnt top(20, 10, 10);
+    const gp_Pnt edge(20, 0, 10);
+    const std::vector<std::pair<const char*, FeatureData>> tools{
+        {"Fillet", FilletFeature{{FilletSet{{edge}, 1.0}}}},
+        {"Chamfer", ChamferFeature{{edge}, 1.0}},
+        {"Shell", ShellFeature{{top}, 1.0}},
+        {"Press Pull", OffsetFaceFeature{{top}, 2.0}},
+        {"Pattern", pattern},
+    };
+    for (const auto& [name, data] : tools) {
+        Document doc;
+        doc.add(ImportFeature{"skin.step", {{"Skin", skin}}});
+        const FeatureId tool = doc.add(data);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Failed) << name;
+        EXPECT_EQ(model.status.at(tool).message, "This feature uses a body made of surfaces, which it can't change")
+            << name;
+        ASSERT_EQ(model.bodies.size(), 1u) << name;
+        EXPECT_TRUE(model.bodies[0].shape.IsSame(skin)) << name;
+    }
 }
 
 TEST(Recompute, RollbackHidesLaterFeatures)
@@ -581,6 +737,35 @@ TEST(Serialization, ImportedBodySurvivesSaveAndLoad)
     EXPECT_EQ(reloaded.bodies.front().color, red);
     EXPECT_EQ(reloaded.bodies.front().path, path);
     EXPECT_EQ(reloaded.stepParts().front().path, path);
+}
+
+TEST(Serialization, SurfaceBodySurvivesSaveAndLoad)
+{
+    const kalve137::geometry::Color red{0.8, 0.1, 0.1};
+    const kalve137::geometry::Color blue{0.2, 0.4, 0.8};
+    const std::vector<std::string> path{"Rig", "Arm"};
+    const TopoDS_Shape jack = togetherWith(skinAt({5, 5, -5}, 5.0, 5.0, 20.0), skinAt({100, 0, 0}, 5.0, 5.0, 5.0));
+    kalve137::geometry::FaceColors marked;
+    marked.set(TopoDS::Face(TopExp_Explorer(jack, TopAbs_FACE).Current()), blue);
+    Document doc;
+    doc.add(ImportFeature{"jack.step",
+                          {{"Jack", jack, red, marked, path},
+                           {"Block", kalve137::geometry::makeBox(10.0, 20.0, 30.0), std::nullopt, {}, path}}});
+    addExtrude(doc, addBaseSketch(doc), {5, 5}, 10.0, Operation::Cut);
+
+    ShapeStore shapes;
+    const std::string text = toJson(doc, shapes);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+    const Model model = recompute(fromJson(text, shapes));
+    ASSERT_EQ(model.bodies.size(), 2u);
+    const Body& read = model.bodies.front();
+    EXPECT_EQ(read.name, "Jack");
+    EXPECT_EQ(read.path, path);
+    EXPECT_EQ(read.color, red);
+    EXPECT_EQ(read.faceColors.toIndices(read.shape), marked.toIndices(jack));
+    EXPECT_FALSE(kalve137::geometry::holdsSolid(read.shape));
+    EXPECT_EQ(kalve137::geometry::looseSurfaces(read.shape).size(), 2u);
+    EXPECT_NEAR(kalve137::geometry::area(read.shape), kalve137::geometry::area(jack), 1e-6);
 }
 
 TEST(Serialization, ImportMakesOneBodyPerPart)

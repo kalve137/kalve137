@@ -143,6 +143,9 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
         }
         std::optional<core::TopoRef> ref;
         for (const core::Body& body : m_baseModel.bodies) {
+            if (!geometry::holdsSolid(body.shape)) {
+                continue;
+            }
             if (const auto face = geometry::findFace(body.shape, *pick.point, kMatchTolerance)) {
                 ref = core::faceRef(body, *face, *pick.point);
                 break;

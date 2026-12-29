@@ -17,6 +17,7 @@
 #include <BRep_Builder.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
 #include <TCollection_ExtendedString.hxx>
 #include <TDF_Label.hxx>
@@ -28,7 +29,9 @@
 #include <TopoDS.hxx>
 #include <TopoDS_CompSolid.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Shell.hxx>
 #include <XCAFApp_Application.hxx>
+#include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 
@@ -672,83 +675,285 @@ TEST(Exchange, StepProductsNamedAfterShapeTypesKeepTheirNames)
     std::filesystem::remove_all(folder);
 }
 
-int skippedInOneProduct(const std::vector<TopoDS_Shape>& shapes)
-{
-    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-surfaces";
-    std::filesystem::create_directories(folder);
-    std::vector<std::pair<std::string, TopoDS_Shape>> bodies;
-    bodies.reserve(shapes.size());
-    for (const TopoDS_Shape& shape : shapes) {
-        bodies.emplace_back("", shape);
-    }
-    writeOneProduct(folder / "mixed.step", "Mixed", bodies);
-    const StepContent content = readStep(folder / "mixed.step");
-    EXPECT_EQ(content.parts.size(), 1u);
-    EXPECT_NEAR(volume(content.parts.front().shape), 1000.0, 1e-3);
-    std::filesystem::remove_all(folder);
-    return content.skippedSurfaces;
-}
-
 TopoDS_Shape firstOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind)
 {
     return TopExp_Explorer(shape, kind).Current();
 }
 
-TEST(Exchange, StepCountsSurfacesOutsideSolids)
+TEST(Exchange, StepSurfacesBecomeOneBodyPerComponent)
 {
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-surfaces";
+    std::filesystem::create_directories(folder);
     const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
     const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Moved(shifted(20.0));
     const TopoDS_Shape patch = firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_FACE).Moved(shifted(40.0));
     const TopoDS_Shape wire = firstOf(makeBox(2.0, 2.0, 2.0), TopAbs_EDGE).Moved(shifted(60.0));
-
-    EXPECT_EQ(skippedInOneProduct({box}), 0);
-    EXPECT_EQ(skippedInOneProduct({box, wire}), 0) << "an edge is no surface";
-    EXPECT_EQ(skippedInOneProduct({box, skin}), 1) << "the faces of a shell count with it";
-    EXPECT_EQ(skippedInOneProduct({box, patch}), 1);
-    EXPECT_EQ(skippedInOneProduct({box, skin, patch}), 2);
-    EXPECT_EQ(skippedInOneProduct({box, skin, skin.Moved(shifted(30.0))}), 2) << "one shell in two places";
+    const std::string alone = "Mixed";
+    const std::string beside = "Mixed surfaces";
+    const std::string inside = "Mixed / Mixed surfaces";
+    const std::vector<std::string> pair{"Mixed / Mixed 1", "Mixed / Mixed 2", inside};
+    struct Case {
+        const char* what;
+        std::vector<TopoDS_Shape> shapes;
+        std::vector<std::string> places;
+        double area;
+    };
+    const std::vector<Case> cases{
+        {"one solid", {box}, {alone}, 0.0},
+        {"an edge is no surface", {box, wire}, {alone}, 0.0},
+        {"a shell", {skin}, {alone}, 150.0},
+        {"a face", {patch}, {alone}, 9.0},
+        {"a shell and a face", {skin, patch}, {alone}, 159.0},
+        {"a solid and a shell", {box, skin}, {alone, beside}, 150.0},
+        {"a solid and a face", {box, patch}, {alone, beside}, 9.0},
+        {"a solid, a shell and a face", {box, skin, patch}, {alone, beside}, 159.0},
+        {"one shell in two places", {box, skin, skin.Moved(shifted(30.0))}, {alone, beside}, 300.0},
+        {"two solids and a shell", {box, shiftedBox(100.0), skin}, pair, 150.0},
+    };
+    for (const Case& test : cases) {
+        std::vector<std::pair<std::string, TopoDS_Shape>> bodies;
+        bodies.reserve(test.shapes.size());
+        for (const TopoDS_Shape& shape : test.shapes) {
+            bodies.emplace_back("", shape);
+        }
+        writeOneProduct(folder / "mixed.step", "Mixed", bodies);
+        const StepContent content = readStep(folder / "mixed.step");
+        EXPECT_EQ(placesOf(content.parts), test.places) << test.what;
+        EXPECT_EQ(content.surfaceParts, test.area > 0.0 ? 1 : 0) << test.what;
+        EXPECT_EQ(std::ranges::count_if(content.parts, [](const StepPart& part) { return !holdsSolid(part.shape); }),
+                  content.surfaceParts)
+            << test.what;
+        if (test.area > 0.0) {
+            EXPECT_NEAR(area(content.parts.back().shape), test.area, 1e-6) << test.what;
+        }
+    }
+    std::filesystem::remove_all(folder);
 }
 
 TEST(Exchange, SharedSurfacesCountOnceInOneShape)
 {
     const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
     const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
-    const auto count = [](const std::vector<TopoDS_Shape>& shapes) {
-        BRep_Builder builder;
-        TopoDS_Compound all;
-        builder.MakeCompound(all);
-        for (const TopoDS_Shape& shape : shapes) {
-            builder.Add(all, shape);
-        }
-        return surfacesOutsideSolids(all);
-    };
-    EXPECT_EQ(surfacesOutsideSolids(box), 0);
-    EXPECT_EQ(surfacesOutsideSolids(skin), 1);
-    EXPECT_EQ(count({skin, skin}), 1);
-    EXPECT_EQ(count({skin, skin.Reversed()}), 1);
-    EXPECT_EQ(count({skin, skin.Moved(shifted(20.0))}), 2);
-    EXPECT_EQ(count({skin, firstOf(skin, TopAbs_FACE)}), 1);
-    EXPECT_EQ(count({box, firstOf(box, TopAbs_SHELL)}), 0);
-    EXPECT_EQ(count({box, firstOf(box, TopAbs_FACE)}), 0);
+    const auto count = [](const std::vector<TopoDS_Shape>& shapes) { return looseSurfaces(together(shapes)).size(); };
+    EXPECT_EQ(looseSurfaces(box).size(), 0u);
+    EXPECT_EQ(looseSurfaces(skin).size(), 1u);
+    EXPECT_EQ(count({skin, skin}), 1u);
+    EXPECT_EQ(count({skin, skin.Reversed()}), 1u);
+    EXPECT_EQ(count({skin, skin.Moved(shifted(20.0))}), 2u);
+    EXPECT_EQ(count({skin, firstOf(skin, TopAbs_FACE)}), 1u);
+    EXPECT_EQ(count({box, firstOf(box, TopAbs_SHELL)}), 0u);
+    EXPECT_EQ(count({box, firstOf(box, TopAbs_FACE)}), 0u);
 }
 
-TEST(Exchange, StepCountsSurfacesOncePerPlacedPart)
+std::vector<TopoDS_Shape> jackPieces()
+{
+    constexpr int kPieces = 57;
+    std::vector<TopoDS_Shape> pieces;
+    for (int i = 0; i < kPieces; ++i) {
+        const TopoDS_Shape box = makeBox(5.0, 5.0, 5.0).Moved(shifted(10.0 * i));
+        switch (i % 3) {
+        case 0:
+            pieces.push_back(firstOf(box, TopAbs_SHELL));
+            break;
+        case 1: {
+            BRep_Builder builder;
+            TopoDS_Shell open;
+            builder.MakeShell(open);
+            TopExp_Explorer face(box, TopAbs_FACE);
+            for (int side = 0; side < 3; ++side, face.Next()) {
+                builder.Add(open, face.Current());
+            }
+            pieces.push_back(open);
+            break;
+        }
+        default:
+            pieces.push_back(firstOf(box, TopAbs_FACE));
+        }
+    }
+    return pieces;
+}
+
+TEST(Exchange, ManySurfacePiecesRoundTripAsOneBody)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-many-surfaces";
+    std::filesystem::create_directories(folder);
+    gp_Trsf aside;
+    aside.SetTranslation(gp_Vec(0.0, 50.0, 0.0));
+    const TopoDS_Shape jack = together(jackPieces());
+    const std::vector<std::string> board{"Rig", "Board"};
+    std::vector<StepPart> parts{{"Jack", jack, std::nullopt},
+                                {"Jack", together(jackPieces()).Moved(TopLoc_Location(aside)), std::nullopt, {}, board},
+                                {"Base", makeBox(10.0, 10.0, 10.0), std::nullopt, {}, board}};
+    std::vector<std::string> places{"Jack", "Rig / Board / Jack", "Rig / Board / Base"};
+    std::ranges::sort(places);
+    for (const char* file : {"first.step", "second.step", "third.step"}) {
+        writeStep(parts, folder / file);
+        const StepContent content = readStep(folder / file);
+        parts = content.parts;
+        std::vector<std::string> read = placesOf(parts);
+        std::ranges::sort(read);
+        EXPECT_EQ(read, places) << file;
+        EXPECT_EQ(content.surfaceParts, 2) << file;
+        for (const StepPart& part : parts) {
+            if (part.name == "Base") {
+                continue;
+            }
+            EXPECT_EQ(looseSurfaces(part.shape).size(), jackPieces().size()) << file << " " << part.name;
+            EXPECT_NEAR(area(part.shape), area(jack), 1e-6) << file << " " << part.name;
+        }
+    }
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, StepSurfacesOfAnUnnamedComponentTakeTheirFoldersNameOnce)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-unnamed-surfaces";
+    std::filesystem::create_directories(folder);
+    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    writeStep({{"Board",
+                together({makeBox(10.0, 10.0, 10.0), skin.Moved(shifted(20.0)), skin.Moved(shifted(40.0))}),
+                std::nullopt,
+                {},
+                {"Rig"}}},
+              folder / "board.step");
+    rewrite(folder / "board.step",
+            std::regex(R"((#\d+) = SHAPE_REPRESENTATION\('',\((#\d+),(#\d+),(#\d+),\s*(#\d+)\),\s*(#\d+)\);)"),
+            "$1 = SHAPE_REPRESENTATION('',($2),$6);\n"
+            "#900001 = ADVANCED_BREP_SHAPE_REPRESENTATION('',($2,$3),$6);\n"
+            "#900002 = MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',($2,$4,$5),$6);\n"
+            "#900003 = SHAPE_REPRESENTATION_RELATIONSHIP('','',$1,#900001);\n"
+            "#900004 = SHAPE_REPRESENTATION_RELATIONSHIP('','',$1,#900002);");
+
+    std::vector<StepPart> parts = readStep(folder / "board.step").parts;
+    for (const char* file : {"first.step", "second.step"}) {
+        EXPECT_TRUE(std::ranges::is_permutation(
+            placesOf(parts), std::vector<std::string>{"Rig / Board / Board", "Rig / Board / Board surfaces"}))
+            << "before " << file << testing::PrintToString(placesOf(parts));
+        writeStep(parts, folder / file);
+        parts = readStep(folder / file).parts;
+    }
+    EXPECT_TRUE(std::ranges::is_permutation(
+        placesOf(parts), std::vector<std::string>{"Rig / Board / Board", "Rig / Board / Board surfaces"}));
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, SurfaceBodyKeepsNameFolderAndColors)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-surface-colors";
+    std::filesystem::create_directories(folder);
+    const Color gray{0.5, 0.5, 0.5};
+    const Color blue{0.2, 0.4, 0.8};
+    const TopoDS_Shape shell = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const TopoDS_Shape jack = together({shell, firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_SHELL).Moved(shifted(20.0))});
+    FaceColors marked;
+    marked.set(TopoDS::Face(firstOf(shell, TopAbs_FACE)), blue);
+    const std::vector<std::string> rig{"Rig"};
+    const std::vector<std::string> arm{"Rig", "Arm"};
+    std::vector<StepPart> parts{{"Clip", shell, gray, marked},
+                                {"Clip", shell.Moved(shifted(120.0)), gray, marked, rig},
+                                {"Jack", jack.Moved(shifted(170.0)), gray, marked},
+                                {"Jack", jack.Moved(shifted(20.0)), gray, marked, rig},
+                                {"Jack", jack.Moved(shifted(70.0)), gray, marked, arm},
+                                {"Base", makeBox(10.0, 10.0, 10.0), std::nullopt, {}, rig}};
+    for (const char* file : {"first.step", "second.step"}) {
+        writeStep(parts, folder / file);
+        parts = readStep(folder / file).parts;
+        ASSERT_TRUE(std::ranges::is_permutation(
+            placesOf(parts),
+            std::vector<std::string>{"Clip", "Rig / Clip", "Jack", "Rig / Jack", "Rig / Arm / Jack", "Rig / Base"}))
+            << file << testing::PrintToString(placesOf(parts));
+        std::vector<const StepPart*> jacks;
+        for (const StepPart& part : parts) {
+            if (part.name == "Base") {
+                continue;
+            }
+            ASSERT_TRUE(part.color) << file << " " << part.name;
+            EXPECT_NEAR(part.color->blue, gray.blue, 1e-3) << file << " " << part.name;
+            const std::vector<std::pair<int, Color>> colors = part.faceColors.toIndices(part.shape);
+            ASSERT_EQ(colors.size(), 1u) << file << " " << part.name;
+            EXPECT_NEAR(colors.front().second.blue, blue.blue, 1e-3) << file << " " << part.name;
+            if (part.name == "Jack" && !part.path.empty()) {
+                jacks.push_back(&part);
+            }
+        }
+        ASSERT_EQ(jacks.size(), 2u) << file;
+        std::ranges::sort(jacks, {}, [](const StepPart* part) { return part->path.size(); });
+        EXPECT_NEAR(areaCentroid(jacks[1]->shape).X() - areaCentroid(jacks[0]->shape).X(), 50.0, 1e-6) << file;
+        EXPECT_TRUE(jacks[0]->shape.IsPartner(jacks[1]->shape)) << file << ": equal copies stay one product";
+    }
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, MixedProductPlacedTwiceSharesItsSurfaceBody)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-placed-surfaces";
     std::filesystem::create_directories(folder);
-    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const TopoDS_Shape mixed =
+        together({makeBox(10.0, 10.0, 10.0), firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Moved(shifted(20.0)),
+                  firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_SHELL).Moved(shifted(40.0))});
     const std::vector<std::string> rig{"Rig"};
-    const std::vector<std::string> arm{"Rig", "Arm"};
-    writeStep({{"Base", makeBox(10.0, 10.0, 10.0), std::nullopt, {}, rig},
-               {"Skin", skin.Moved(shifted(20.0)), std::nullopt, {}, rig},
-               {"Skin", skin.Moved(shifted(40.0)), std::nullopt, {}, arm}},
-              folder / "rig.step");
+    std::vector<StepPart> parts{{"Port", mixed, std::nullopt, {}, rig},
+                                {"Port", mixed.Moved(shifted(100.0)), std::nullopt, {}, rig}};
+    for (const char* file : {"first.step", "second.step"}) {
+        writeStep(parts, folder / file);
+        const StepContent content = readStep(folder / file);
+        parts = content.parts;
+        EXPECT_TRUE(std::ranges::is_permutation(
+            placesOf(parts),
+            std::vector<std::string>{"Rig / Port", "Rig / Port", "Rig / Port surfaces", "Rig / Port surfaces"}))
+            << file << testing::PrintToString(placesOf(parts));
+        EXPECT_EQ(content.surfaceParts, 2) << file;
+        std::vector<TopoDS_Shape> surfaces;
+        for (const StepPart& part : parts) {
+            if (!holdsSolid(part.shape)) {
+                surfaces.push_back(part.shape);
+            }
+        }
+        ASSERT_EQ(surfaces.size(), 2u) << file;
+        EXPECT_TRUE(surfaces[0].IsPartner(surfaces[1])) << file;
+        EXPECT_NEAR(std::abs(areaCentroid(surfaces[0]).X() - areaCentroid(surfaces[1]).X()), 100.0, 1e-6) << file;
+    }
+    std::filesystem::remove_all(folder);
+}
 
-    const StepContent content = readStep(folder / "rig.step");
-    ASSERT_EQ(content.parts.size(), 1u);
-    EXPECT_EQ(content.parts[0].name, "Base");
-    EXPECT_EQ(content.parts[0].path, rig);
-    EXPECT_EQ(content.skippedSurfaces, 2);
+TEST(Exchange, StepShellColorGoesToItsFaces)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-shell-color";
+    std::filesystem::create_directories(folder);
+    const Color gray{0.5, 0.5, 0.5};
+    const Color blue{0.2, 0.4, 0.8};
+    const TopoDS_Shape plain = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const TopoDS_Shape painted = firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_SHELL).Moved(shifted(20.0));
+    const Handle(TDocStd_Document) document = new TDocStd_Document("MDTV-XCAF");
+    XCAFApp_Application::GetApplication()->InitDocument(document);
+    const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(document->Main());
+    const auto toQuantity = [](const Color& color) {
+        return Quantity_Color(color.red, color.green, color.blue, Quantity_TOC_sRGB);
+    };
+    const TDF_Label label = shapes->AddShape(together({plain, painted}), false);
+    TDataStd_Name::Set(label, "Jack");
+    colors->SetColor(label, toQuantity(gray), XCAFDoc_ColorGen);
+    colors->SetColor(shapes->AddSubShape(label, painted), toQuantity(blue), XCAFDoc_ColorSurf);
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    writer.SetColorMode(true);
+    ASSERT_TRUE(writer.Transfer(document, STEPControl_AsIs));
+    ASSERT_EQ(writer.Write((folder / "jack.step").string().c_str()), IFSelect_RetDone);
+
+    std::vector<StepPart> parts = readStep(folder / "jack.step").parts;
+    for (const char* file : {"first.step", "second.step"}) {
+        ASSERT_EQ(parts.size(), 1u);
+        ASSERT_TRUE(parts[0].color);
+        EXPECT_NEAR(parts[0].color->blue, gray.blue, 1e-3) << "before " << file;
+        const auto painted6 = parts[0].faceColors.toIndices(parts[0].shape);
+        EXPECT_EQ(painted6.size(), 6u) << "before " << file;
+        for (const auto& [index, color] : painted6) {
+            EXPECT_NEAR(color.blue, blue.blue, 1e-3) << "before " << file;
+        }
+        writeStep(parts, folder / file);
+        parts = readStep(folder / file).parts;
+    }
     std::filesystem::remove_all(folder);
 }
 
@@ -765,28 +970,42 @@ TEST(Exchange, StepCompSolidLeavesNoSurfacesBehind)
 
     const StepContent content = readStep(folder / "pair.step");
     EXPECT_EQ(content.parts.size(), 2u);
-    EXPECT_EQ(content.skippedSurfaces, 0);
+    EXPECT_EQ(content.surfaceParts, 0);
     std::filesystem::remove_all(folder);
 }
 
-TEST(Exchange, StepWithoutSolidsSaysWhetherItHoldsSurfaces)
+TEST(Exchange, StepWithoutSolidsAndSurfacesSaysSo)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-no-solids";
     std::filesystem::create_directories(folder);
+    writeStep({{"Loose", firstOf(makeBox(10.0, 10.0, 10.0), TopAbs_EDGE), std::nullopt}}, folder / "loose.step");
+    std::string refusal;
+    try {
+        readStep(folder / "loose.step");
+    } catch (const std::runtime_error& error) {
+        refusal = error.what();
+    }
+    EXPECT_EQ(refusal, "The STEP file holds no solids or surfaces");
+    std::filesystem::remove_all(folder);
+}
+
+TEST(Exchange, StlLeavesSurfaceBodiesOut)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-stl-surfaces";
+    std::filesystem::create_directories(folder);
     const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
-    const auto refusal = [&](TopAbs_ShapeEnum kind) {
-        writeStep({{"Loose", firstOf(box, kind), std::nullopt}}, folder / "loose.step");
-        try {
-            readStep(folder / "loose.step");
-        } catch (const std::runtime_error& error) {
-            return std::string(error.what());
-        }
-        return std::string();
-    };
-    const std::string surfaces = "The STEP file holds only surfaces. Kalve 137 imports solids only.";
-    EXPECT_EQ(refusal(TopAbs_SHELL), surfaces);
-    EXPECT_EQ(refusal(TopAbs_FACE), surfaces);
-    EXPECT_EQ(refusal(TopAbs_EDGE), "The STEP file holds no solids");
+    const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Moved(shifted(20.0));
+    EXPECT_EQ(writeStl({box}, folder / "box.stl"), 0);
+    EXPECT_EQ(writeStl({skin, box, skin}, folder / "mixed.stl"), 2);
+    EXPECT_EQ(std::filesystem::file_size(folder / "mixed.stl"), std::filesystem::file_size(folder / "box.stl"));
+    std::string refusal;
+    try {
+        writeStl({skin}, folder / "skin.stl");
+    } catch (const std::runtime_error& error) {
+        refusal = error.what();
+    }
+    EXPECT_EQ(refusal, "No solids to export");
+    EXPECT_FALSE(std::filesystem::exists(folder / "skin.stl"));
     std::filesystem::remove_all(folder);
 }
 

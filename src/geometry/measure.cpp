@@ -3,6 +3,8 @@
 
 #include "geometry/measure.h"
 
+#include "geometry/modeling.h"
+
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
@@ -111,10 +113,12 @@ Measurement measure(const TopoDS_Shape& a, const TopoDS_Shape& b)
 BodyProperties properties(const TopoDS_Shape& shape)
 {
     BodyProperties result;
-    GProp_GProps volumeProps;
-    BRepGProp::VolumeProperties(shape, volumeProps);
-    result.volume = volumeProps.Mass();
-    result.centerOfMass = volumeProps.CentreOfMass();
+    if (holdsSolid(shape)) {
+        GProp_GProps volumeProps;
+        BRepGProp::VolumeProperties(shape, volumeProps);
+        result.volume = volumeProps.Mass();
+        result.centerOfMass = volumeProps.CentreOfMass();
+    }
     GProp_GProps surfaceProps;
     BRepGProp::SurfaceProperties(shape, surfaceProps);
     result.area = surfaceProps.Mass();

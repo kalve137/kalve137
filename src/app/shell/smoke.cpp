@@ -68,15 +68,22 @@ private:
     bool m_passed = true;
 };
 
-int solidsOf(const std::vector<geometry::StepPart>& parts)
-{
+struct BodyCounts {
     int solids = 0;
+    int surfaceBodies = 0;
+};
+
+BodyCounts countsOf(const std::vector<geometry::StepPart>& parts)
+{
+    BodyCounts counts;
     for (const geometry::StepPart& part : parts) {
-        for (TopExp_Explorer it(part.shape, TopAbs_SOLID); it.More(); it.Next()) {
-            ++solids;
+        TopExp_Explorer solid(part.shape, TopAbs_SOLID);
+        counts.surfaceBodies += solid.More() ? 0 : 1;
+        for (; solid.More(); solid.Next()) {
+            ++counts.solids;
         }
     }
-    return solids;
+    return counts;
 }
 
 bool waitForFrame(viewer::OcctViewWidget* view)
@@ -161,9 +168,13 @@ int runSmoke(const std::filesystem::path& design, const std::filesystem::path& o
             const std::vector<geometry::StepPart> parts = model.stepParts();
             geometry::writeStep(parts, step, std::string("Kalve 137 ") + KALVE137_VERSION);
             geometry::writeStl(model.shapes(), stl);
-            const int solids = solidsOf(parts);
-            const int readBack = solidsOf(geometry::readStep(step).parts);
-            report.check(readBack == solids, std::format("STEP export read back {} of {} solids", readBack, solids));
+            const BodyCounts written = countsOf(parts);
+            const BodyCounts readBack = countsOf(geometry::readStep(step).parts);
+            report.check(readBack.solids == written.solids,
+                         std::format("STEP export read back {} of {} solids", readBack.solids, written.solids));
+            report.check(readBack.surfaceBodies == written.surfaceBodies,
+                         std::format("STEP export read back {} of {} surface bodies", readBack.surfaceBodies,
+                                     written.surfaceBodies));
             report.check(std::filesystem::file_size(stl, error) > 0, "STL export");
         } catch (const std::exception& failure) {
             report.check(false, std::format("Export: {}", failure.what()));

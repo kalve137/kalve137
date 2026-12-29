@@ -92,10 +92,12 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     EXPECT_EQ(kalve137::app::runImportOne(folder / "rig.step", folder / "work"), 0);
     const QJsonObject result = readResult(folder / "work");
     EXPECT_EQ(result.value("status").toString(), "ok");
-    EXPECT_EQ(result.value("parts").toInt(), 2);
+    EXPECT_EQ(result.value("parts").toInt(), 3);
     EXPECT_EQ(result.value("solids").toInt(), 2);
-    EXPECT_EQ(result.value("faces").toInt(), 9);
-    EXPECT_EQ(result.value("skipped_surfaces").toInt(-1), 1);
+    EXPECT_EQ(result.value("faces").toInt(), 15);
+    for (const char* column : {"surface_bodies", "reopen_surface_bodies", "roundtrip_surface_bodies"}) {
+        EXPECT_EQ(result.value(column).toInt(-1), 1) << column;
+    }
     EXPECT_EQ(result.value("components").toInt(), 1);
     EXPECT_EQ(result.value("colored").toInt(), 1);
     EXPECT_EQ(result.value("failed").toInt(), 0);

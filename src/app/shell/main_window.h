@@ -156,8 +156,8 @@ private:
     void setProject(std::optional<core::Project> project);
     void updateRecentProjects();
     void importStep();
-    void showSkippedSurfaces(int count);
-    void hideSkippedSurfaces();
+    void showSurfaceParts(int count);
+    void hideSurfaceParts();
     void showDevice();
     void updateSoftwareNotice();
     void exportStep();
@@ -232,8 +232,8 @@ private:
     QProgressBar* m_openProgress = nullptr;
     QToolButton* m_openCancel = nullptr;
     QTimer* m_openPoll = nullptr;
-    QLabel* m_skippedSurfaces = nullptr;
-    QToolButton* m_skippedDismiss = nullptr;
+    QLabel* m_surfaceParts = nullptr;
+    QToolButton* m_surfaceDismiss = nullptr;
     QLabel* m_softwareNotice = nullptr;
     QToolButton* m_softwareDismiss = nullptr;
     bool m_softwareDismissed = false;

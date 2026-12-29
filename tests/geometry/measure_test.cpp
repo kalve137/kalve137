@@ -75,12 +75,23 @@ TEST(Properties, BoxWithHole)
     const TopoDS_Shape block = cut(makeBox(20.0, 20.0, 10.0), makeCylinder(gp_Pnt(5.0, 10.0, 0.0), 2.0, 10.0));
     const BodyProperties p = properties(block);
     const double hole = std::numbers::pi * 4.0 * 10.0;
-    EXPECT_NEAR(p.volume, 4000.0 - hole, 1e-6);
+    ASSERT_TRUE(p.volume);
+    ASSERT_TRUE(p.centerOfMass);
+    EXPECT_NEAR(*p.volume, 4000.0 - hole, 1e-6);
     EXPECT_NEAR(p.area, 2.0 * 400.0 + 4.0 * 200.0 - 2.0 * std::numbers::pi * 4.0 + 2.0 * std::numbers::pi * 2.0 * 10.0,
                 1e-6);
-    EXPECT_NEAR(p.centerOfMass.X(), (4000.0 * 10.0 - hole * 5.0) / (4000.0 - hole), 1e-6);
-    EXPECT_NEAR(p.centerOfMass.Y(), 10.0, 1e-6);
+    EXPECT_NEAR(p.centerOfMass->X(), (4000.0 * 10.0 - hole * 5.0) / (4000.0 - hole), 1e-6);
+    EXPECT_NEAR(p.centerOfMass->Y(), 10.0, 1e-6);
     EXPECT_NEAR(p.boxMin.Distance(gp_Pnt(0.0, 0.0, 0.0)), 0.0, 1e-6);
+    EXPECT_NEAR(p.boxMax.Distance(gp_Pnt(20.0, 20.0, 10.0)), 0.0, 1e-6);
+}
+
+TEST(Properties, SurfaceBodyHasAreaAndNoVolume)
+{
+    const BodyProperties p = properties(partsOf(makeBox(20.0, 20.0, 10.0), TopAbs_SHELL).front());
+    EXPECT_FALSE(p.volume);
+    EXPECT_FALSE(p.centerOfMass);
+    EXPECT_NEAR(p.area, 1600.0, 1e-6);
     EXPECT_NEAR(p.boxMax.Distance(gp_Pnt(20.0, 20.0, 10.0)), 0.0, 1e-6);
 }
 

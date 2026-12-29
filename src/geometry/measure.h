@@ -26,9 +26,9 @@ Measurement measure(const TopoDS_Shape& shape);
 Measurement measure(const TopoDS_Shape& a, const TopoDS_Shape& b);
 
 struct BodyProperties {
-    double volume = 0.0;
+    std::optional<double> volume;
     double area = 0.0;
-    gp_Pnt centerOfMass;
+    std::optional<gp_Pnt> centerOfMass;
     gp_Pnt boxMin;
     gp_Pnt boxMax;
 };

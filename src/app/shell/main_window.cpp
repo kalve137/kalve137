@@ -149,14 +149,14 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_openCancel->setToolTip(tr("Stop opening and keep the current design (Esc)"));
     m_openCancel->hide();
     connect(m_openCancel, &QToolButton::clicked, this, &MainWindow::cancelOpening);
-    m_skippedSurfaces = new QLabel(this);
-    m_skippedSurfaces->setObjectName(QStringLiteral("skippedSurfaces"));
-    m_skippedSurfaces->hide();
-    m_skippedDismiss = new QToolButton(this);
-    m_skippedDismiss->setObjectName(QStringLiteral("skippedDismiss"));
-    m_skippedDismiss->setText(tr("Dismiss"));
-    m_skippedDismiss->hide();
-    connect(m_skippedDismiss, &QToolButton::clicked, this, &MainWindow::hideSkippedSurfaces);
+    m_surfaceParts = new QLabel(this);
+    m_surfaceParts->setObjectName(QStringLiteral("surfaceParts"));
+    m_surfaceParts->hide();
+    m_surfaceDismiss = new QToolButton(this);
+    m_surfaceDismiss->setObjectName(QStringLiteral("surfaceDismiss"));
+    m_surfaceDismiss->setText(tr("Dismiss"));
+    m_surfaceDismiss->hide();
+    connect(m_surfaceDismiss, &QToolButton::clicked, this, &MainWindow::hideSurfaceParts);
     m_softwareNotice = new QLabel(tr("Drawing runs without the graphics card and may be slow."), this);
     m_softwareNotice->setObjectName(QStringLiteral("softwareNotice"));
     m_softwareNotice->hide();
@@ -312,7 +312,7 @@ void MainWindow::showDevice()
 void MainWindow::updateSoftwareNotice()
 {
     const bool shown =
-        m_viewport != nullptr && m_viewport->isSoftware() && !m_softwareDismissed && m_skippedSurfaces->isHidden();
+        m_viewport != nullptr && m_viewport->isSoftware() && !m_softwareDismissed && m_surfaceParts->isHidden();
     if (shown && m_softwareNotice->isHidden()) {
         statusBar()->addPermanentWidget(m_softwareNotice);
         statusBar()->addPermanentWidget(m_softwareDismiss);

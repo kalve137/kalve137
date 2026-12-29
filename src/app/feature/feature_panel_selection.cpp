@@ -174,8 +174,26 @@ void FeaturePanel::onSelectionChanged()
     updatePreview();
 }
 
+bool FeaturePanel::changesSolids() const
+{
+    return std::holds_alternative<core::FilletFeature>(*m_data) ||
+           std::holds_alternative<core::ChamferFeature>(*m_data) ||
+           std::holds_alternative<core::ShellFeature>(*m_data) ||
+           std::holds_alternative<core::PatternFeature>(*m_data) ||
+           std::holds_alternative<core::OffsetFaceFeature>(*m_data) ||
+           std::holds_alternative<core::HoleFeature>(*m_data);
+}
+
 void FeaturePanel::togglePick(const Pick& pick)
 {
+    const bool onBody = pick.kind == Pick::Kind::Face || pick.kind == Pick::Kind::Edge;
+    const core::Body* body = onBody ? m_baseModel.body(pick.body()) : nullptr;
+    if (body != nullptr && changesSolids() && !geometry::holdsSolid(body->shape)) {
+        if (!m_addOnly) {
+            emit message(tr("Pick a solid body. This one is made of surfaces, which this tool can't change"));
+        }
+        return;
+    }
     if (m_pressPull && handOffPressPull(pick)) {
         return;
     }
@@ -390,6 +408,9 @@ void FeaturePanel::toggleEdge(std::vector<core::TopoRef>& refs, const Pick& pick
     }
     const gp_Pnt picked = geometry::edgeMidpoint(TopoDS::Edge(pick.shape));
     for (std::size_t i = 0; i < m_baseModel.bodies.size(); ++i) {
+        if (!geometry::holdsSolid(m_baseModel.bodies[i].shape)) {
+            continue;
+        }
         if (const auto base = geometry::findEdge(m_baseModel.bodies[i].shape, picked, kMatchTolerance)) {
             toggleEdgeRun(refs, i, *base);
             return;
@@ -468,6 +489,9 @@ void FeaturePanel::toggleFace(std::vector<core::TopoRef>& refs, const Pick& pick
     const gp_Pnt picked = geometry::facePoint(TopoDS::Face(pick.shape));
     for (std::size_t i = 0; i < m_baseModel.bodies.size(); ++i) {
         const core::Body& body = m_baseModel.bodies[i];
+        if (changesSolids() && !geometry::holdsSolid(body.shape)) {
+            continue;
+        }
         const std::optional<TopoDS_Face> base = geometry::findFace(body.shape, picked, kMatchTolerance);
         if (!base) {
             continue;
