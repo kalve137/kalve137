@@ -116,6 +116,7 @@ public:
           m_label(new QLabel(MainWindow::tr("Importing %1...").arg(fileName), this)), m_bar(new QProgressBar(this)),
           m_cancel(new QPushButton(MainWindow::tr("Cancel"), this)), m_onCancel(std::move(onCancel))
     {
+        setObjectName("importProgress");
         setWindowTitle(MainWindow::tr("Import STEP"));
         setWindowModality(Qt::WindowModal);
         m_bar->setRange(0, 0);
@@ -128,6 +129,10 @@ public:
         layout->addLayout(buttons);
         setFixedWidth(std::max(sizeHint().width(), kImportDialogWidth));
         connect(m_cancel, &QPushButton::clicked, this, &ImportDialog::cancel);
+        auto* delay = new QTimer(this);
+        delay->setSingleShot(true);
+        connect(delay, &QTimer::timeout, this, &QDialog::show);
+        delay->start(kImportDialogDelayMs);
     }
 
     void setFraction(double done)
@@ -177,7 +182,6 @@ ImportedStep readStepInBackground(QWidget* parent, const std::filesystem::path& 
     });
 
     ImportDialog dialog(parent, toQString(path.filename()), [&] { stop = true; });
-    QTimer::singleShot(kImportDialogDelayMs, &dialog, [&] { dialog.show(); });
     QEventLoop loop;
     QTimer poll;
     QObject::connect(&poll, &QTimer::timeout, &loop, [&] {

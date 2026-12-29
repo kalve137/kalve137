@@ -34,6 +34,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -271,21 +272,30 @@ void answerReplace(const QString& question, const QString& choice)
     });
 }
 
+app::Autosave& autosaveOf(UiDriver& ui)
+{
+    return *ui.window().findChild<app::Autosave*>();
+}
+
 QTimer* autosaveTimer(UiDriver& ui)
 {
-    return ui.window().findChild<app::Autosave*>()->findChild<QTimer*>();
+    return autosaveOf(ui).findChild<QTimer*>();
 }
 
 bool autosave(UiDriver& ui)
 {
     QTimer* timer = autosaveTimer(ui);
+    autosaveOf(ui).waitForWrite();
     timer->start(0);
-    return QTest::qWaitFor([timer] { return !timer->isActive(); });
+    const bool started = QTest::qWaitFor([timer] { return !timer->isActive(); });
+    autosaveOf(ui).waitForWrite();
+    return started;
 }
 
 bool failAutosave(UiDriver& ui)
 {
     QTimer* timer = autosaveTimer(ui);
+    autosaveOf(ui).waitForWrite();
     timer->start(0);
     return QTest::qWaitFor([timer] { return timer->remainingTime() > 0; });
 }
@@ -379,14 +389,50 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
 
     ui->trigger("New Design");
     answerFile(step);
-    answerDialog([](QWidget& widget) { EXPECT_EQ(widget.windowTitle(), QStringLiteral("Import STEP")); });
     ui->trigger("Import STEP...");
     ui->settle(500);
-    EXPECT_LE(pendingAnswers(), 1U);
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
     EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
     EXPECT_EQ(surfaceNotice(ui->window()), QString()) << "The file holds solids only";
     ui->save("imported");
+}
+
+TEST_F(FilesTest, OnlyASlowImportShowsItsProgress)
+{
+    const std::filesystem::path step = scratch() / "box.step";
+    geometry::writeStep({{"Box", geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), std::nullopt}}, step);
+    for (const bool slow : {false, true}) {
+        SCOPED_TRACE(slow ? "slow" : "fast");
+        bool found = false;
+        bool shown = false;
+        QTimer watch;
+        QObject::connect(&watch, &QTimer::timeout, &watch, [&] {
+            auto* progress = ui->window().findChild<QDialog*>("importProgress");
+            if (progress == nullptr) {
+                return;
+            }
+            watch.stop();
+            found = true;
+            EXPECT_FALSE(progress->isVisible());
+            auto* delay = progress->findChild<QTimer*>();
+            ASSERT_NE(delay, nullptr);
+            EXPECT_TRUE(delay->isActive());
+            if (slow) {
+                delay->start(0);
+                shown = QTest::qWaitFor([progress] { return progress->isVisible(); });
+            } else {
+                QObject::connect(delay, &QTimer::timeout, progress, [&shown] { shown = true; });
+                delay->start(kStartupOpenMs);
+            }
+        });
+        watch.start(0);
+        answerFile(step);
+        ui->trigger("Import STEP...");
+        EXPECT_TRUE(found);
+        EXPECT_EQ(shown, slow);
+        EXPECT_EQ(ui->window().findChild<QDialog*>("importProgress"), nullptr);
+    }
+    EXPECT_EQ(ui->state()["bodies"].size(), 2U) << ui->state().dump(2);
 }
 
 TEST_F(FilesTest, WorkSurvivesFolderAndFileNamesWithAnyLetters)
@@ -486,10 +532,8 @@ TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
     };
     const auto importParts = [this, choose](const std::vector<geometry::StepPart>& parts) {
         choose(parts);
-        answerDialog([](QWidget& widget) { EXPECT_EQ(widget.windowTitle(), QStringLiteral("Import STEP")); });
         ui->trigger("Import STEP...");
         ui->settle(kLateResultMs);
-        EXPECT_LE(pendingAnswers(), 1U);
     };
     const QStatusBar& bar = *ui->window().statusBar();
 
@@ -1276,22 +1320,20 @@ TEST_F(FilesTest, AFailingAutosaveSaysSoOnceAndTriesAgain)
     };
     importBoxes(*ui, 1);
     EXPECT_TRUE(autosave(*ui));
-    ASSERT_TRUE(QTest::qWaitFor([] { return recoveries().size() == 1; }));
+    ASSERT_EQ(recoveries().size(), 1U);
     const std::filesystem::path recovery = recoveries().front();
     std::filesystem::path blocker = recovery;
     blocker += ".saving";
 
     for (const char* run : {"first run of failures", "second run of failures"}) {
         SCOPED_TRACE(run);
-        ASSERT_TRUE(QTest::qWaitFor([&] { return !std::filesystem::exists(blocker); }));
         std::filesystem::create_directories(blocker);
         EXPECT_EQ(autosaveFails(), "Autosave failed, save to keep your changes");
         EXPECT_EQ(autosaveFails(), "") << "The same run of failures is told twice";
 
         std::filesystem::remove(blocker);
         EXPECT_TRUE(autosave(*ui));
-        const std::size_t features = ui->document().features().size();
-        EXPECT_TRUE(QTest::qWaitFor([&] { return core::peekDesign(recovery).features == features; }));
+        EXPECT_EQ(core::peekDesign(recovery).features, ui->document().features().size());
         ui->settle(kLateResultMs);
         EXPECT_FALSE(timer->isActive());
     }
