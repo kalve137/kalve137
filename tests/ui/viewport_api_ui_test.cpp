@@ -9,10 +9,16 @@
 #include "app/session/step_import.h"
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
+#include "app/view/pick_source.h"
+#include "app/view/scene.h"
+#include "core/document.h"
+#include "core/serialization.h"
+#include "core/shape_store.h"
 #include "geometry/shapes.h"
 #include "render/graphics_api.h"
 #include "render/rhi/viewport.h"
 
+#include <QAction>
 #include <QByteArray>
 #include <QImage>
 #include <QLabel>
@@ -22,6 +28,7 @@
 #include <QToolButton>
 #include <QtLogging>
 
+#include <filesystem>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -38,6 +45,7 @@ constexpr render::GraphicsApi kUnavailableApi = render::GraphicsApi::Metal;
 constexpr render::GraphicsApi kUnavailableApi = render::GraphicsApi::Direct3D11;
 #endif
 constexpr int kNarrowWindowWidth = 640;
+constexpr int kOpenMs = 20000;
 constexpr const char* kPreferSoftware = "QSG_RHI_PREFER_SOFTWARE_RENDERER";
 const QString kSoftwareText = QStringLiteral("Drawing runs without the graphics card and may be slow.");
 
@@ -107,7 +115,7 @@ void expectWholeInBar(const QStatusBar& bar, std::initializer_list<const char*> 
     }
 }
 
-TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageInAPaintedWindow)
+TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageAndStillOpensAndSaves)
 {
     allowProblem("graphics device");
     EXPECT_FALSE(render::canStart(kUnavailableApi));
@@ -124,6 +132,50 @@ TEST_F(ViewportTest, AnUnavailableApiShowsOneMessageInAPaintedWindow)
     const QString api = QString::fromUtf8(render::graphicsApiName(kUnavailableApi).data());
     EXPECT_TRUE(messages.front()->text().contains(api)) << messages.front()->text().toStdString();
     EXPECT_FALSE(window.menuBar()->grab().isNull());
+
+    const std::filesystem::path design = scratch() / "part.k137";
+    std::filesystem::copy_file(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137",
+                               design);
+    window.openDesignAt(design);
+    ASSERT_TRUE(QTest::qWaitFor([&window] { return !window.isOpening(); }, kOpenMs)) << "open never ends";
+    auto* session = window.findChild<app::DesignSession*>();
+    ASSERT_NE(session, nullptr);
+    ASSERT_EQ(session->path(), design);
+    EXPECT_FALSE(session->model().bodies.empty());
+
+    const auto trigger = [&window](const QString& text) {
+        for (QAction* action : window.findChildren<QAction*>()) {
+            if (action->text().remove('&') == text || action->shortcut().toString() == text) {
+                ASSERT_TRUE(action->isEnabled()) << text.toStdString();
+                action->trigger();
+                return;
+            }
+        }
+        FAIL() << "No action " << text.toStdString();
+    };
+    const auto expectNoPicks = [&window](const char* step) {
+        app::PickSource& picks = *window.picks();
+        EXPECT_FALSE(picks.hovered()) << step;
+        EXPECT_FALSE(picks.selectHovered()) << step;
+        EXPECT_TRUE(picks.selected().empty()) << step;
+        EXPECT_TRUE(picks.takePicks().empty()) << step;
+        EXPECT_FALSE(picks.selectedByBox()) << step;
+        picks.clearSelection();
+    };
+    expectNoPicks("opened");
+    trigger("Create Sketch");
+    EXPECT_EQ(window.scene()->pickMode(), app::PickMode::Planes);
+    expectNoPicks("picking a plane");
+    trigger("Esc");
+    EXPECT_EQ(window.scene()->pickMode(), app::PickMode::None);
+    expectNoPicks("plane pick canceled");
+
+    session->setOriginVisible(true);
+    ASSERT_TRUE(session->isDirty());
+    trigger("Save");
+    EXPECT_FALSE(session->isDirty());
+    core::ShapeStore shapes;
+    EXPECT_TRUE(core::loadDesign(design, shapes).visibility().origin) << "saved file holds the change";
 }
 
 TEST_F(ViewportTest, AnOpenGlBelowThreePointTwoShowsTheRequirementOnce)

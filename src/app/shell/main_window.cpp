@@ -109,12 +109,12 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     }
     applyViewportTheme();
 
-    m_scene = std::make_unique<Scene>(m_view, m_session->snapshots(), m_session->rays());
+    m_scene =
+        std::make_unique<Scene>(m_hiddenView == nullptr ? m_view : nullptr, m_session->snapshots(), m_session->rays());
     m_picks = m_scene.get();
     if (m_viewport != nullptr) {
         m_viewportPicker = new ViewportPicker(*m_viewport, *m_session, *m_scene, m_session->rays(), this);
         m_scene->setPicks(*m_viewportPicker);
-        m_scene->setDrawsBodies(false);
         m_picks = m_viewportPicker;
         connect(m_scene.get(), &Scene::rebuilt, this, [this] {
             m_viewport->setDatums(m_scene->datums());
@@ -200,7 +200,6 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
         connect(m_viewport, &render::Viewport::deviceChanged, this, &MainWindow::showDevice);
-        connect(m_view, &viewer::OcctViewWidget::gridChanged, this, &MainWindow::syncViewportGrid);
     } else {
         connect(m_view, &viewer::OcctViewWidget::ready, this, [this] {
             diagnostics::setGraphicsInfo(m_view->glInfo());

@@ -73,10 +73,6 @@ public:
     void setGridLabels(bool labels);
     void setGridSpacing(bool adaptive, double spacing);
     double gridStep() const;
-    bool isGridVisible() const { return m_gridVisible; }
-    bool isGridAdaptive() const { return m_gridAdaptive; }
-    double gridSpacing() const { return m_gridSpacing; }
-    const std::optional<GridExtent>& gridExtent() const { return m_gridExtent; }
     void lookAt(const gp_Ax3& plane);
     bool facesStandardView() const;
     void turnView(ViewTurn way);
@@ -89,7 +85,7 @@ public:
     QRectF viewCubeRect() const;
     void setGridPlane(const gp_Ax3& plane);
     const gp_Ax3& gridPlane() const { return m_grid->plane(); }
-    void setGridExtent(const std::optional<GridExtent>& extent);
+    void setGridExtent(const std::optional<render::GridExtent>& extent);
     void redraw();
     void orbitBy(double radians);
     void setFrameTiming(bool timed) { m_frameTiming = timed; }
@@ -134,7 +130,6 @@ public:
 
 signals:
     void ready();
-    void gridChanged();
     void selectionChanged();
     void hoverChanged();
     void capturedPress(QPointF pos, Qt::KeyboardModifiers modifiers);
@@ -188,7 +183,7 @@ private:
     Handle(ViewCube) m_viewCube;
     Handle(GridObject) m_grid;
     Handle(GridObject) m_gridWash;
-    std::optional<GridExtent> m_gridExtent;
+    std::optional<render::GridExtent> m_gridExtent;
     Graphic3d_ZLayerId m_linesLayer = Graphic3d_ZLayerId_Default;
     Handle(SelectMgr_EntityOwner) m_hovered;
     Handle(Graphic3d_Camera) m_lastGoodCamera = new Graphic3d_Camera();

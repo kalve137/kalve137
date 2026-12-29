@@ -20,7 +20,6 @@
 #include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "render/view_cube.h"
-#include "viewer/occt_view_widget.h"
 
 #include <QApplication>
 #include <QColor>
@@ -117,11 +116,9 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCamera)
               commands.camera().worldPerPixel(viewport))
         << "depth at the pixel center matches the ray through its corner within a pixel";
     const std::size_t builds = session->rays().builds();
-    ui->window().oldView()->setSyncedCamera(commands.camera(), viewport);
-    const gp_Pnt hiddenGravity = ui->window().oldView()->gravityPoint();
-    const camera::Vec3 gravity = scene.gravityPoint(commands.camera(), viewport);
-    EXPECT_LT(camera::distance(gravity, {hiddenGravity.X(), hiddenGravity.Y(), hiddenGravity.Z()}), 1e-6)
-        << "snapshot gravity point matches the hidden view's";
+    ASSERT_TRUE(canvas->sceneBounds());
+    EXPECT_LT(camera::distance(scene.gravityPoint(commands.camera(), viewport), canvas->sceneBounds()->center()), 1e-6)
+        << "gravity point is the middle of a part that is whole in view";
 
     const QPointF middle(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent wheel(middle, canvas->mapToGlobal(middle), QPoint(), QPoint(0, 2 * kWheelStep), Qt::NoButton,
