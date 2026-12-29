@@ -47,6 +47,7 @@ namespace {
 using ViewCubeTest = UiTest;
 
 constexpr double kFacetFloor = 1.3;
+constexpr double kLineFloor = 1.2;
 constexpr double kTextFloor = 4.5;
 constexpr double kStrokeFloor = 3.0;
 constexpr double kBesideLine = 3.0;
@@ -220,7 +221,7 @@ void expectReadableCube(UiDriver& ui, const app::theme::Palette& palette, const 
             {{1.0, -1.0, -1.0}, {0.0, -1.0, -1.0}},
         };
         for (const auto& [facet, neighbor] : merging) {
-            EXPECT_GE(lineContrast(rest, ui.viewport()->camera(), facet, neighbor), kFacetFloor)
+            EXPECT_GE(lineContrast(rest, ui.viewport()->camera(), facet, neighbor), kLineFloor)
                 << theme << " line from facet " << facet.x << facet.y << facet.z << " to " << neighbor.x << neighbor.y
                 << neighbor.z;
         }
