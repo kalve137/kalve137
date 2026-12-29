@@ -209,6 +209,7 @@ bool MainWindow::sceneIsEmpty() const
 void MainWindow::finishSketch()
 {
     if (m_sketchEditor->isActive()) {
+        m_measurePanel->stop();
         m_cameraCommands->restoreSavedView();
         m_sketchEditor->acceptPlaces();
     }
@@ -229,6 +230,7 @@ void MainWindow::editFeature(core::FeatureId id)
     if (feature == nullptr) {
         return;
     }
+    m_measurePanel->stop();
     if (std::holds_alternative<core::SketchFeature>(feature->data)) {
         beginSketch(id);
         return;

@@ -47,6 +47,8 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Viewport lines and grid labels follow display scaling
 - Designs save in newer file format that 0.1.0 can't open. Designs from 0.1.0 open as before
 - New Extrude or Revolve joins when it touches a body and makes new body when it touches none, until operation is chosen by hand
+- Measure shows one main number with its name and the rest below. Holes count from their centers and flat faces as planes, with closest points as second number
+- Measure starts with faces and edges that are already selected
 
 ### Fixed
 
@@ -116,6 +118,9 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Warning of sketch that can't be solved shows that it has size from its last edit
 - Typed move that constraints hold back shows message and moves nothing
 - Fix takes lines and circles that already have constraints
+- Measure shows angles up to 180°, so edges that meet at 120° no longer read 60°
+- Measure shows distance between parallel faces that aren't opposite each other instead of diagonal
+- Measure closes when design changes, so it never shows an old number
 
 ## [0.1.0] - 2026-11-11
 
