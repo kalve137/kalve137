@@ -797,7 +797,7 @@ void MainWindow::importStep()
         reportFailure(this, tr("Import Failed"), error);
         return;
     }
-    K137_INFO(Io, "Read {}: {} ms on the worker", path.filename().string(), timer.elapsed());
+    K137_INFO(Io, "Read {}: {} ms on the worker", log::utf8(path.filename()), timer.elapsed());
     addImport(path, std::move(imported));
 }
 
@@ -818,7 +818,7 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
     }
     statusBar()->showMessage(tr("Imported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
     showSurfaceParts(imported.surfaceParts);
-    const auto logFirstFrame = [timer, file = path.filename().string()] {
+    const auto logFirstFrame = [timer, file = log::utf8(path.filename())] {
         K137_INFO(Io, "Imported {}: {} ms on the UI thread until the first frame", file, timer.elapsed());
     };
     if (m_viewport != nullptr) {

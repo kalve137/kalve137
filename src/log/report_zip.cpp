@@ -3,6 +3,8 @@
 
 #include "log/report_zip.h"
 
+#include "log/log.h"
+
 #include <miniz.h>
 
 #include <fstream>
@@ -17,7 +19,7 @@ std::string readFile(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("Cannot read " + path.string());
+        throw std::runtime_error("Cannot read " + utf8(path));
     }
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
@@ -53,7 +55,7 @@ void writeZip(const std::filesystem::path& path, const std::vector<ZipEntry>& en
     zip.m_pFree(zip.m_pAlloc_opaque, buffer);
     mz_zip_writer_end(&zip);
     if (!file) {
-        throw std::runtime_error("Cannot write " + path.string());
+        throw std::runtime_error("Cannot write " + utf8(path));
     }
 }
 
@@ -62,7 +64,7 @@ std::vector<std::string> zipEntries(const std::filesystem::path& path)
     const std::string data = readFile(path);
     mz_zip_archive zip{};
     if (!mz_zip_reader_init_mem(&zip, data.data(), data.size(), 0)) {
-        throw std::runtime_error("Not a zip: " + path.string());
+        throw std::runtime_error("Not a zip: " + utf8(path));
     }
     std::vector<std::string> names;
     const mz_uint count = mz_zip_reader_get_num_files(&zip);

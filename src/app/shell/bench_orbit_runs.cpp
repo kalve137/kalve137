@@ -137,7 +137,7 @@ std::optional<QSize> checkedRequest(const std::filesystem::path& design, const Q
     }
     std::error_code missing;
     if (!std::filesystem::is_regular_file(design, missing)) {
-        K137_ERROR(App, "Bench design {} does not exist", design.string());
+        K137_ERROR(App, "Bench design {} does not exist", log::utf8(design));
         return std::nullopt;
     }
     return requested;
@@ -289,7 +289,7 @@ int writeResult(const QJsonObject& result, const std::filesystem::path& out)
 {
     QFile file(QString::fromStdU16String(out.u16string()));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(QJsonDocument(result).toJson()) < 0) {
-        K137_ERROR(App, "Cannot write the bench result to {}", out.string());
+        K137_ERROR(App, "Cannot write the bench result to {}", log::utf8(out));
         return 1;
     }
     return 0;
@@ -316,7 +316,7 @@ int runBenchChange(const StartupOptions& options, const std::filesystem::path& d
     auto* session = window.findChild<DesignSession*>();
     render::Viewport& view = *window.viewport();
     if (session->model().bodies.empty()) {
-        K137_ERROR(App, "Bench design {} has no bodies", design.string());
+        K137_ERROR(App, "Bench design {} has no bodies", log::utf8(design));
         return 1;
     }
 

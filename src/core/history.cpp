@@ -5,6 +5,8 @@
 
 #include "core/serialization.h"
 
+#include "log/log.h"
+
 #include <algorithm>
 #include <charconv>
 #include <exception>
@@ -24,7 +26,7 @@ std::optional<int> versionNumber(const std::filesystem::path& file)
     if (file.extension() != kDesignExtension) {
         return std::nullopt;
     }
-    const std::string stem = file.stem().string();
+    const std::string stem = log::utf8(file.stem());
     if (stem.size() < 2 || stem.front() != 'v') {
         return std::nullopt;
     }

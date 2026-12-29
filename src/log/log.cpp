@@ -6,15 +6,18 @@
 #include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/dist_sink.h>
 #include <spdlog/sinks/ringbuffer_sink.h>
-#include <spdlog/sinks/rotating_file_sink.h>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <fstream>
 #include <mutex>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace kalve137::log {
@@ -41,6 +44,61 @@ protected:
 
 private:
     std::function<void(std::string_view)> m_output;
+};
+
+class RotatingFileSink final : public spdlog::sinks::base_sink<std::mutex> {
+public:
+    RotatingFileSink(std::filesystem::path file, std::size_t maxBytes, std::size_t maxFiles)
+        : m_file(std::move(file)), m_out(m_file, std::ios::binary | std::ios::app), m_maxBytes(maxBytes),
+          m_maxFiles(maxFiles)
+    {
+        if (!m_out) {
+            throw std::runtime_error("Cannot write " + utf8(m_file));
+        }
+        std::error_code error;
+        const std::uintmax_t size = std::filesystem::file_size(m_file, error);
+        m_size = error ? 0 : static_cast<std::size_t>(size);
+    }
+
+protected:
+    void sink_it_(const spdlog::details::log_msg& msg) override
+    {
+        spdlog::memory_buf_t buffer;
+        formatter_->format(msg, buffer);
+        if (m_size > 0 && m_size + buffer.size() > m_maxBytes) {
+            rotate();
+        }
+        m_out.clear();
+        m_out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        m_size += buffer.size();
+    }
+
+    void flush_() override { m_out.flush(); }
+
+private:
+    std::filesystem::path numbered(std::size_t number) const
+    {
+        std::filesystem::path file = m_file;
+        return number == 0 ? file
+                           : file.replace_extension("." + std::to_string(number)).concat(m_file.extension().native());
+    }
+
+    void rotate()
+    {
+        m_out.close();
+        std::error_code error;
+        for (std::size_t i = m_maxFiles; i > 0; --i) {
+            std::filesystem::rename(numbered(i - 1), numbered(i), error);
+        }
+        m_out.open(m_file, std::ios::binary | std::ios::trunc);
+        m_size = 0;
+    }
+
+    std::filesystem::path m_file;
+    std::ofstream m_out;
+    std::size_t m_maxBytes;
+    std::size_t m_maxFiles;
+    std::size_t m_size = 0;
 };
 
 class RepeatFilterSink final : public spdlog::sinks::dist_sink<std::mutex> {
@@ -259,8 +317,7 @@ void init(const Options& options)
         std::filesystem::create_directories(options.folder, ec);
         s.file = options.folder / kFileName;
         try {
-            extra.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-                s.file.string(), options.maxFileBytes, options.maxFiles, false));
+            extra.push_back(std::make_shared<RotatingFileSink>(s.file, options.maxFileBytes, options.maxFiles));
         } catch (const std::exception&) {
             s.file.clear();
         }

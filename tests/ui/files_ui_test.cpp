@@ -4,6 +4,7 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/diagnostics/problem_report.h"
 #include "app/panels/parameters_dialog.h"
 #include "app/session/autosave.h"
 #include "app/session/design_load.h"
@@ -18,6 +19,8 @@
 #include "core/shape_store.h"
 #include "geometry/exchange.h"
 #include "geometry/shapes.h"
+#include "log/log.h"
+#include "log/report_zip.h"
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
@@ -181,6 +184,15 @@ std::filesystem::path plantRecovery(const std::filesystem::path& design, const s
     return recovery;
 }
 
+void drawFrame(UiDriver& ui)
+{
+    if (render::Viewport* canvas = ui.viewport()) {
+        emit canvas->frameSubmitted();
+    } else {
+        ui.window().centralWidget()->update();
+    }
+}
+
 std::vector<std::filesystem::path> recoveries()
 {
     std::vector<std::filesystem::path> found;
@@ -314,6 +326,90 @@ TEST_F(FilesTest, SavesReopensExportsAndImports)
     ui->save("imported");
 }
 
+TEST_F(FilesTest, WorkSurvivesFolderAndFileNamesWithAnyLetters)
+{
+    const std::filesystem::path name = u8"d\u0117\u017e\u0117-\u90e8\u54c1";
+    const QString shown = QString::fromStdU16String(name.u16string());
+    const std::filesystem::path folder = scratch() / name;
+    std::filesystem::create_directories(folder);
+    const auto file = [&](const char* extension) {
+        std::filesystem::path path = folder / name;
+        path += extension;
+        return path;
+    };
+    const auto logged = [](const std::string& text) {
+        return std::ranges::any_of(log::recentLines(),
+                                   [&](const std::string& line) { return line.find(text) != std::string::npos; });
+    };
+    const QStatusBar& bar = *ui->window().statusBar();
+
+    block(*ui);
+    for (const char* extension : {".step", ".stl"}) {
+        answerFile(file(extension));
+        ui->trigger(QStringLiteral("Export %1...").arg(QString(extension + 1).toUpper()));
+        EXPECT_EQ(bar.currentMessage(), QStringLiteral("Exported %1%2").arg(shown, QString(extension)));
+        ASSERT_TRUE(std::filesystem::exists(file(extension)));
+        EXPECT_GT(std::filesystem::file_size(file(extension)), 0U);
+    }
+    ui->session().markSaved({});
+    ui->trigger("New Design");
+
+    answerFile(file(".step"));
+    ui->trigger("Import STEP...");
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Imported %1.step").arg(shown));
+    drawFrame(*ui);
+    ui->settle(kLateResultMs);
+    ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+    const std::string step = log::utf8(file(".step").filename());
+    EXPECT_TRUE(logged("Read " + step + ": ")) << "The log misses the import";
+    EXPECT_TRUE(logged("Imported " + step + ": ")) << "The log misses the first frame";
+
+    const std::filesystem::path design = file(".k137");
+    answerFile(design);
+    ui->trigger("Save");
+    ASSERT_TRUE(std::filesystem::exists(design)) << ui->state().dump(2);
+    importBoxes(*ui, 1);
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    ASSERT_EQ(core::versions(design).size(), 1U);
+    answerDialog([](QWidget& widget) {
+        for (QPushButton* button : widget.findChildren<QPushButton*>()) {
+            if (button->text() == QStringLiteral("Restore")) {
+                button->click();
+            }
+        }
+    });
+    ui->trigger("Version History...");
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "The first version is not back";
+
+    QTimer* timer = autosaveTimer(*ui);
+    timer->start(0);
+    ASSERT_TRUE(QTest::qWaitFor([timer] { return !timer->isActive(); }));
+    ui.reset();
+    answerRecovery("Recover");
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    EXPECT_EQ(ui->session().path(), design);
+    ui->trigger("Save");
+    EXPECT_EQ(core::versions(design).size(), 2U);
+
+    ui->trigger("New Design");
+    ui->window().openDesignWhenShown(design);
+    drawFrame(*ui);
+    EXPECT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->session().path(), design);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance);
+
+    app::ProblemReport report;
+    report.design = design;
+    log::writeZip(file(".zip"), app::reportEntries(report));
+    const std::vector<std::string> packed = log::zipEntries(file(".zip"));
+    EXPECT_EQ(std::ranges::count(packed, "design/" + log::utf8(design.filename())), 1);
+}
+
 TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
 {
     const TopoDS_Shape box = geometry::makeBox(kBoxSide, kBoxSide, kBoxSide);
@@ -419,11 +515,7 @@ TEST_F(FilesTest, EveryWayToStartADesignLeavesOriginBehind)
         {"command line",
          [this] {
              ui->window().openDesignWhenShown(sample());
-             if (render::Viewport* canvas = ui->viewport()) {
-                 emit canvas->frameSubmitted();
-             } else {
-                 ui->window().centralWidget()->update();
-             }
+             drawFrame(*ui);
              EXPECT_TRUE(QTest::qWaitFor([this] { return ui->window().isOpening(); }, kStartupOpenMs));
          }},
         {"file open event", [] { requestOpen(sample()); }},
@@ -1037,11 +1129,7 @@ TEST_F(FilesTest, ADesignGivenAtLaunchAsksBeforeReplacingChanges)
     block(*ui);
     answerMessage(QMessageBox::Cancel);
     ui->window().openDesignWhenShown(sample());
-    if (render::Viewport* canvas = ui->viewport()) {
-        emit canvas->frameSubmitted();
-    } else {
-        ui->window().centralWidget()->update();
-    }
+    drawFrame(*ui);
     ui->settle(kLateResultMs);
     ui->window().waitUntilOpened();
     EXPECT_EQ(pendingAnswers(), 0U);
