@@ -49,6 +49,12 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - New Extrude or Revolve joins when it touches a body and makes new body when it touches none, until operation is chosen by hand
 - Measure shows one main number with its name and the rest below. Holes count from their centers and flat faces as planes, with closest points as second number
 - Measure starts with faces and edges that are already selected
+- Measure takes angle where two faces or edges meet, so chamfer on rim of pocket shows 135°. Angles with holes and cylinders go from 0 to 90°
+- Measure shows play between hole and pin. Play and gap are negative when parts overlap
+- Measure shows wall only where material lies between two rounds and step for two holes on one axis
+- Measure keeps center to center for holes on one axis. Hole stored in two halves measures as one
+- Measure finds real closest distance on free-form faces, where it could be too large before
+- Measure answers at once for faces with thousand holes instead of holding window for minutes
 
 ### Fixed
 

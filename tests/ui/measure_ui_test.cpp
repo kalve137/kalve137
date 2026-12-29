@@ -73,6 +73,47 @@ std::ptrdiff_t markersAt(const UiDriver& ui, const render::Viewport& canvas, con
     });
 }
 
+struct Case {
+    const char* name;
+    std::vector<gp_Pnt> picks;
+    const char* row;
+    const char* value;
+    double lineLength;
+};
+
+void expectMainNumbers(UiDriver& ui, const std::vector<Case>& cases)
+{
+    const auto* panel = ui.window().findChild<app::MeasurePanel*>();
+    ASSERT_NE(panel, nullptr);
+    const SchemeReset reset;
+    for (const auto& [scheme, theme] :
+         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+        app::theme::setScheme(scheme);
+        ui.settle();
+        for (const Case& typical : cases) {
+            ui.trigger("Measure");
+            for (const gp_Pnt& pick : typical.picks) {
+                ui.click(pick);
+            }
+            ui.move(kAwayFromBlock);
+            ui.save(std::string("measure ") + typical.name + " " + theme);
+            EXPECT_EQ(labelText(*panel, "measureName").toStdString(), typical.row) << typical.name;
+            EXPECT_EQ(labelText(*panel, "measureValue").toStdString(), typical.value) << typical.name;
+            if (const render::Viewport* canvas = ui.viewport()) {
+                const std::optional<render::MeasureLine>& line = canvas->measure().line;
+                ASSERT_EQ(line.has_value(), typical.lineLength > 0.0) << typical.name;
+                if (line) {
+                    EXPECT_NEAR(
+                        std::hypot(line->to.x - line->from.x, line->to.y - line->from.y, line->to.z - line->from.z),
+                        typical.lineLength, 1e-6)
+                        << typical.name;
+                }
+            }
+            ui.pressButton("Close");
+        }
+    }
+}
+
 using MeasureTest = UiTest;
 
 TEST_F(MeasureTest, ShowsDistanceBetweenTwoPicks)
@@ -129,6 +170,15 @@ TEST_F(MeasureTest, ShowsDistanceBetweenTwoPicks)
         ASSERT_NE(picker, nullptr);
         EXPECT_EQ(picker->panelItems().selected.size(), 2U) << "face and the vertex show picked";
     }
+
+    {
+        const SchemeReset reset;
+        app::theme::setScheme(app::theme::Scheme::Light);
+        ui->settle();
+        EXPECT_EQ(labelText(*panel, "measureValue"), QStringLiteral("15 mm")) << "a new theme keeps the numbers";
+        EXPECT_FALSE(labelText(*panel, "measureRows").isEmpty());
+    }
+    ui->settle();
 
     ui->pressButton("Close");
     EXPECT_FALSE(panel->isActive());
@@ -253,13 +303,6 @@ TEST_F(MeasureTest, TypicalPicksShowTheirMainNumber)
     ASSERT_EQ(ui->session().model().bodies.size(), 2U) << ui->state().dump(2);
     homeView(*ui);
 
-    struct Case {
-        const char* name;
-        std::vector<gp_Pnt> picks;
-        const char* row;
-        const char* value;
-        double lineLength;
-    };
     const std::vector<Case> cases{
         {"hole", {{-7, 0, kBlockHeight}}, "Diameter", "6 mm", 0.0},
         {"two holes", {{-7, 0, kBlockHeight}, {13, 0, kBlockHeight}}, "Center to center", "20 mm", 20.0},
@@ -268,35 +311,59 @@ TEST_F(MeasureTest, TypicalPicksShowTheirMainNumber)
         {"chamfer", {{0, 5, kBlockHeight}, {0, -8.5, 13.5}}, "Angle", "135\u00B0", 0.0},
         {"parallel edges", {{20, 3, kBlockHeight}, {20, 3, 0}}, "Distance", "15 mm", 15.0},
     };
-    const auto* panel = ui->window().findChild<app::MeasurePanel*>();
-    ASSERT_NE(panel, nullptr);
-    const SchemeReset reset;
-    for (const auto& [scheme, theme] :
-         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
-        app::theme::setScheme(scheme);
-        ui->settle();
-        for (const Case& typical : cases) {
-            ui->trigger("Measure");
-            for (const gp_Pnt& pick : typical.picks) {
-                ui->click(pick);
-            }
-            ui->move(kAwayFromBlock);
-            ui->save(std::string("measure ") + typical.name + " " + theme);
-            EXPECT_EQ(labelText(*panel, "measureName").toStdString(), typical.row) << typical.name;
-            EXPECT_EQ(labelText(*panel, "measureValue").toStdString(), typical.value) << typical.name;
-            if (const render::Viewport* canvas = ui->viewport()) {
-                const std::optional<render::MeasureLine>& line = canvas->measure().line;
-                ASSERT_EQ(line.has_value(), typical.lineLength > 0.0) << typical.name;
-                if (line) {
-                    EXPECT_NEAR(
-                        std::hypot(line->to.x - line->from.x, line->to.y - line->from.y, line->to.z - line->from.z),
-                        typical.lineLength, 1e-6)
-                        << typical.name;
-                }
-            }
-            ui->pressButton("Close");
+    expectMainNumbers(*ui, cases);
+}
+
+TEST_F(MeasureTest, HolesPinsAndPocketsShowWhatTheyMean)
+{
+    core::Document document = blockDocument();
+    document.add(core::HoleFeature{.kind = core::HoleKind::Counterbore,
+                                   .facePoints = {gp_Pnt(-10, 0, kBlockHeight)},
+                                   .diameter = 5.0,
+                                   .throughAll = true,
+                                   .headDiameter = 11.0,
+                                   .headDepth = 3.0});
+    document.add(core::HoleFeature{.facePoints = {gp_Pnt(10, 0, kBlockHeight)}, .diameter = 8.0, .throughAll = true});
+    const auto extrude = [&](core::SketchFeature base, sketch::Vec2 inside, double distance,
+                             core::Operation operation) {
+        core::ExtrudeFeature feature;
+        feature.profiles = {document.add(std::move(base)), {{inside}}};
+        feature.distance = distance;
+        feature.operation = operation;
+        if (operation == core::Operation::NewBody) {
+            feature.bodyName = document.takeBodyName();
         }
-    }
+        document.add(std::move(feature));
+    };
+    const auto rectangle = [](double left, double right, double half) {
+        core::SketchFeature base;
+        const auto a = base.sketch.addPoint({left, -half});
+        const auto b = base.sketch.addPoint({right, -half});
+        const auto c = base.sketch.addPoint({right, half});
+        const auto d = base.sketch.addPoint({left, half});
+        base.sketch.addLine(a, b);
+        base.sketch.addLine(b, c);
+        base.sketch.addLine(c, d);
+        base.sketch.addLine(d, a);
+        return base;
+    };
+    core::SketchFeature pin;
+    pin.sketch.addCircle(pin.sketch.addPoint({10, 0}), 3.9);
+    extrude(std::move(pin), {10, 0}, 20.0, core::Operation::NewBody);
+    extrude(rectangle(30, 70, 20), {50, 0}, 10.0, core::Operation::NewBody);
+    extrude(rectangle(40, 60, 10), {50, 0}, 10.0, core::Operation::Cut);
+    document.add(core::ChamferFeature{{gp_Pnt(50, 10, 10)}, 3.0});
+    ui->session().reset(std::move(document), {});
+    ui->settle();
+    ASSERT_EQ(ui->session().model().bodies.size(), 3U) << ui->state().dump(2);
+    homeView(*ui);
+    expectMainNumbers(
+        *ui,
+        {
+            {"pocket rim", {{50, 17, 10}, {50, 11.5, 8.5}}, "Angle", "135\u00B0", 0.0},
+            {"pin in hole", {{10, -4, kBlockHeight}, {10, -3.9, 20}}, "Play", "0.1 mm", 0.1},
+            {"concentric holes", {{-10, 5.5, kBlockHeight - 1.5}, {-10, 2.5, kBlockHeight - 3}}, "Step", "3 mm", 3.0},
+        });
 }
 
 } // namespace

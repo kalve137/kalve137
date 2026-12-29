@@ -4,6 +4,8 @@
 add_library(kalve137_geometry STATIC
     body_mesh.cpp
     body_mesh.h
+    closest_points.cpp
+    closest_points.h
     exchange.cpp
     exchange.h
     face_colors.cpp
@@ -22,6 +24,7 @@ add_library(kalve137_geometry STATIC
     shape_lock.h
     shapes.cpp
     shapes.h
+    stop_progress.h
     topology.cpp
     topology.h
 )

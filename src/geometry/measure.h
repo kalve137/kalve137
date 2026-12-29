@@ -6,6 +6,7 @@
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
 
+#include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -16,7 +17,9 @@ enum class MeasuredRow {
     Distance,
     CenterToCenter,
     ToCenter,
+    Play,
     Wall,
+    Step,
     Height,
     Closest,
     Gap,
@@ -48,7 +51,23 @@ enum class MeasuredThing { Vertex, Edge, Face, Circle, Hole, Cylinder };
 
 enum class RowState { Measured, Absent, Failed };
 
-struct MeasuredSpan {
+struct MeasuredPick {
+    TopoDS_Shape shape;
+    TopoDS_Shape body;
+};
+
+class OwnPicks {
+public:
+    explicit OwnPicks(const MeasuredPick& pick);
+    OwnPicks(const MeasuredPick& a, const MeasuredPick& b);
+
+    const std::vector<MeasuredPick>& picks() const { return m_picks; }
+
+private:
+    std::vector<MeasuredPick> m_picks;
+};
+
+struct StraightSpan {
     gp_Pnt from;
     gp_Pnt to;
 };
@@ -56,13 +75,14 @@ struct MeasuredSpan {
 struct MeasuredValue {
     MeasuredRow row;
     double value = 0.0;
-    std::optional<MeasuredSpan> span;
+    std::optional<StraightSpan> span;
     bool repeated = false;
 };
 
 struct Measured {
     std::vector<MeasuredThing> things;
     bool parallel = false;
+    bool toAxis = false;
     std::optional<MeasuredRow> main;
     std::vector<MeasuredValue> rows;
     std::vector<MeasuredRow> failed;
@@ -74,9 +94,11 @@ struct Measured {
 
 std::string_view toString(MeasuredRow row);
 MeasuredUnit unitOf(MeasuredRow row);
+bool isDelta(MeasuredRow row);
 
-Measured measure(const TopoDS_Shape& shape);
-Measured measure(const TopoDS_Shape& a, const TopoDS_Shape& b);
+Measured measure(const MeasuredPick& pick);
+Measured measure(const MeasuredPick& a, const MeasuredPick& b);
+std::optional<Measured> measureUnless(const std::function<bool()>& stopped, const OwnPicks& own);
 
 struct BodyProperties {
     std::optional<double> volume;
