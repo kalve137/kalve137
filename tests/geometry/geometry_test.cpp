@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -69,9 +70,10 @@ public:
         m_blockers = std::make_unique<ViewBlockers>(meshes);
     }
 
-    bool blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const
+    bool blocks(const gp_Pnt& point, const gp_Dir& towardViewer,
+                double viewerDistance = std::numeric_limits<double>::infinity()) const
     {
-        return m_blockers->blocks(point, towardViewer);
+        return m_blockers->blocks(point, towardViewer, viewerDistance);
     }
 
 private:
@@ -1234,6 +1236,18 @@ TEST(Topology, BlocksViewAcrossSeveralBodies)
     EXPECT_FALSE(stack.blocks(gp_Pnt(5.0, 5.0, 30.0), gp_Dir(0, 0, 1)));
     EXPECT_FALSE(stack.blocks(gp_Pnt(15.0, 5.0, 0.0), gp_Dir(0, 0, 1)));
     EXPECT_FALSE(Blockers({}).blocks(gp_Pnt(5.0, 5.0, 0.0), gp_Dir(0, 0, 1)));
+}
+
+TEST(Topology, ABodyBeyondTheEyeBlocksNothing)
+{
+    gp_Trsf aside;
+    aside.SetTranslation(gp_Vec(0.0, 0.0, 20.0));
+    const Blockers beyond({makeBox(10.0, 10.0, 10.0).Moved(TopLoc_Location(aside))});
+    const gp_Pnt point(5.0, 5.0, 0.0);
+    const gp_Dir up(0, 0, 1);
+    EXPECT_FALSE(beyond.blocks(point, up, 15.0));
+    EXPECT_TRUE(beyond.blocks(point, up, 25.0)) << "the eye is inside the body";
+    EXPECT_TRUE(beyond.blocks(point, up, 40.0));
 }
 
 TEST(Topology, SamplePointsLieOnTheShape)

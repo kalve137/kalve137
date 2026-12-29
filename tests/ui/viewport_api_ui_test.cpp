@@ -17,6 +17,7 @@
 #include "core/shape_store.h"
 #include "geometry/shapes.h"
 #include "render/graphics_api.h"
+#include "render/rhi/rhi_backend.h"
 #include "render/rhi/viewport.h"
 
 #include <QAction>
@@ -25,7 +26,9 @@
 #include <QFileOpenEvent>
 #include <QImage>
 #include <QLabel>
+#include <QMainWindow>
 #include <QMenuBar>
+#include <QRectF>
 #include <QStatusBar>
 #include <QSurface>
 #include <QTest>
@@ -33,6 +36,7 @@
 #include <QWindow>
 #include <QtLogging>
 
+#include <cstddef>
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
@@ -51,6 +55,7 @@ constexpr render::GraphicsApi kUnavailableApi = render::GraphicsApi::Direct3D11;
 #endif
 constexpr int kNarrowWindowWidth = 640;
 constexpr int kOpenMs = 20000;
+constexpr std::size_t kSamePixels = 50;
 constexpr const char* kPreferSoftware = "QSG_RHI_PREFER_SOFTWARE_RENDERER";
 const QString kSoftwareText = QStringLiteral("Drawing runs without the graphics card and may be slow.");
 
@@ -70,6 +75,25 @@ private:
     bool m_wasSet;
     QByteArray m_before;
 };
+
+void breakPipelines(render::Viewport& canvas)
+{
+    ASSERT_NE(canvas.backend(), nullptr);
+    allowProblem("QRhiGraphicsPipeline");
+    allowProblem("pipeline");
+    const_cast<render::RhiBackend*>(canvas.backend())->setTarget(nullptr, canvas.sampleCount());
+}
+
+QString viewFailure(const render::Viewport& canvas)
+{
+    const auto* notice = canvas.findChild<QLabel*>("viewFailure");
+    return notice != nullptr && notice->isVisible() ? notice->text() : QString();
+}
+
+bool picksMiddle(render::Viewport& canvas)
+{
+    return canvas.pickAt(QRectF(canvas.rect()).center(), {}).has_value();
+}
 
 #if defined(_WIN32)
 constexpr const char* kAdapter = "QT_D3D_ADAPTER_INDEX";
@@ -331,6 +355,54 @@ TEST_F(ViewportTest, AGraphicsCardShowsNoSoftwareNotice)
     }
     EXPECT_EQ(softwareNotice(ui->window()), QString());
     EXPECT_TRUE(app::diagnostics::systemInfo().contains(ui->viewport()->deviceName()));
+}
+
+TEST_F(ViewportTest, AViewportOutOfMemoryDrawsAgainOnANewDeviceOrAfterASceneChange)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    render::Viewport& canvas = *ui->viewport();
+    const GridHidden noGrid(canvas);
+    block(*ui);
+    homeView(*ui);
+    const QImage drawn = grabbed(canvas);
+    expectShown(canvas, {}, "block");
+    ASSERT_TRUE(picksMiddle(canvas));
+
+    const auto stopDrawing = [&] {
+        breakPipelines(canvas);
+        ui->frame();
+        EXPECT_TRUE(canvas.hasFailed());
+        EXPECT_TRUE(viewFailure(canvas).contains(QStringLiteral("graphics memory")))
+            << viewFailure(canvas).toStdString();
+        EXPECT_FALSE(picksMiddle(canvas));
+        canvas.update();
+        QTest::qWait(kSettleMs);
+        EXPECT_TRUE(canvas.hasFailed()) << "tries again without a reason";
+    };
+    const auto expectDrawnAgain = [&](const std::string& step) {
+        EXPECT_TRUE(QTest::qWaitFor([&] { return !canvas.hasFailed(); })) << step;
+        EXPECT_EQ(viewFailure(canvas), QString()) << step;
+        EXPECT_LT(differing(drawn, grabbed(canvas)), kSamePixels) << step;
+        EXPECT_TRUE(picksMiddle(canvas)) << step;
+    };
+
+    stopDrawing();
+    canvas.setScene(canvas.scene());
+    expectDrawnAgain("scene change");
+
+    stopDrawing();
+    QMainWindow other;
+    other.setAttribute(Qt::WA_DontShowOnScreen);
+    other.resize(ui->window().size());
+    const QSize size = canvas.size();
+    other.setCentralWidget(ui->window().takeCentralWidget());
+    other.show();
+    canvas.setFixedSize(size);
+    expectDrawnAgain("another window");
+    ui->window().setCentralWidget(other.takeCentralWidget());
+    expectDrawnAgain("back in its window");
 }
 
 #if defined(_WIN32)

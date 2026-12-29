@@ -13,6 +13,7 @@
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -42,7 +43,8 @@ public:
     ViewBlockers(const ViewBlockers&) = delete;
     ViewBlockers& operator=(const ViewBlockers&) = delete;
 
-    bool blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const;
+    bool blocks(const gp_Pnt& point, const gp_Dir& towardViewer,
+                double viewerDistance = std::numeric_limits<double>::infinity()) const;
 
 private:
     struct Faces;

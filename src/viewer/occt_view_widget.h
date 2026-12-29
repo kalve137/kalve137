@@ -107,6 +107,7 @@ public:
     double worldPerPixel() const;
     QPointF toScreen(const gp_Pnt& point) const;
     gp_Dir towardViewer(const gp_Pnt& point) const;
+    std::optional<double> viewerDistance(const gp_Pnt& point) const;
 
     void setSyncedCamera(const camera::Camera& camera, const camera::Viewport& viewport);
     std::optional<camera::Viewport> viewport() const;

@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 namespace kalve137::render {
@@ -231,9 +232,9 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_handleOutlines.reset();
     m_viewCubeFills.reset();
     m_viewCubeLabels.reset();
+    m_missing = "its pipelines";
     if (!createShared()) {
-        K137_ERROR(Viewer, "Viewport could not create its shared GPU resources");
-        return false;
+        return lacks("every pipeline");
     }
     for (int i = 0; i < static_cast<int>(m_faces.size()); ++i) {
         m_faces.at(static_cast<std::size_t>(i)) = facePipeline(pass, samples, i, false);
@@ -634,6 +635,12 @@ void RhiBackend::drawActiveSketch(QRhiCommandBuffer* buffer, const QRhiViewport&
     drawFill(buffer, m_activeFills.get(), m_active.fillBindings.get(), m_active.arrows, viewport);
 }
 
+bool RhiBackend::lacks(std::string_view part)
+{
+    m_missing = part;
+    return false;
+}
+
 bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
 {
     m_calls.clear();
@@ -643,36 +650,29 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     const auto missing = [](const auto& face) { return face == nullptr; };
     if (m_edges == nullptr || m_transparentEdges == nullptr || std::ranges::any_of(m_faces, missing) ||
         std::ranges::any_of(m_transparentFaces, missing)) {
-        return false;
+        return lacks("its pipelines");
     }
     writeUniforms(list, updates);
     if (!refreshHighlight(list.highlight, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its highlight");
-        return false;
+        return lacks("its highlight");
     }
     if (!refreshGrid(list.grid, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its grid");
-        return false;
+        return lacks("its grid");
     }
     if (!refreshDatums(list.datums, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its planes and axes");
-        return false;
+        return lacks("its planes and axes");
     }
     if (!refreshMarkers(list.markers, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its points");
-        return false;
+        return lacks("its points");
     }
     if (!refreshSketches(list.sketches, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its sketches");
-        return false;
+        return lacks("its sketches");
     }
     if (!refreshActiveSketch(list.activeSketch, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for the sketch being edited");
-        return false;
+        return lacks("the sketch being edited");
     }
     if (!refreshHandles(list.handles, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its drag handles");
-        return false;
+        return lacks("its drag handles");
     }
     if (m_annotationsFailed) {
         m_annotations.quads.count = 0;
@@ -723,10 +723,7 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     std::ranges::stable_partition(m_calls, [](const Call& call) { return call.cull; });
     prepareTransparent(list, placed);
     m_biased = list.edges || m_sketches.curves.count > 0;
-    if (!complete) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for every chunk");
-    }
-    return complete;
+    return complete || lacks("every chunk");
 }
 
 void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const

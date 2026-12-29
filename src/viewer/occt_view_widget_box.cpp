@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -35,6 +37,16 @@ gp_Dir OcctViewWidget::towardViewer(const gp_Pnt& point) const
     }
     const gp_Vec toEye(point, camera->Eye());
     return toEye.Magnitude() > Precision::Confusion() ? gp_Dir(toEye) : back;
+}
+
+std::optional<double> OcctViewWidget::viewerDistance(const gp_Pnt& point) const
+{
+    const Handle(Graphic3d_Camera)& camera = m_view->Camera();
+    if (camera->IsOrthographic()) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const gp_Vec fromEye(camera->Eye(), point);
+    return fromEye.Dot(gp_Vec(camera->Direction())) > 0.0 ? std::optional(fromEye.Magnitude()) : std::nullopt;
 }
 
 void OcctViewWidget::setBoxSelection(BoxFilter filter)

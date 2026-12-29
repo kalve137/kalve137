@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -48,6 +49,7 @@ public:
     bool setTarget(QRhiRenderPassDescriptor* pass, int samples);
     bool setPostTarget(QRhiTexture* resolved);
     bool prepare(const DrawList& list, QRhiResourceUpdateBatch* updates);
+    std::string_view missing() const { return m_missing; }
     void draw(QRhiCommandBuffer* buffer, QSize size) const;
     bool needsPost() const { return m_postNeeded; }
     void drawPost(QRhiCommandBuffer* buffer) const;
@@ -249,6 +251,7 @@ private:
         bool marksStencil = false;
     };
 
+    bool lacks(std::string_view part);
     bool createShared();
     Owned<QRhiShaderResourceBindings> bindingsFor(QRhiTexture* palette) const;
     Owned<QRhiShaderResourceBindings> bindingsWith(QRhiTexture* palette, QRhiBuffer* uniforms) const;
@@ -403,6 +406,7 @@ private:
     bool m_biased = false;
     bool m_cornersUploaded = false;
     bool m_toldPickLimit = false;
+    std::string_view m_missing;
     bool m_annotationsFailed = false;
     bool m_viewCubeFailed = false;
     std::uint64_t m_meshUploads = 0;

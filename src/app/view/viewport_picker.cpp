@@ -136,15 +136,20 @@ std::vector<render::PickedItem> ViewportPicker::boxItems(QPointF from, QPointF t
     const geometry::ViewBlockers blockers(rays.scene, meshes, rays.shown);
     camera::Camera shown = m_view->camera();
     shown.setAspect(viewport.aspect());
-    const auto towardViewer = [&](const gp_Pnt& point) {
+    const auto isSeen = [&](const gp_Pnt& point) {
         const camera::Vec3 back = shown.direction() * -1.0;
         if (shown.isOrthographic()) {
-            return gp_Dir(back.x, back.y, back.z);
+            return !blockers.blocks(point, gp_Dir(back.x, back.y, back.z));
         }
         const camera::Vec3 toEye = shown.eye() - camera::Vec3{point.X(), point.Y(), point.Z()};
+        if (camera::dot(toEye, back) <= 0.0) {
+            return false;
+        }
         const double length = camera::length(toEye);
-        return length > Precision::Confusion() ? gp_Dir(toEye.x / length, toEye.y / length, toEye.z / length)
-                                               : gp_Dir(back.x, back.y, back.z);
+        const gp_Dir towardViewer = length > Precision::Confusion()
+                                        ? gp_Dir(toEye.x / length, toEye.y / length, toEye.z / length)
+                                        : gp_Dir(back.x, back.y, back.z);
+        return !blockers.blocks(point, towardViewer, length);
     };
     std::vector<char> visible(shapes.size(), 0);
     OSD_Parallel::For(0, static_cast<int>(shapes.size()), [&](int i) {
@@ -153,11 +158,7 @@ std::vector<render::PickedItem> ViewportPicker::boxItems(QPointF from, QPointF t
             return;
         }
         try {
-            visible[static_cast<std::size_t>(i)] =
-                std::ranges::any_of(geometry::samplePoints(shape),
-                                    [&](const gp_Pnt& point) { return !blockers.blocks(point, towardViewer(point)); })
-                    ? 1
-                    : 0;
+            visible[static_cast<std::size_t>(i)] = std::ranges::any_of(geometry::samplePoints(shape), isSeen) ? 1 : 0;
         } catch (const Standard_Failure&) {
             visible[static_cast<std::size_t>(i)] = 1;
         }
