@@ -41,6 +41,8 @@ class GridSettingsDialog : public QDialog {
 public:
     GridSettingsDialog(const Preferences& preferences, QWidget* parent = nullptr);
 
+    void accept() override;
+
     Preferences preferences() const;
 
 private:

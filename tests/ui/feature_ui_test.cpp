@@ -5,7 +5,10 @@
 #include "app/session/step_import.h"
 #include "app/shell/main_window.h"
 #include "app/view/camera_commands.h"
+#include "camera/camera.h"
+#include "core/references.h"
 #include "core/serialization.h"
+#include "core/shape_store.h"
 #include "geometry/exchange.h"
 #include "geometry/shapes.h"
 #include "scenario.h"
@@ -13,11 +16,13 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
@@ -25,6 +30,7 @@
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QPushButton>
 #include <QStatusBar>
 #include <QTest>
 #include <QTextBrowser>
@@ -278,6 +284,150 @@ TEST_F(FeatureTest, ASurfaceOnASolidLeavesItsFacesAndEdgesPickable)
     pick("Fillet", kTopFrontEdge, "Radius", "2");
     pick("Shell", kTopFace, "Thickness", "2");
     pick("Hole", gp_Pnt(0, 0, kBlockHeight), "Depth", "8");
+}
+
+void lookFromBelow(UiDriver& ui)
+{
+    ui.moveCamera([](camera::Camera& camera) {
+        EXPECT_TRUE(camera.setEyeAndCenter({60.0, -200.0, -150.0}, {5.0, 0.0, 10.0}));
+        EXPECT_TRUE(camera.setUp({0.0, 0.0, 1.0}));
+        EXPECT_TRUE(camera.setScale(90.0));
+    });
+}
+
+TEST_F(FeatureTest, APickOnTouchingBodiesStaysOnTheBodyThatWasClicked)
+{
+    constexpr std::size_t kLower = 0;
+    constexpr std::size_t kUpper = 1;
+    core::Document stack;
+    const auto slab = [](double x, double width, double z) {
+        return BRepPrimAPI_MakeBox(gp_Pnt(x, -10, z), width, 20.0, 10.0).Shape();
+    };
+    stack.add(core::ImportFeature{"stack.step", {{"Lower", slab(-10, 20, 0)}, {"Upper", slab(-20, 40, 10)}}});
+    core::SketchFeature post;
+    const auto a = post.sketch.addPoint({30, -5});
+    const auto b = post.sketch.addPoint({40, -5});
+    const auto c = post.sketch.addPoint({35, 5});
+    post.sketch.addLine(a, b);
+    post.sketch.addLine(b, c);
+    post.sketch.addLine(c, a);
+    stack.add(std::move(post));
+    ui->session().reset(std::move(stack), {});
+    ui->settle();
+    lookFromBelow(*ui);
+    const double lower = volume(*ui, kLower);
+    const double upper = volume(*ui, kUpper);
+    const auto expectUpperChanged = [&] {
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        EXPECT_NEAR(volume(*ui, kLower), lower, kTolerance);
+        EXPECT_LT(volume(*ui, kUpper), upper - 1.0);
+        expectHealthy();
+        ui->trigger("Undo");
+        EXPECT_NEAR(volume(*ui, kUpper), upper, kTolerance);
+    };
+    for (const bool hidden : {false, true}) {
+        SCOPED_TRACE(hidden ? "lower hidden" : "both shown");
+        ui->session().setBodyVisible(ui->session().model().bodies[kLower].key(), !hidden);
+        ui->settle();
+        ui->trigger("Fillet");
+        ui->click(gp_Pnt(15, -10, 10));
+        ui->save(hidden ? "edge with lower hidden" : "edge");
+        ui->fill("Radius", "2");
+        expectUpperChanged();
+
+        const gp_Pnt under(hidden ? 0 : 16, -4, 10);
+        ui->trigger("Hole");
+        ui->click(under);
+        ui->fill("Depth", "5");
+        const auto holes = std::get<core::HoleFeature>(ui->document().features().back().data).facePoints;
+        ASSERT_EQ(holes.size(), 1U);
+        EXPECT_LT(volume(*ui, kUpper), upper - 90.0);
+        ui->trigger("Undo");
+        const std::optional<core::FaceHit> drilled = core::resolveFace(ui->session().model().bodies, holes.front());
+        ASSERT_TRUE(drilled.has_value());
+        EXPECT_EQ(drilled->body, kUpper);
+        if (ui->viewport() == nullptr) {
+            continue;
+        }
+
+        ui->trigger("Extrude");
+        ui->choose("End", "To object");
+        ui->click(under);
+        ui->pressButton("OK");
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        const auto& data = std::get<core::ExtrudeFeature>(ui->document().features().back().data);
+        ASSERT_TRUE(data.toFace.has_value());
+        const std::optional<core::FaceHit> hit = core::resolveFace(ui->session().model().bodies, *data.toFace);
+        ASSERT_TRUE(hit.has_value());
+        EXPECT_EQ(hit->body, kUpper);
+        ui->trigger("Undo");
+    }
+}
+
+TEST_F(FeatureTest, AColorLandsOnTheSolidUnderASurface)
+{
+    constexpr std::size_t kSheet = 0;
+    constexpr std::size_t kSolid = 1;
+    ui->session().reset({}, {});
+    const gp_Pln top(gp_Pnt(0, 0, kBlockHeight), gp::DZ());
+    const TopoDS_Shape sheet = BRepBuilderAPI_MakeFace(top, -6, 6, -4, 4).Shape();
+    const TopoDS_Shape solid =
+        BRepPrimAPI_MakeBox(gp_Pnt(-kBlockWidth / 2, -kBlockDepth / 2, 0), kBlockWidth, kBlockDepth, kBlockHeight)
+            .Shape();
+    ui->window().addImport(
+        "covered.step",
+        {.parts = {{"Sheet", sheet, std::nullopt}, {"Solid", solid, std::nullopt}}, .meshes = {}, .surfaceParts = 1});
+    homeView(*ui);
+    const gp_Pnt besideTheSheet(14, 0, kBlockHeight);
+    const auto choose = [this](const char* color) {
+        for (QPushButton* swatch : ui->window().findChildren<QPushButton*>()) {
+            if (swatch->toolTip() == QLatin1String(color) && swatch->isVisible()) {
+                ui->click(swatch);
+                return;
+            }
+        }
+        ADD_FAILURE() << "No color " << color;
+    };
+    const auto expectSolidColored = [this](const char* when) {
+        const std::vector<core::Body>& bodies = ui->session().model().bodies;
+        ASSERT_EQ(bodies.size(), 2U) << when;
+        EXPECT_TRUE(bodies[kSheet].faceColors.empty()) << when;
+        ASSERT_EQ(bodies[kSolid].faceColors.size(), 1U) << when;
+        const core::FeatureData& data = ui->document().features().back().data;
+        const std::vector<std::pair<int, geometry::Color>> colored =
+            bodies[kSolid].faceColors.toIndices(bodies[kSolid].shape);
+        ASSERT_EQ(colored.size(), 1U) << when;
+        EXPECT_EQ(colored.front().second, std::get<core::AppearanceFeature>(data).color) << when;
+        expectHealthy();
+    };
+    ui->trigger("Appearance");
+    ui->choose("Apply to", "Faces");
+    ui->click(besideTheSheet);
+    choose("Red");
+    ui->save("preview");
+    ui->pressButton("OK");
+    ui->save("colored");
+    expectSolidColored("after OK");
+
+    core::ShapeStore shapes;
+    ui->session().reset(core::fromJson(core::toJson(ui->document(), shapes), shapes), {});
+    ui->settle();
+    expectSolidColored("after save and load");
+
+    ui->doubleClick(ui->timelineChip(ui->document().features().back().id));
+    ui->pressButton("OK");
+    EXPECT_FALSE(ui->session().isDirty()) << "Opening the feature changes nothing";
+    ui->doubleClick(ui->timelineChip(ui->document().features().back().id));
+    choose("Blue");
+    ui->save("edit");
+    ui->pressButton("OK");
+    expectSolidColored("after an edit");
+    ui->doubleClick(ui->timelineChip(ui->document().features().back().id));
+    if (ui->viewport() != nullptr) {
+        ui->click(besideTheSheet);
+        EXPECT_FALSE(ui->button("OK")->isEnabled()) << "Same click takes the face out again";
+    }
+    ui->pressButton("Cancel");
 }
 
 TEST_F(FeatureTest, PanelTellsWhichHiddenBodiesChange)

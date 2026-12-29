@@ -53,6 +53,17 @@ private:
         }
     }
 
+    std::optional<double> deeper(std::optional<double> (Parser::*part)())
+    {
+        if (m_depth == kMaxExpressionDepth) {
+            return std::nullopt;
+        }
+        ++m_depth;
+        const std::optional<double> value = (this->*part)();
+        --m_depth;
+        return value;
+    }
+
     bool take(char c)
     {
         skipSpace();
@@ -101,7 +112,7 @@ private:
     {
         const std::optional<double> base = unary();
         if (base && take('^')) {
-            const std::optional<double> exponent = power();
+            const std::optional<double> exponent = deeper(&Parser::power);
             return exponent ? std::optional(std::pow(*base, *exponent)) : std::nullopt;
         }
         return base;
@@ -110,11 +121,11 @@ private:
     std::optional<double> unary()
     {
         if (take('-')) {
-            const std::optional<double> value = unary();
+            const std::optional<double> value = deeper(&Parser::unary);
             return value ? std::optional(-*value) : std::nullopt;
         }
         if (take('+')) {
-            return unary();
+            return deeper(&Parser::unary);
         }
         const std::optional<double> value = primary();
         return value ? withUnit(*value) : std::nullopt;
@@ -124,7 +135,7 @@ private:
     {
         skipSpace();
         if (take('(')) {
-            const std::optional<double> value = expression();
+            const std::optional<double> value = deeper(&Parser::expression);
             return value && take(')') ? value : std::nullopt;
         }
         if (m_pos < m_text.size() &&
@@ -156,7 +167,7 @@ private:
         if (takesAngle) {
             m_quantity = Quantity::Angle;
         }
-        const std::optional<double> argument = expression();
+        const std::optional<double> argument = deeper(&Parser::expression);
         m_quantity = outer;
         if (!argument || !take(')')) {
             return std::nullopt;
@@ -236,6 +247,7 @@ private:
     std::string_view m_text;
     Quantity m_quantity;
     std::size_t m_pos = 0;
+    int m_depth = 0;
 };
 
 } // namespace

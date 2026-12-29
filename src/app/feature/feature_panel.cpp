@@ -66,6 +66,8 @@ QString feature_panel_detail::titleOf(const core::FeatureData& data)
                       data);
 }
 
+using feature_panel_detail::kMaxLength;
+using feature_panel_detail::kMinLength;
 using feature_panel_detail::titleOf;
 
 QString FeaturePanel::title() const
@@ -78,7 +80,6 @@ QString FeaturePanel::title() const
 
 namespace {
 
-constexpr double kMinDistance = 0.001;
 constexpr int kDragPreviewMs = 16;
 constexpr double kArcHandlePixels = 90.0;
 
@@ -230,7 +231,7 @@ void FeaturePanel::refreshPreview()
 void FeaturePanel::setExtrudeDistance(double distance)
 {
     auto* extrude = m_data ? std::get_if<core::ExtrudeFeature>(&*m_data) : nullptr;
-    if (extrude == nullptr || m_distance == nullptr || std::abs(distance) < kMinDistance) {
+    if (extrude == nullptr || m_distance == nullptr) {
         return;
     }
     replaceValue(m_distance, std::abs(distance));
@@ -247,9 +248,6 @@ void FeaturePanel::onHandleValue(double value)
         return;
     }
     const auto setSize = [&](double& size) {
-        if (value < kMinDistance) {
-            return;
-        }
         size = value;
         replaceValue(m_size, value);
         schedulePreview();
@@ -269,9 +267,6 @@ void FeaturePanel::onHandleValue(double value)
                        schedulePreview();
                    },
                    [&](core::OffsetFaceFeature& f) {
-                       if (std::abs(value) < kMinDistance) {
-                           return;
-                       }
                        f.distance = value;
                        replaceValue(m_size, value);
                        schedulePreview();
@@ -317,9 +312,6 @@ void FeaturePanel::onSecondHandleValue(double value)
         setExtrudeDistance(value);
         return;
     case core::ExtrudeExtent::TwoSides:
-        if (value < kMinDistance) {
-            return;
-        }
         extrude->secondDistance = value;
         replaceValue(m_secondDistance, value);
         schedulePreview();
@@ -355,8 +347,9 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     return;
                 }
                 const gp_Pnt center(weighted / total);
-                m_handle->setAllowNegative(true);
-                m_secondHandle->setAllowNegative(true);
+                const ValueRange eitherWay{.minimum = -kMaxLength, .maximum = kMaxLength, .smallest = kMinLength};
+                m_handle->setRange(eitherWay);
+                m_secondHandle->setRange(eitherWay);
                 switch (f.extent) {
                 case core::ExtrudeExtent::OneSide:
                     m_handle->show(center, normal, f.distance, 1.0);
@@ -368,7 +361,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     break;
                 case core::ExtrudeExtent::TwoSides:
                     m_handle->show(center, normal, f.distance, 1.0);
-                    m_secondHandle->setAllowNegative(false);
+                    m_secondHandle->setRange(m_secondDistance->range());
                     m_secondHandle->show(center, f.distance < 0.0 ? normal : normal.Reversed(), f.secondDistance, 1.0);
                     twoArrows = true;
                     break;
@@ -382,7 +375,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 }
                 const TopoDS_Edge& edge = resolved.edges.back();
                 if (const auto inward = geometry::edgeBisector(resolved.lastEdgeBody, edge)) {
-                    m_handle->setAllowNegative(false);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(geometry::edgeMidpoint(edge), *inward, activeSet(f).radius, 1.0);
                     shown = true;
                 }
@@ -393,7 +386,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 }
                 const TopoDS_Edge& edge = resolved.edges.back();
                 if (const auto inward = geometry::edgeBisector(resolved.lastEdgeBody, edge)) {
-                    m_handle->setAllowNegative(false);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(geometry::edgeMidpoint(edge), *inward, f.distance, 1.0);
                     shown = true;
                 }
@@ -403,7 +396,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     return;
                 }
                 if (const auto rim = geometry::rimInward(resolved.faces.back())) {
-                    m_handle->setAllowNegative(false);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(rim->Location(), f.inside ? rim->Direction() : rim->Direction().Reversed(),
                                    f.thickness, 1.0);
                     shown = true;
@@ -415,17 +408,18 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (f.baseName.empty()) {
                     return;
                 }
-                m_handle->setAllowNegative(true);
                 switch (f.kind) {
                 case core::PlaneKind::Offset:
+                    m_handle->setRange(m_size->range());
                     m_handle->show(f.center, f.base.Direction(), f.offset, 1.0);
                     shown = true;
                     break;
                 case core::PlaneKind::Angle: {
                     const gp_Vec across = gp_Vec(f.base.Direction()).Crossed(gp_Vec(f.hinge.Direction()));
-                    if (across.Magnitude() < kMinDistance) {
+                    if (across.Magnitude() < kMinLength) {
                         return;
                     }
+                    m_handle->setRange(m_size->range());
                     const double radius = kArcHandlePixels * m_projection.worldPerPixel();
                     m_handle->showArc(f.hinge, f.center.Translated(across.Normalized() * radius), f.angleDegrees);
                     shown = true;
@@ -442,7 +436,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 const TopoDS_Face& face = resolved.faces.back();
                 const gp_Pnt point = geometry::facePoint(face);
                 if (const auto outward = geometry::faceNormal(face, point)) {
-                    m_handle->setAllowNegative(true);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(point, *outward, f.distance, 1.0);
                     shown = true;
                 }
@@ -452,7 +446,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     return;
                 }
                 const gp_Ax1& axis = resolved.holeAxes.front();
-                m_handle->setAllowNegative(false);
+                m_handle->setRange(m_size->range());
                 m_handle->show(axis.Location(), axis.Direction(), f.depth, 1.0);
                 shown = true;
             },
@@ -460,9 +454,9 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (f.bodies.empty()) {
                     return;
                 }
-                for (DistanceHandle* handle : {m_handle, m_secondHandle, m_thirdHandle}) {
-                    handle->setAllowNegative(true);
-                }
+                m_handle->setRange(m_offsets[0]->range());
+                m_secondHandle->setRange(m_offsets[1]->range());
+                m_thirdHandle->setRange(m_offsets[2]->range());
                 const gp_Vec& t = f.translation;
                 m_handle->show(f.pivot.Translated(gp_Vec(0.0, t.Y(), t.Z())), gp::DX(), t.X(), 1.0);
                 m_secondHandle->show(f.pivot.Translated(gp_Vec(t.X(), 0.0, t.Z())), gp::DY(), t.Y(), 1.0);
@@ -656,6 +650,9 @@ void FeaturePanel::start(core::FeatureData featureData, core::FeatureId editing)
 
 void FeaturePanel::accept()
 {
+    if (!commitFocusedValue(*window())) {
+        return;
+    }
     if (isActive() && openOperation() != nullptr && m_previewTimer->isActive()) {
         updatePreview();
     }

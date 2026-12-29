@@ -654,6 +654,104 @@ TEST_F(ValueNamesTest, AFailedCommitOnFocusOutKeepsTheLastGoodValue)
     EXPECT_TRUE(ui->session().document().find(kExtrude)->expressions.empty());
 }
 
+TEST_F(ValueNamesTest, ANumberOutOfRangeIsRefusedAndKept)
+{
+    struct Case {
+        const char* field;
+        const char* typed;
+        const char* hint;
+    };
+    const double before = extrudeData().distance;
+    app::ValueEdit* distance = distanceField();
+    ASSERT_NE(distance, nullptr);
+    ASSERT_NE(distance->parentWidget(), nullptr);
+    for (const auto& [field, typed, hint] :
+         {Case{"Taper", "-90", "Use a value from -89"}, Case{"Distance", "0", "Use a value from 0.001 mm"},
+          Case{"Distance", "500000", "to 100000 mm"}, Case{"Distance", "-500000", "to 100000 mm"}}) {
+        SCOPED_TRACE(typed);
+        auto* box = qobject_cast<app::ValueEdit*>(ui->field(field));
+        ASSERT_NE(box, nullptr);
+        ui->fill(field, typed);
+        ASSERT_TRUE(ui->state()["featurePanel"]) << "Panel stays open";
+        EXPECT_EQ(box->text(), QLatin1String(typed));
+        const QLabel* error = visibleChild(*distance->parentWidget(), QStringLiteral("fieldError"));
+        ASSERT_NE(error, nullptr);
+        EXPECT_GE(error->height(), error->heightForWidth(error->width())) << "Whole text fits";
+        EXPECT_TRUE(error->text().contains(QLatin1String(typed) + (box == distance ? " mm" : "")))
+            << error->text().toStdString();
+        EXPECT_TRUE(error->text().contains(QLatin1String(hint))) << error->text().toStdString();
+        if (ui->viewport() != nullptr) {
+            ui->pressButton("OK");
+            ASSERT_TRUE(ui->state()["featurePanel"]) << "OK refuses it too";
+        }
+        EXPECT_EQ(box->text(), QLatin1String(typed));
+        EXPECT_NEAR(extrudeData().distance, before, kTolerance);
+        ui->fill(field, box == distance ? "10" : "0", false);
+        EXPECT_EQ(visibleChild(*distance->parentWidget(), QStringLiteral("fieldError")), nullptr);
+    }
+    ui->fill("Distance", "0");
+    ui->save("distance out of range");
+    ui->fill("Distance", "12", false);
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_NEAR(extrudeData().distance, 12.0, kTolerance);
+}
+
+TEST_F(ValueNamesTest, AMinusInDistanceTurnsTheExtrudeAround)
+{
+    ASSERT_NE(distanceField(), nullptr);
+    ui->fill("Distance", "-5", false);
+    EXPECT_EQ(qobject_cast<app::ValueEdit*>(ui->field("Distance"))->text(), QStringLiteral("5 mm"));
+    EXPECT_TRUE(ui->button("Flip")->isChecked());
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, -5.0);
+
+    app::ValueEdit* box = distanceField();
+    ASSERT_NE(box, nullptr);
+    ui->click(box);
+    box->selectAll();
+    ui->type(QStringLiteral("-500"));
+    EXPECT_FALSE(ui->button("Flip")->isChecked()) << "Turned while it is typed";
+    ui->type(QStringLiteral("000"));
+    ui->key(Qt::Key_Return);
+    ASSERT_TRUE(ui->state()["featurePanel"]);
+    EXPECT_TRUE(ui->button("Flip")->isChecked()) << "A refused number leaves the direction";
+    ui->enterValue(QStringLiteral("-8"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, 8.0);
+}
+
+TEST_F(ValueNamesTest, TheArrowBoxRefusesWhatTheFieldRefuses)
+{
+    const auto refused = [this](const char* typed) {
+        ui->enterValue(QLatin1String(typed));
+        ASSERT_TRUE(ui->state()["featurePanel"]) << typed;
+        ASSERT_NE(ui->focused(), nullptr);
+        EXPECT_EQ(ui->focused()->objectName(), "canvasInput");
+        const QLabel* error = visibleChild(*ui->focused()->parentWidget(), QStringLiteral("fieldError"));
+        ASSERT_NE(error, nullptr) << typed;
+        EXPECT_TRUE(error->text().contains(QStringLiteral("out of range"))) << error->text().toStdString();
+        ui->save(std::string("arrow refuses ") + typed);
+    };
+    ASSERT_NE(distanceField(), nullptr);
+    refused("0");
+    ui->enterValue(QStringLiteral("-6"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, -6.0);
+    ui->trigger("Undo");
+
+    ui->trigger("Fillet");
+    ui->click(gp_Pnt(0, -kBlockDepth / 2, extrudeData().distance));
+    refused("0");
+    refused("-1");
+    const QLabel* error = visibleChild(*ui->focused()->parentWidget(), QStringLiteral("fieldError"));
+    ASSERT_NE(error, nullptr);
+    ui->pressButton("Cancel");
+    ASSERT_FALSE(ui->state()["featurePanel"]);
+    EXPECT_EQ(visibleChild(ui->window(), QStringLiteral("fieldError")), nullptr) << "Error leaves with its box";
+}
+
 TEST_F(ParametersTest, RetypingTheSameCanonicalTextPushesNoUndoStep)
 {
     seed({{"w", "10 mm"}, {"h", "w * 2"}});

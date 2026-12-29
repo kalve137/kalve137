@@ -8,6 +8,7 @@
 
 #include <QLabel>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 #include <functional>
@@ -61,9 +62,14 @@ public:
     void showError(const core::ExpressionError& error);
     void dismiss();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    void placeByField();
+
     QWidget* m_field;
-    QFormLayout* m_form = nullptr;
+    QPointer<QFormLayout> m_form;
 };
 
 } // namespace kalve137::app

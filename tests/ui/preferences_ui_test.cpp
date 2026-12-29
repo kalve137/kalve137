@@ -4,8 +4,11 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/feature/value_edit.h"
 #include "app/session/preferences.h"
+#include "app/session/preferences_dialog.h"
 #include "app/theme/theme.h"
+#include "app/view/grid_settings.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
@@ -14,9 +17,11 @@
 #include <QPalette>
 #include <QPoint>
 #include <QPointF>
+#include <QPushButton>
 #include <QRect>
 #include <QRectF>
 #include <QSettings>
+#include <QTest>
 #include <QWidget>
 
 #include <gp_Pnt.hxx>
@@ -25,6 +30,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -64,6 +70,34 @@ TEST_F(PreferencesTest, TwoInstancesKeepEachOthersChanges)
     EXPECT_EQ(merged.navigation.constrainedOrbit, first.navigation.constrainedOrbit)
         << "a save keeps a key another instance changed";
     EXPECT_EQ(merged.showGrid, second.showGrid);
+}
+
+TEST_F(PreferencesTest, OkRefusesAGridSpacingOutOfRange)
+{
+    app::Preferences preferences;
+    preferences.gridAdaptive = false;
+    app::GridSettingsDialog grid(preferences);
+    app::PreferencesDialog all(preferences);
+    for (QDialog* dialog : std::initializer_list<QDialog*>{&grid, &all}) {
+        dialog->setAttribute(Qt::WA_DontShowOnScreen);
+        dialog->show();
+        auto* box = dialog->findChild<app::ValueEdit*>();
+        auto* ok = dialog->findChild<QPushButton*>("primaryButton");
+        ASSERT_NE(box, nullptr);
+        ASSERT_NE(ok, nullptr);
+        box->setFocus();
+        box->selectAll();
+        QTest::keyClicks(box, "0");
+        ok->click();
+        EXPECT_TRUE(dialog->isVisible());
+        EXPECT_EQ(box->text(), "0");
+        box->selectAll();
+        QTest::keyClicks(box, "7");
+        ok->click();
+        EXPECT_FALSE(dialog->isVisible());
+    }
+    EXPECT_EQ(grid.preferences().gridSpacing, 7.0);
+    EXPECT_EQ(all.preferences().gridSpacing, 7.0);
 }
 
 std::array<QPointF, 3> viewMarks(const UiDriver& ui)

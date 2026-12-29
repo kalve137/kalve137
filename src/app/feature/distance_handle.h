@@ -22,6 +22,7 @@ namespace kalve137::app {
 class RecentValuesMenu;
 class ValueEdit;
 class ViewProjection;
+struct ValueRange;
 
 class DistanceHandle : public QObject {
     Q_OBJECT
@@ -35,7 +36,7 @@ public:
     void hide();
     bool isShown() const { return m_shown; }
     void setValue(double value);
-    void setAllowNegative(bool allow) { m_allowNegative = allow; }
+    void setRange(const ValueRange& range);
     void setIncrement(double increment) { m_increment = increment; }
     void setArcIncrement(double degrees) { m_arcIncrement = degrees; }
     void setActive(bool active);
@@ -84,7 +85,6 @@ private:
     bool m_shown = false;
     bool m_hover = false;
     bool m_active = true;
-    bool m_allowNegative = true;
     std::optional<double> m_dragOffset;
 };
 

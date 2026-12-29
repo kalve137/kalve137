@@ -104,6 +104,10 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Appearance of faces opens on faces, so next face joins it instead of coloring whole body
 - Undo back to last save counts as saved again
 - OK in panel and Enter in dimension without change add no undo step and keep redo
+- Click where two bodies touch picks from body that was clicked
+- Value with more than 100 nested steps shows error instead of crashing Kalve 137
+- Number out of range shows error in panels, at arrow and in grid settings instead of changing or being ignored
+- Negative Distance in Extrude panel turns direction around as it does at arrow
 
 ## [0.1.0] - 2026-11-11
 

@@ -24,6 +24,7 @@
 namespace kalve137::app {
 
 using feature_panel_detail::kMaxLength;
+using feature_panel_detail::kMinLength;
 using feature_panel_detail::makeLengthBox;
 
 namespace {
@@ -40,14 +41,14 @@ bool sketchesOnFace(const core::Document& document, core::FeatureId sketch)
 ValueEdit* feature_panel_detail::makeLengthBox(double value, double minimum, QWidget* parent)
 {
     auto* box = new ValueEdit(core::Quantity::Length, value, parent);
-    box->setRange(minimum, kMaxLength);
+    box->setRange({.minimum = minimum, .maximum = kMaxLength});
     return box;
 }
 
 ValueEdit* feature_panel_detail::makeAngleBox(double value, double minimum, double maximum, QWidget* parent)
 {
     auto* box = new ValueEdit(core::Quantity::Angle, value, parent);
-    box->setRange(minimum, maximum);
+    box->setRange({.minimum = minimum, .maximum = maximum});
     box->setDecimals(2);
     box->setStep(15.0);
     return box;
@@ -116,11 +117,11 @@ void FeaturePanel::buildForm()
         core::Overloaded{
             [](core::SketchFeature&) {},
             [&](core::ExtrudeFeature& f) {
-                auto* distance = makeLengthBox(std::abs(f.distance), 0.001, m_form);
+                auto* distance = makeLengthBox(std::abs(f.distance), kMinLength, m_form);
                 auto* extent = new QComboBox(m_form);
                 extent->addItems({tr("One side"), tr("Symmetric"), tr("Two sides")});
                 extent->setCurrentIndex(static_cast<int>(f.extent));
-                auto* second = makeLengthBox(f.secondDistance, 0.001, m_form);
+                auto* second = makeLengthBox(f.secondDistance, kMinLength, m_form);
                 auto* flip = new QPushButton(tr("Flip"), m_form);
                 flip->setCheckable(true);
                 flip->setChecked(f.distance < 0.0);
@@ -132,6 +133,7 @@ void FeaturePanel::buildForm()
                 m_target->setToolTip(tr("Click, then pick flat face or construction plane to stop at"));
                 auto* taper = feature_panel_detail::makeAngleBox(f.taperDegrees, -kMaxTaper, kMaxTaper, m_form);
                 taper->setStep(1.0);
+                distance->setMinusTurnsAround();
                 bindField(distance, "distance");
                 bindField(second, "second_distance");
                 bindField(taper, "taper");
@@ -173,6 +175,7 @@ void FeaturePanel::buildForm()
                     changed();
                 };
                 connect(distance, &ValueEdit::valueChanged, this, apply);
+                connect(distance, &ValueEdit::turnedAround, flip, &QPushButton::toggle);
                 connect(distance, &ValueEdit::accepted, this, &FeaturePanel::accept);
                 connect(second, &ValueEdit::valueChanged, this, apply);
                 connect(second, &ValueEdit::accepted, this, &FeaturePanel::accept);
@@ -210,7 +213,7 @@ void FeaturePanel::buildForm()
                     {tr("Sketch line"), tr("X axis"), tr("Y axis"), tr("Z axis"), tr("Construction axis")});
                 m_axis->setCurrentIndex(static_cast<int>(f.axis.kind));
                 auto* angle = new ValueEdit(core::Quantity::Angle, f.angleDegrees, m_form);
-                angle->setRange(0.1, 360.0);
+                angle->setRange({.minimum = 0.1, .maximum = 360.0});
                 angle->setDecimals(2);
                 angle->setStep(15.0);
                 bindField(angle, "angle");
@@ -251,7 +254,7 @@ void FeaturePanel::buildForm()
                 set->setCurrentIndex(static_cast<int>(m_filletSet));
                 auto* add = new QPushButton(tr("Add set"), m_form);
                 add->setToolTip(tr("Starts a new set of edges with its own radius"));
-                m_size = makeLengthBox(active.radius, 0.001, m_form);
+                m_size = makeLengthBox(active.radius, kMinLength, m_form);
                 bindField(m_size, "sets." + std::to_string(m_filletSet) + ".radius");
                 auto* clear = new QPushButton(tr("Clear edges"), m_form);
                 fields->addRow(tr("Set"), set);
@@ -290,7 +293,7 @@ void FeaturePanel::buildForm()
                 });
             },
             [&](core::ChamferFeature& f) {
-                m_size = makeLengthBox(f.distance, 0.001, m_form);
+                m_size = makeLengthBox(f.distance, kMinLength, m_form);
                 bindField(m_size, "distance");
                 auto* clear = new QPushButton(tr("Clear edges"), m_form);
                 fields->addRow(tr("Distance"), m_size);
@@ -307,7 +310,7 @@ void FeaturePanel::buildForm()
                 });
             },
             [&](core::ShellFeature& f) {
-                m_size = makeLengthBox(f.thickness, 0.001, m_form);
+                m_size = makeLengthBox(f.thickness, kMinLength, m_form);
                 bindField(m_size, "thickness");
                 auto* direction = new QComboBox(m_form);
                 direction->addItems({tr("Inside"), tr("Outside")});
@@ -339,11 +342,11 @@ void FeaturePanel::buildForm()
                 axis->addItems({tr("X axis"), tr("Y axis"), tr("Z axis"), tr("Construction axis")});
                 axis->setCurrentIndex(static_cast<int>(f.axis.kind) - 1);
                 auto* count = new ValueEdit(core::Quantity::Count, f.count, m_form);
-                count->setRange(core::kMinPatternCount, core::kMaxPatternCount);
+                count->setRange({.minimum = core::kMinPatternCount, .maximum = core::kMaxPatternCount});
                 count->setDecimals(0);
                 auto* spacing = makeLengthBox(f.spacing, -kMaxLength, m_form);
                 auto* angle = new ValueEdit(core::Quantity::Angle, f.angleDegrees, m_form);
-                angle->setRange(0.1, 360.0);
+                angle->setRange({.minimum = 0.1, .maximum = 360.0});
                 angle->setDecimals(2);
                 angle->setStep(15.0);
                 bindField(count, "count");
@@ -418,6 +421,7 @@ void FeaturePanel::buildForm()
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, m_form);
     m_ok = new QPushButton(tr("OK"), buttons);
     m_ok->setObjectName("primaryButton");
+    m_ok->setFocusPolicy(Qt::TabFocus);
     buttons->addButton(m_ok, QDialogButtonBox::AcceptRole);
     connect(buttons, &QDialogButtonBox::accepted, this, &FeaturePanel::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &FeaturePanel::cancel);

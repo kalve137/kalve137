@@ -16,6 +16,7 @@
 
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
+#include <TopoDS.hxx>
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -32,14 +33,13 @@
 
 namespace kalve137::app {
 
-using feature_panel_detail::kMatchTolerance;
 using feature_panel_detail::kMaxLength;
+using feature_panel_detail::kMinLength;
 using feature_panel_detail::makeAngleBox;
 using feature_panel_detail::makeLengthBox;
 
 namespace {
 
-constexpr double kMinSize = 0.001;
 constexpr double kMinConeAngle = 1.0;
 constexpr double kMaxConeAngle = 179.0;
 
@@ -136,16 +136,6 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
         if (!pick.point) {
             return;
         }
-        std::optional<core::TopoRef> ref;
-        for (const core::Body& body : m_baseModel.bodies) {
-            if (!geometry::holdsSolid(body.shape)) {
-                continue;
-            }
-            if (const auto face = geometry::findFace(body.shape, *pick.point, kMatchTolerance)) {
-                ref = core::faceRef(body, *face, *pick.point);
-                break;
-            }
-        }
         auto existing = std::ranges::find_if(hole.facePoints, [&](const core::TopoRef& placed) {
             return placed.point.Distance(*pick.point) <= hole.diameter;
         });
@@ -153,7 +143,8 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
             hole.facePoints.eraseAt(static_cast<std::size_t>(existing - hole.facePoints.begin()));
             return;
         }
-        if (!ref) {
+        const std::optional<BodyPick> base = pickedInBase(pick, *pick.point);
+        if (!base) {
             emit message(tr("Click a face of the original body"));
             return;
         }
@@ -161,7 +152,7 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
             hole.sketchPoints.changeSketch(hole.sketch, 0);
             hole.sketch = 0;
         }
-        hole.facePoints.add(std::move(*ref));
+        hole.facePoints.add(core::faceRef(m_baseModel.bodies[base->body], TopoDS::Face(base->shape), *pick.point));
         return;
     }
     case Pick::Kind::OriginPlane:
@@ -236,16 +227,15 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
 void FeaturePanel::buildOffsetFaceForm(core::OffsetFaceFeature& f, QFormLayout* fields)
 {
     m_size = makeLengthBox(f.distance, -kMaxLength, m_form);
+    m_size->setRange({.minimum = -kMaxLength, .maximum = kMaxLength, .smallest = kMinLength});
     m_size->setToolTip(tr("Negative distances remove material"));
     bindField(m_size, "distance");
     auto* clear = new QPushButton(tr("Clear faces"), m_form);
     fields->addRow(tr("Distance"), m_size);
     fields->addRow(QString(), clear);
     connect(m_size, &ValueEdit::valueChanged, this, [this](double value) {
-        if (std::abs(value) >= kMinSize) {
-            std::get<core::OffsetFaceFeature>(*m_data).distance = value;
-            updatePreview();
-        }
+        std::get<core::OffsetFaceFeature>(*m_data).distance = value;
+        updatePreview();
     });
     connect(m_size, &ValueEdit::accepted, this, &FeaturePanel::accept);
     connect(clear, &QPushButton::clicked, this, [this] {
@@ -259,12 +249,12 @@ void FeaturePanel::buildHoleForm(core::HoleFeature& f, QFormLayout* fields)
     auto* kind = new QComboBox(m_form);
     kind->addItems({tr("Simple"), tr("Counterbore"), tr("Countersink")});
     kind->setCurrentIndex(static_cast<int>(f.kind));
-    auto* diameter = makeLengthBox(f.diameter, kMinSize, m_form);
-    m_size = makeLengthBox(f.depth, kMinSize, m_form);
+    auto* diameter = makeLengthBox(f.diameter, kMinLength, m_form);
+    m_size = makeLengthBox(f.depth, kMinLength, m_form);
     auto* through = new QCheckBox(tr("Through all"), m_form);
     through->setChecked(f.throughAll);
-    auto* headDiameter = makeLengthBox(f.headDiameter, kMinSize, m_form);
-    auto* headDepth = makeLengthBox(f.headDepth, kMinSize, m_form);
+    auto* headDiameter = makeLengthBox(f.headDiameter, kMinLength, m_form);
+    auto* headDepth = makeLengthBox(f.headDepth, kMinLength, m_form);
     auto* sinkAngle = makeAngleBox(f.countersinkAngle, kMinConeAngle, kMaxConeAngle, m_form);
     auto* tipAngle = makeAngleBox(f.tipAngle, 0.0, kMaxConeAngle, m_form);
     tipAngle->setToolTip(tr("0 for flat bottom"));

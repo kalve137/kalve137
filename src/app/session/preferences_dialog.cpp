@@ -3,6 +3,7 @@
 
 #include "app/session/preferences_dialog.h"
 
+#include "app/feature/value_edit.h"
 #include "app/theme/theme.h"
 #include "app/view/grid_settings.h"
 
@@ -125,6 +126,7 @@ PreferencesDialog::PreferencesDialog(const Preferences& preferences, QWidget* pa
     auto* ok = new QPushButton(tr("OK"), buttons);
     ok->setObjectName("primaryButton");
     ok->setDefault(true);
+    ok->setFocusPolicy(Qt::TabFocus);
     buttons->addButton(ok, QDialogButtonBox::AcceptRole);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -141,6 +143,13 @@ PreferencesDialog::PreferencesDialog(const Preferences& preferences, QWidget* pa
 
     load(preferences);
     resize(theme::onScreen(*this, kDialogSize));
+}
+
+void PreferencesDialog::accept()
+{
+    if (commitFocusedValue(*this)) {
+        QDialog::accept();
+    }
 }
 
 Preferences PreferencesDialog::preferences() const
