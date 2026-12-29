@@ -28,6 +28,7 @@ add_executable(kalve137_tests
     core/expression_test.cpp
     core/feature_test.cpp
     core/history_test.cpp
+    core/name_designs.h
     core/naming_test.cpp
     core/pick_list_test.cpp
     core/parameter_grammar_test.cpp
@@ -37,6 +38,7 @@ add_executable(kalve137_tests
     core/sample_test.cpp
     core/shape_store_test.cpp
     core/snapshot_cache_test.cpp
+    core/stable_names_test.cpp
     core/sweep_test.cpp
     geometry/body_mesh_test.cpp
     geometry/box_selection_compare_test.cpp

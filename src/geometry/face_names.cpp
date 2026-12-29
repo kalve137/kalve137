@@ -66,22 +66,18 @@ std::string FaceNames::primary(const TopoDS_Shape& face) const
     return names == nullptr || names->empty() ? std::string() : names->front();
 }
 
-void FaceNames::merge(const FaceNames& other)
+bool FaceNames::holdsAnyOf(const std::vector<std::string>& names) const
 {
-    for (const auto& [face, names] : other.m_names) {
-        std::vector<std::string>& target = m_names[face];
-        for (const std::string& name : names) {
-            if (std::ranges::find(target, name) == target.end()) {
-                target.push_back(name);
-            }
-        }
-    }
+    return std::ranges::any_of(m_names, [&](const auto& entry) {
+        return std::ranges::find_first_of(entry.second, names) != entry.second.end();
+    });
 }
 
-void FaceNames::remap(const std::vector<TopoDS_Shape>& inputs, const BRepTools_History& history,
-                      const std::string& prefix)
+FaceNames FaceNames::followed(const std::vector<NamedShape>& inputs, const BRepTools_History& history,
+                              const std::string& prefix)
 {
-    Map moved;
+    FaceNames result;
+    Map& moved = result.m_names;
     const auto carry = [&](const TopoDS_Shape& from, const std::vector<std::string>& names) {
         if (history.IsRemoved(from)) {
             return;
@@ -93,52 +89,64 @@ void FaceNames::remap(const std::vector<TopoDS_Shape>& inputs, const BRepTools_H
             }
             return;
         }
-        for (const TopoDS_Shape& result : modified) {
+        for (const TopoDS_Shape& changed : modified) {
             for (const std::string& name : names) {
-                append(moved, result, name);
+                append(moved, changed, name);
             }
         }
     };
-    const auto generate = [&](const TopoDS_Shape& from, const std::string& source) {
+    const auto generate = [&](const TopoDS_Shape& from, const auto& sourceOf) {
+        const NCollection_List<TopoDS_Shape>& generated = history.Generated(from);
+        const std::string source = generated.IsEmpty() ? std::string() : sourceOf();
         if (source.empty()) {
             return;
         }
         std::string name = prefix;
         name.append("/from(").append(source).append(")");
-        for (const TopoDS_Shape& result : history.Generated(from)) {
-            if (result.ShapeType() == TopAbs_FACE) {
-                append(moved, result, name);
+        for (const TopoDS_Shape& made : generated) {
+            if (made.ShapeType() == TopAbs_FACE) {
+                append(moved, made, name);
             }
         }
     };
-    for (const TopoDS_Shape& input : inputs) {
-        if (input.IsNull()) {
-            continue;
-        }
+    for (const auto& [input, own] : inputs) {
         ShapeMap faces;
         TopExp::MapShapes(input, TopAbs_FACE, faces);
         for (int i = 1; i <= faces.Extent(); ++i) {
-            if (const std::vector<std::string>* names = find(faces(i))) {
+            if (const std::vector<std::string>* names = own->find(faces(i))) {
                 carry(faces(i), *names);
             }
-            generate(faces(i), primary(faces(i)));
+            generate(faces(i), [&] { return own->primary(faces(i)); });
         }
         AncestorMap edgeFaces;
         TopExp::MapShapesAndUniqueAncestors(input, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
         for (int i = 1; i <= edgeFaces.Extent(); ++i) {
-            generate(edgeFaces.FindKey(i), joined(namesAround(edgeFaces(i)), '|'));
+            generate(edgeFaces.FindKey(i), [&] { return joined(own->namesAround(edgeFaces(i)), '|'); });
         }
         AncestorMap vertexFaces;
         TopExp::MapShapesAndUniqueAncestors(input, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
         for (int i = 1; i <= vertexFaces.Extent(); ++i) {
-            std::vector<std::string> around;
-            for (const TopoDS_Shape& face : vertexFaces(i)) {
-                around.push_back(primary(face));
-            }
-            generate(vertexFaces.FindKey(i), joined(std::move(around), '&'));
+            generate(vertexFaces.FindKey(i), [&] {
+                std::vector<std::string> around;
+                for (const TopoDS_Shape& face : vertexFaces(i)) {
+                    around.push_back(own->primary(face));
+                }
+                return joined(std::move(around), '&');
+            });
         }
     }
-    m_names = std::move(moved);
+    return result;
+}
+
+FaceNames FaceNames::marked(const std::string& mark) const
+{
+    FaceNames result = *this;
+    for (auto& [face, names] : result.m_names) {
+        for (std::string& name : names) {
+            name += mark;
+        }
+    }
+    return result;
 }
 
 void FaceNames::prune(const TopoDS_Shape& shape)
@@ -155,14 +163,14 @@ void FaceNames::prune(const TopoDS_Shape& shape)
     m_names = std::move(kept);
 }
 
-void FaceNames::nameRest(const TopoDS_Shape& shape, const std::string& prefix)
+void FaceNames::nameRest(const TopoDS_Shape& shape, const std::string& prefix, Rest rest)
 {
     ShapeMap faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     int unnamed = 0;
     for (int i = 1; i <= faces.Extent(); ++i) {
         if (find(faces(i)) == nullptr) {
-            add(faces(i), prefix + "/new/" + std::to_string(unnamed++));
+            add(faces(i), prefix + (rest == Rest::Counted ? "/new/" + std::to_string(unnamed++) : "/new"));
         }
     }
 }

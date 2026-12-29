@@ -4,6 +4,7 @@
 #include "app/session/design_session.h"
 
 #include "app/session/paths.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
 
 #include "log/log.h"

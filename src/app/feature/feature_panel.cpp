@@ -11,6 +11,7 @@
 #include "app/view/view_projection.h"
 #include "core/naming.h"
 #include "core/parameter_table.h"
+#include "core/references.h"
 #include "core/serialization.h"
 
 #include "geometry/modeling.h"
@@ -661,6 +662,7 @@ void FeaturePanel::accept()
     if (!isActive() || !m_ok->isEnabled()) {
         return;
     }
+    core::acceptPlaces(*m_data, m_baseModel.bodies);
     core::FeatureData accepted = *m_data;
     std::map<std::string, std::string> expressions = m_expressions;
     const core::FeatureId editing = m_editing;

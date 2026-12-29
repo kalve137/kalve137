@@ -555,6 +555,30 @@ TEST_F(FeatureTest, OkWithoutAChangeIsNoEdit)
     EXPECT_FALSE(ui->window().windowTitle().contains('*')) << ui->window().windowTitle().toStdString();
 }
 
+TEST_F(FeatureTest, OkAcceptsAnEdgeFoundByItsPlaceOnly)
+{
+    core::FeatureId chamfer = 0;
+    ui->session().edit(QStringLiteral("Chamfer"), [&](core::Document& document) {
+        core::TopoRef edge(kTopFrontEdge);
+        edge.faces = {{"F2/p0/end"}, {"F2/p0/side/c99"}};
+        edge.kind = "line";
+        chamfer = document.add(core::ChamferFeature{{edge}, 2.0});
+    });
+    ui->settle();
+    const auto status = [&] { return ui->session().model().status.at(chamfer); };
+    EXPECT_EQ(status().health, core::FeatureHealth::Warning);
+    EXPECT_EQ(status().message, "1 of the selected edges was found by its place only, check it");
+
+    ui->doubleClick(ui->timelineChip(chamfer));
+    ui->save("found by place");
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_NEAR(volume(*ui), kBlockVolume - 2.0 * kBlockWidth, kTolerance);
+    expectHealthy();
+    ui->trigger("Undo");
+    EXPECT_EQ(status().health, core::FeatureHealth::Warning);
+}
+
 TEST_F(FeatureTest, PicksPutBackAreNoEdit)
 {
     core::Document older;

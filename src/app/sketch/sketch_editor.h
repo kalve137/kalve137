@@ -102,6 +102,7 @@ public:
     ~SketchEditor() override;
 
     void begin(core::FeatureId sketch);
+    void acceptPlaces();
     void end();
     bool isActive() const { return m_sketchId != 0; }
     core::FeatureId sketchId() const { return m_sketchId; }

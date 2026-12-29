@@ -8,7 +8,7 @@
 #include "app/session/design_session.h"
 #include "app/view/camera_commands.h"
 #include "app/view/scene.h"
-#include "core/naming.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 
@@ -210,6 +210,7 @@ void MainWindow::finishSketch()
 {
     if (m_sketchEditor->isActive()) {
         m_cameraCommands->restoreSavedView();
+        m_sketchEditor->acceptPlaces();
     }
     m_sketchEditor->end();
     updatePickMode();

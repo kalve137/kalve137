@@ -336,6 +336,30 @@ TEST(DesignSessionProfiles, AnOlderListGainsNumbersAtTheNextEdit)
     EXPECT_EQ(numbers(), (std::vector<int>{1, 2}));
 }
 
+TEST(DesignSessionReferences, AnOlderReferenceGainsNamesAtTheNextEdit)
+{
+    core::ShapeStore shapes;
+    core::Document older;
+    core::SketchFeature circle;
+    circle.sketch.addCircle(circle.sketch.addPoint({0, 0}), 5.0);
+    core::ExtrudeFeature pad;
+    pad.profiles = {older.add(std::move(circle)), {{{0, 0}}}};
+    older.add(std::move(pad));
+    const core::FeatureId pull = older.add(core::OffsetFaceFeature{{gp_Pnt(0, 0, 10)}, 2.0});
+    const std::string saved = core::toJson(older, shapes);
+    DesignSession session;
+    session.reset(std::move(older), {});
+    EXPECT_EQ(core::toJson(session.document(), shapes), saved) << "Opening alone writes the old form back";
+
+    session.edit(QStringLiteral("Pull"), [&](core::Document& document) {
+        std::get<core::OffsetFaceFeature>(document.find(pull)->data).distance = 3.0;
+    });
+    const core::TopoRef& ref = std::get<core::OffsetFaceFeature>(session.document().find(pull)->data).faces.at(0);
+    EXPECT_EQ(ref.faces, std::vector<core::FaceKey>{{"F2/p0/end"}});
+    session.undo();
+    EXPECT_EQ(core::toJson(session.document(), shapes), saved);
+}
+
 TEST(DesignSessionSketches, ASketchStaysAtItsLastPlaceWhenItsFaceGoes)
 {
     DesignSession session;

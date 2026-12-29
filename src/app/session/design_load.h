@@ -5,8 +5,8 @@
 
 #include "core/document.h"
 #include "core/history.h"
-#include "core/naming.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/shape_store.h"
 #include "core/snapshot_cache.h"
 

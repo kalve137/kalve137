@@ -6,6 +6,7 @@
 #include "core/project.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "core/undo_stack.h"
 #include "geometry/exchange.h"
@@ -1112,10 +1113,11 @@ TEST(Serialization, ProjectionsRoundTripWithTheirLinks)
     EXPECT_EQ(projections[0]["kind"], "edge");
     EXPECT_EQ(projections[0]["curve"], links[0].curve);
     EXPECT_FALSE(projections[0].contains("point"));
-    EXPECT_EQ(projections[0]["ref"]["names"].size(), 2U);
+    EXPECT_EQ(projections[0]["ref"]["faces"].size(), 2U);
+    EXPECT_EQ(projections[0]["ref"]["kind"], "line");
     EXPECT_EQ(projections[2]["kind"], "vertex");
     EXPECT_EQ(projections[2]["point"], links[2].point);
-    EXPECT_EQ(projections[2]["ref"]["names"].size(), 3U);
+    EXPECT_EQ(projections[2]["ref"]["faces"].size(), 3U);
     const auto projectedIn = [](const nlohmann::json& list) {
         return std::ranges::count_if(list, [](const nlohmann::json& j) { return j.value("projected", false); });
     };
@@ -1130,7 +1132,7 @@ TEST(Serialization, ProjectionsRoundTripWithTheirLinks)
         EXPECT_EQ(read[i].kind, links[i].kind);
         EXPECT_EQ(read[i].curve, links[i].curve);
         EXPECT_EQ(read[i].point, links[i].point);
-        EXPECT_EQ(read[i].ref.names, links[i].ref.names);
+        EXPECT_EQ(read[i].ref.faces, links[i].ref.faces);
         EXPECT_TRUE(read[i].ref.point.IsEqual(links[i].ref.point, 1e-12));
     }
     EXPECT_NEAR(totalVolume(recompute(loaded)), kBlockWithHoleVolume, 1e-3);
@@ -1178,7 +1180,17 @@ TEST(Serialization, RejectsDamagedProjections)
     rejects("no ref", [](nlohmann::json& p, nlohmann::json&) { p[0].erase("ref"); });
     rejects("ref without a point", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["point"] = nullptr; });
     rejects("bare point ref", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"] = p[0]["ref"]["point"]; });
-    rejects("ref without names", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("names"); });
+    rejects("ref without names", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("faces"); });
+    rejects("face without a name", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["faces"][1].clear(); });
+    rejects("no faces", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["faces"].clear(); });
+    rejects("ref without a kind", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("kind"); });
+    for (const auto& [of, apart] : {std::pair{1, 2.0}, std::pair{2, -1.0}}) {
+        rejects("twin out of range", [&](nlohmann::json& p, nlohmann::json&) {
+            p[0]["ref"]["twin"] = {{"of", of}, {"from_middle", {0, 0, 1}}, {"apart", apart}};
+        });
+    }
+    rejects("twin without the others",
+            [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}}; });
 
     nlohmann::json unknown = good;
     unknown["features"].back()["data"]["projections"][0]["kind"] = "face";

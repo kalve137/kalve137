@@ -14,10 +14,12 @@
 #include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Quaternion.hxx>
 
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,8 @@ struct Body {
     int part = 0;
     std::vector<std::string> path;
     geometry::FaceNames faceNames;
+    geometry::FaceNames oldNames;
+    gp_Quaternion turn;
 
     BodyKey key() const { return {id, part}; }
 };
@@ -65,6 +69,9 @@ struct Model {
     std::map<FeatureId, gp_Pnt> points;
     std::map<FeatureId, FeatureStatus> status;
     std::map<FeatureId, std::vector<int>> placeNumbers;
+    std::map<FeatureId, std::vector<std::optional<TopoRef>>> refsNow;
+    std::set<FeatureId> foundByPlace;
+    bool keepsOldNames = false;
     FeatureTool tool;
 
     const Body* body(BodyKey key) const;

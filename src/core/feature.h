@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,13 +37,27 @@ enum class OriginPlane { XY, XZ, YZ };
 gp_Ax3 originPlane(OriginPlane plane);
 std::string_view toString(OriginPlane plane);
 
+using FaceKey = std::vector<std::string>;
+
+struct Twin {
+    int of = 0;
+    gp_Vec fromMiddle;
+    gp_Vec fromMiddleInBody;
+    double apart = 0.0;
+};
+
 struct TopoRef {
     TopoRef() = default;
     TopoRef(const gp_Pnt& at) : point(at) {} // NOLINT(google-explicit-constructor) point-only refs match by geometry
     TopoRef(const gp_Pnt& at, std::vector<std::string> faceNames) : point(at), names(std::move(faceNames)) {}
 
+    bool isOlder() const { return faces.empty(); }
+
     gp_Pnt point;
     std::vector<std::string> names;
+    std::vector<FaceKey> faces;
+    std::string kind;
+    std::optional<Twin> twin;
 };
 
 enum class ProjectionKind { Edge, Vertex };
@@ -270,6 +285,9 @@ struct Overloaded : Ts... {
     using Ts::operator()...;
 };
 
+template <typename Source, typename Target>
+using LikeConst = std::conditional_t<std::is_const_v<Source>, const Target, Target>;
+
 template <typename Visit>
 void forEachPickList(FeatureData& data, Visit&& visit)
 {
@@ -292,6 +310,50 @@ void forEachPickList(FeatureData& data, Visit&& visit)
                    [](AxisFeature&) {},
                    [](PointFeature&) {},
                    [](AppearanceFeature&) {},
+               },
+               data);
+}
+
+enum class RefTo { Face, Edge, Vertex };
+
+template <typename Data, typename Visit>
+void forEachRef(Data& data, Visit&& visit)
+{
+    const auto visitAll = [&](auto& refs, RefTo to) {
+        for (auto& ref : refs) {
+            visit(ref, to);
+        }
+    };
+    const auto visitFace = [&](auto& ref) {
+        if (ref) {
+            visit(*ref, RefTo::Face);
+        }
+    };
+    std::visit(Overloaded{
+                   [&](LikeConst<Data, SketchFeature>& f) {
+                       visitFace(f.face);
+                       for (auto& link : f.projections) {
+                           visit(link.ref, link.kind == ProjectionKind::Vertex ? RefTo::Vertex : RefTo::Edge);
+                       }
+                   },
+                   [&](LikeConst<Data, ExtrudeFeature>& f) { visitFace(f.toFace); },
+                   [](LikeConst<Data, RevolveFeature>&) {},
+                   [&](LikeConst<Data, FilletFeature>& f) {
+                       for (auto& set : f.sets) {
+                           visitAll(set.edges, RefTo::Edge);
+                       }
+                   },
+                   [&](LikeConst<Data, ChamferFeature>& f) { visitAll(f.edges, RefTo::Edge); },
+                   [&](LikeConst<Data, ShellFeature>& f) { visitAll(f.faces, RefTo::Face); },
+                   [](LikeConst<Data, PatternFeature>&) {},
+                   [](LikeConst<Data, ImportFeature>&) {},
+                   [](LikeConst<Data, PlaneFeature>&) {},
+                   [&](LikeConst<Data, OffsetFaceFeature>& f) { visitAll(f.faces, RefTo::Face); },
+                   [&](LikeConst<Data, HoleFeature>& f) { visitAll(f.facePoints, RefTo::Face); },
+                   [](LikeConst<Data, MoveFeature>&) {},
+                   [](LikeConst<Data, AxisFeature>&) {},
+                   [](LikeConst<Data, PointFeature>&) {},
+                   [&](LikeConst<Data, AppearanceFeature>& f) { visitAll(f.faces, RefTo::Face); },
                },
                data);
 }

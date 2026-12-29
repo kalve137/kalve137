@@ -224,6 +224,45 @@ std::vector<gp_Pnt> faceSamples(const TopoDS_Face& face)
 
 } // namespace
 
+double distanceTo(const gp_Pnt& point, const TopoDS_Shape& shape)
+{
+    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(point);
+    BRepExtrema_DistShapeShape distance(probe, shape);
+    return distance.IsDone() ? distance.Value() : std::numeric_limits<double>::max();
+}
+
+std::string_view surfaceKind(const TopoDS_Face& face)
+{
+    switch (BRepAdaptor_Surface(face).GetType()) {
+    case GeomAbs_Plane:
+        return "plane";
+    case GeomAbs_Cylinder:
+        return "cylinder";
+    case GeomAbs_Cone:
+        return "cone";
+    case GeomAbs_Sphere:
+        return "sphere";
+    case GeomAbs_Torus:
+        return "torus";
+    default:
+        return "freeform";
+    }
+}
+
+std::string_view curveKind(const TopoDS_Edge& edge)
+{
+    switch (BRepAdaptor_Curve(edge).GetType()) {
+    case GeomAbs_Line:
+        return "line";
+    case GeomAbs_Circle:
+        return "circle";
+    case GeomAbs_Ellipse:
+        return "ellipse";
+    default:
+        return "freeform";
+    }
+}
+
 std::optional<gp_Dir> faceNormal(const TopoDS_Face& face, const gp_Pnt& around)
 {
     BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(around), face);

@@ -75,6 +75,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Sketch lines on grid plane no longer flicker against grid lines
 - Body edges and their selection highlight on grid plane no longer look dashed
 - Later features stay on their face or copy when profile or body is removed from Extrude, Revolve or Move
+- Features stay on face they were made on when earlier pick is removed or pattern changes
 - Cut from face sketch goes into body
 - Line tool angle box stays clear of line
 - Status bar hint returns after menu closes
