@@ -23,6 +23,8 @@ void archiveVersion(const std::filesystem::path& design, std::size_t keep = kKep
 
 std::vector<Version> versions(const std::filesystem::path& design);
 
+void keepForeignShapes(const std::filesystem::path& design);
+
 void pruneShapes(const std::filesystem::path& design);
 
 } // namespace kalve137::core
