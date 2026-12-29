@@ -195,6 +195,9 @@ bool showForBench(MainWindow& window, bool useViewport, QSize requested)
         return false;
     }
     sizeCanvas(window, requested);
+    if (useViewport && !waitFor([&] { return window.viewport()->idPasses() > 0; })) {
+        K137_WARN(App, "Bench view set up no picks at start, input_ms holds that setup");
+    }
     return true;
 }
 

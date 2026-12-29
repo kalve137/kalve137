@@ -255,6 +255,18 @@ TEST_F(ViewportTest, TheIdPassMatchesTheCpuIds)
     }
 }
 
+TEST_F(ViewportTest, TheFirstPickAfterAnEmptyStartFindsItsSetupDone)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    ASSERT_TRUE(QTest::qWaitFor([canvas] { return canvas->idPasses() > 0; })) << "start sets up no id pass";
+    const std::uint64_t passes = canvas->idPasses();
+    EXPECT_TRUE(canvas->readIds(QRect(0, 0, 1, 1)));
+    EXPECT_EQ(canvas->idPasses(), passes) << "first pick reads the id pass drawn at start";
+}
+
 TEST_F(ViewportTest, PicksOnDemandAndOnlyWhenStale)
 {
     render::Viewport* canvas = ui->viewport();

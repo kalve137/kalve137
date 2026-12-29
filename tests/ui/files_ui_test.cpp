@@ -887,6 +887,10 @@ TEST_F(FilesTest, ADesignGivenAtLaunchOpensAfterTheWindowHasDrawn)
         };
         if (render::Viewport* canvas = window.viewport()) {
             QObject::connect(canvas, &render::Viewport::ready, &window, [&, canvas] { recordFrame(*canvas); });
+            QObject::connect(
+                session, &app::DesignSession::changed, &window,
+                [canvas] { EXPECT_EQ(canvas->idPasses(), 0U) << "pick setup holds up a design given at launch"; },
+                Qt::SingleShotConnection);
         } else {
             viewer::OcctViewWidget* view = window.oldView();
             QObject::connect(view, &viewer::OcctViewWidget::rendered, &window, [&, view] {

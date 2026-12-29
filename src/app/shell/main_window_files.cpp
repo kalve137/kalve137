@@ -439,6 +439,7 @@ void MainWindow::openRequestedDesign()
 
 void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
 {
+    m_opensWhenShown = true;
     statusBar()->showMessage(tr("Opening %1...").arg(toQString(path.filename())));
     auto connections = std::make_shared<std::vector<QMetaObject::Connection>>();
     const auto open = [this, path, connections](bool drawn) {
@@ -464,6 +465,7 @@ void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
 
 void MainWindow::openDesignAt(const std::filesystem::path& path)
 {
+    m_opensWhenShown = false;
     const QString fileName = toQString(path.filename());
     Opening opening{.name = fileName,
                     .failureTitle = tr("Open Failed"),
