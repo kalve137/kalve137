@@ -25,6 +25,7 @@ class SketchEditor;
 bool waitFor(const std::function<bool()>& done);
 double elapsedMs(const QElapsedTimer& timer);
 double percentile(std::vector<double> values, double share);
+std::optional<double> drawFrame(MainWindow& window);
 void hideChrome(MainWindow& window);
 void sizeCanvas(MainWindow& window, QSize requested);
 std::optional<QSize> checkedRequest(const std::filesystem::path& design, const QString& size);

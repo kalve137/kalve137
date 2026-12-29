@@ -118,6 +118,16 @@ double percentile(std::vector<double> values, double share)
     return values[std::min(index, values.size() - 1)];
 }
 
+std::optional<double> drawFrame(MainWindow& window)
+{
+    if (render::Viewport* view = window.viewport()) {
+        return view->benchFrame();
+    }
+    viewer::OcctViewWidget* view = window.oldView();
+    view->repaint();
+    return view->lastFrameMs();
+}
+
 std::optional<QSize> checkedRequest(const std::filesystem::path& design, const QString& size)
 {
     const std::optional<QSize> requested = sizeNamed(size);
