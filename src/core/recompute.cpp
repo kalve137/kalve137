@@ -163,8 +163,8 @@ private:
             case ExtrudeExtent::OneSide:
                 break;
             case ExtrudeExtent::Symmetric:
-                to = normal * (std::abs(data.distance) * 0.5);
-                from = to * -1.0;
+                from = to * -0.5;
+                to *= 0.5;
                 break;
             case ExtrudeExtent::TwoSides: {
                 const double side = data.distance < 0.0 ? 1.0 : -1.0;
@@ -178,11 +178,10 @@ private:
             break;
         case ExtrudeEnd::All: {
             const auto [below, above] = spanAlong(state.plane, picked.faces);
-            if (data.extent == ExtrudeExtent::OneSide) {
-                to = normal * (data.distance < 0.0 ? below : above);
-            } else {
-                from = normal * below;
-                to = normal * above;
+            const bool flipped = data.distance < 0.0;
+            to = normal * (flipped ? below : above);
+            if (data.extent != ExtrudeExtent::OneSide) {
+                from = normal * (flipped ? above : below);
             }
             break;
         }
@@ -191,11 +190,7 @@ private:
             geometry::extrude(picked.faces, from, to, data.taperDegrees * std::numbers::pi / 180.0);
         std::vector<TopoDS_Shape> caps;
         std::ranges::transform(prisms, std::back_inserter(caps), &geometry::Swept::cap);
-        const FaceRoles roles = extrusionRoles(state, from, to);
-        const bool turnedAround =
-            data.end == ExtrudeEnd::Distance && data.extent == ExtrudeExtent::Symmetric && data.distance < 0.0;
-        const auto [tool, toolNames] =
-            joinSwept(feature.id, prisms, state, picked, roles, turnedAround ? extrusionRoles(state, to, from) : roles);
+        const auto [tool, toolNames] = joinSwept(feature.id, prisms, state, picked, extrusionRoles(state, from, to));
         m_model.tool = {.feature = feature.id, .shape = tool, .caps = std::move(caps)};
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
         if (m_notes.byPlace > 0) {
@@ -205,7 +200,7 @@ private:
 
     std::pair<TopoDS_Shape, ToolNames> joinSwept(FeatureId id, const std::vector<geometry::Swept>& solids,
                                                  const SketchState& state, const PickedProfiles& picked,
-                                                 const FaceRoles& roles, const FaceRoles& olderRoles) const
+                                                 const FaceRoles& roles) const
     {
         std::vector<TopoDS_Shape> shapes;
         std::vector<geometry::FaceNames> names;
@@ -220,7 +215,7 @@ private:
         auto [tool, now] = joinNamed(id, shapes, names);
         ToolNames toolNames{.now = std::move(now), .old = {}};
         if (m_model.keepsOldNames) {
-            toolNames.old = olderSweepNames(tool, namePrefix(id), state, picked, olderRoles);
+            toolNames.old = olderSweepNames(tool, namePrefix(id), state, picked, roles);
         }
         return {tool, std::move(toolNames)};
     }
@@ -298,9 +293,8 @@ private:
         const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
         const gp_Ax1 axis = resolveAxis(data.axis);
         const double angle = std::clamp(data.angleDegrees, 0.0, 360.0) * std::numbers::pi / 180.0;
-        const FaceRoles roles = revolutionRoles(state, axis);
-        const auto [tool, toolNames] =
-            joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), state, picked, roles, roles);
+        const auto [tool, toolNames] = joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), state,
+                                                 picked, revolutionRoles(state, axis));
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
     }
 
@@ -402,7 +396,7 @@ private:
         } else {
             ShapeAncestors shapes(m_model.bodies);
             for (const TopoRef& ref : data.facePoints) {
-                const std::optional<FaceHit> hit = faceOf(shapes, ref);
+                const std::optional<FaceHit> hit = faceOf(shapes, ref, Take::Drilled);
                 const std::optional<gp_Ax1> axis = hit ? holeAxis(hit->face, ref.point) : std::nullopt;
                 if (const auto now = m_notes.now.find(&ref); now != m_notes.now.end()) {
                     now->second.point = ref.point;
@@ -915,10 +909,10 @@ private:
         }
     }
 
-    std::optional<FaceHit> faceOf(ShapeAncestors& shapes, const TopoRef& ref)
+    std::optional<FaceHit> faceOf(ShapeAncestors& shapes, const TopoRef& ref, Take take = Take::One)
     {
         TopoRef now;
-        const std::optional<FaceHit> hit = resolveFace(shapes, ref, m_lookup, &now);
+        const std::optional<FaceHit> hit = resolveFace(shapes, ref, m_lookup, &now, take);
         if (hit) {
             m_notes.add(ref, std::move(now), hit->placeOnly);
         }
@@ -977,7 +971,7 @@ bool buildOne(Builder& builder, Model& model, const Feature& feature)
 
 } // namespace
 
-const Body* Model::body(BodyKey key) const
+const Body* Model::body(BodyKey key) const&
 {
     auto it = std::ranges::find(bodies, key, &Body::key);
     return it == bodies.end() ? nullptr : &*it;

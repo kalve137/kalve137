@@ -85,7 +85,8 @@ struct Model {
     bool keepsOldNames = false;
     FeatureTool tool;
 
-    const Body* body(BodyKey key) const;
+    const Body* body(BodyKey key) const&;
+    const Body* body(BodyKey key) const&& = delete;
     std::vector<TopoDS_Shape> shapes() const;
     std::vector<geometry::StepPart> stepParts() const;
 };

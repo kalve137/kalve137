@@ -44,6 +44,7 @@ struct Twin {
     gp_Vec fromMiddle;
     gp_Vec fromMiddleInBody;
     double apart = 0.0;
+    bool merged = false;
 };
 
 struct TopoRef {

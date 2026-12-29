@@ -591,6 +591,40 @@ TEST_F(OperationFeatureTest, ASymmetricExtrudeHasNoFlip)
     EXPECT_EQ(extrudeData().operation, core::Operation::Join);
 }
 
+TEST_F(OperationFeatureTest, ASymmetricExtrudeKeepsTheDirectionItHad)
+{
+    ui->trigger("Extrude");
+    ui->choose("Operation", "New Body");
+    ui->fill("Distance", "10");
+    const core::FeatureId pad = ui->document().features().back().id;
+    const auto edit = [&](const char* extent, bool flips) {
+        ui->doubleClick(ui->timelineChip(pad));
+        if (flips) {
+            ui->choose("Extent", "One side");
+            ui->pressButton("Flip");
+        }
+        ui->choose("Extent", extent);
+        ui->settle(kPreviewWaitMs);
+        ui->pressButton("OK");
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    };
+    edit("Symmetric", true);
+    EXPECT_EQ(extrudeData().extent, core::ExtrudeExtent::Symmetric);
+    EXPECT_EQ(extrudeData().distance, 10.0) << "Flip on the way to Symmetric turns nothing around";
+    edit("One side", true);
+    EXPECT_EQ(extrudeData().distance, -10.0);
+    edit("Symmetric", false);
+    EXPECT_EQ(extrudeData().distance, -10.0);
+    edit("One side", false);
+    EXPECT_EQ(extrudeData().distance, -10.0) << "Back to the side it went to";
+    ui->doubleClick(ui->timelineChip(pad));
+    ui->choose("End", "All");
+    const QAbstractButton* flip = ui->button("Flip");
+    ASSERT_NE(flip, nullptr);
+    ui->choose("Extent", "Two sides");
+    EXPECT_FALSE(flip->isVisible()) << "All goes to both ends either way";
+}
+
 TEST_F(OperationFeatureTest, AnArrowThroughTheFaceCuts)
 {
     ui->session().setBodyVisible(ui->session().model().bodies[1].key(), false);

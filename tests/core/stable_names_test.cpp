@@ -3,6 +3,7 @@
 
 #include "core/document.h"
 #include "core/naming.h"
+#include "core/parameter_table.h"
 #include "core/recompute.h"
 #include "core/references.h"
 #include "core/serialization.h"
@@ -27,6 +28,7 @@
 #include <functional>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -116,6 +118,14 @@ FeatureId addPattern(Document& doc, BodyKey body, PatternKind kind, AxisKind axi
     pattern.spacing = spacing;
     pattern.angleDegrees = 360.0;
     return doc.add(pattern);
+}
+
+FeatureId addThroughSlot(Document& doc, double from)
+{
+    const FeatureId sketch = addRectangle(doc, from, -5, from + 4.0, 35);
+    const FeatureId slot = addExtrude(doc, sketch, {from + 2.0, 15}, 3.0, Operation::Cut);
+    dataOf<ExtrudeFeature>(doc, slot).end = ExtrudeEnd::All;
+    return slot;
 }
 
 void insertBefore(Document& doc, FeatureId later, const std::function<void()>& add)
@@ -540,6 +550,120 @@ TEST(Naming, AHalfOnAPlaneThatTurnsAroundIsToldAsUnclear)
     }
 }
 
+TEST(Naming, APickedHalfStaysAHalfWhenItsSlotIsSwitchedOffAndOn)
+{
+    for (const bool moves : {false, true}) {
+        SCOPED_TRACE(moves);
+        Block b = block();
+        const FeatureId sketch = addRectangle(b.doc, 28, -5, 32, 35);
+        const FeatureId slot = addExtrude(b.doc, sketch, {30, 15}, 3.0, Operation::Cut);
+        const auto turn = [&](bool on) {
+            if (!moves) {
+                b.doc.find(slot)->suppressed = !on;
+                return;
+            }
+            const double from = on ? 28.0 : 128.0;
+            sketch::Sketch drawn;
+            addSides(drawn, from, -5, from + 4.0, 35);
+            dataOf<SketchFeature>(b.doc, sketch).sketch = drawn;
+        };
+        const Model split = recompute(b.doc);
+        const TopoRef left = faceAt(split, gp_Pnt(10, 15, 0));
+        const TopoRef right = faceAt(split, gp_Pnt(50, 15, 0));
+        const geometry::Color red{1.0, 0.0, 0.0};
+        const geometry::Color blue{0.0, 0.0, 1.0};
+        b.doc.add(AppearanceFeature{{}, {left}, red});
+        b.doc.add(AppearanceFeature{{}, {right}, blue});
+        b.doc.add(FilletFeature{
+            {FilletSet{{edgeAt(split, gp_Pnt(14, 30, 0))}, 2.0}, FilletSet{{edgeAt(split, gp_Pnt(46, 30, 0))}, 1.0}}});
+        const FeatureId pull = b.doc.add(OffsetFaceFeature{{left}, 2.0});
+        const auto rebuild = [&] {
+            const Model model = recompute(b.doc);
+            EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Ok) << model.status.at(pull).message;
+            settle(b.doc, model);
+            ShapeStore shapes;
+            b.doc = fromJson(toJson(b.doc, shapes), shapes);
+            return model;
+        };
+        const double volume = totalVolume(rebuild());
+        turn(false);
+        rebuild();
+        resize(b, {.width = 80.0});
+        rebuild();
+        resize(b, {});
+        rebuild();
+        turn(true);
+        const Model model = rebuild();
+        EXPECT_NEAR(totalVolume(model), volume, kTolerance);
+        const Body& body = model.bodies.at(0);
+        for (const auto& [at, color] : {std::pair{gp_Pnt(10, 15, -2), red}, std::pair{gp_Pnt(50, 15, 0), blue}}) {
+            const auto half = geometry::findFace(body.shape, at, 1e-6);
+            ASSERT_TRUE(half.has_value()) << at.X();
+            EXPECT_TRUE(body.faceColors.find(*half) == std::optional(color)) << at.X();
+        }
+    }
+}
+
+TEST(Naming, APieceIsFoundAgainWhenItsSlotsReturnOneByOne)
+{
+    Block b = block();
+    const std::vector<FeatureId> slots{addThroughSlot(b.doc, 5.0), addThroughSlot(b.doc, 40.0)};
+    const auto turn = [&](std::size_t slot, bool on) { b.doc.find(slots.at(slot))->suppressed = !on; };
+    const Model split = recompute(b.doc);
+    std::optional<TopoRef> piece;
+    for (const Body& body : split.bodies) {
+        if (const auto face = geometry::findFace(body.shape, gp_Pnt(2, 15, 10), 1e-6)) {
+            piece = faceRef(body, *face, gp_Pnt(2, 15, 10));
+        }
+    }
+    ASSERT_TRUE(piece && piece->twin);
+    const FeatureId color = b.doc.add(AppearanceFeature{{}, {*piece}, geometry::Color{1.0, 0.0, 0.0}});
+    const auto expectColored = [&](double height, double x, bool colored) {
+        const Model model = recompute(b.doc);
+        EXPECT_EQ(model.status.at(color).health, FeatureHealth::Ok) << model.status.at(color).message;
+        const Body& body = model.bodies.at(0);
+        const auto face = geometry::findFace(body.shape, gp_Pnt(x, 15, height), 1e-6);
+        ASSERT_TRUE(face.has_value());
+        EXPECT_EQ(body.faceColors.find(*face).has_value(), colored) << x;
+        settle(b.doc, model);
+    };
+    turn(0, false);
+    turn(1, false);
+    expectColored(10.0, 50.0, true);
+    resize(b, {.height = 12.0});
+    expectColored(12.0, 50.0, true);
+    turn(0, true);
+    expectColored(12.0, 2.0, true);
+    expectColored(12.0, 20.0, false);
+    turn(1, true);
+    expectColored(12.0, 2.0, true);
+    expectColored(12.0, 20.0, false);
+    expectColored(12.0, 50.0, false);
+}
+
+TEST(Naming, AHalfWhoseSlotReturnsWiderIsToldAsUnclear)
+{
+    Block b = block();
+    const FeatureId sketch = addRectangle(b.doc, 28, -5, 32, 35);
+    const FeatureId slot = addExtrude(b.doc, sketch, {30, 15}, 3.0, Operation::Cut);
+    const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(10, 15, 0))}, 2.0});
+    settle(b.doc, recompute(b.doc));
+    b.doc.find(slot)->suppressed = true;
+    expectOk(b.doc, pull);
+    settle(b.doc, recompute(b.doc));
+    sketch::Sketch wide;
+    addSides(wide, -5, -5, 32, 35);
+    dataOf<SketchFeature>(b.doc, sketch).sketch = wide;
+    b.doc.find(slot)->suppressed = false;
+    expectWarning(b.doc, pull, kFaceByPlace);
+    settle(b.doc, recompute(b.doc));
+    sketch::Sketch narrow;
+    addSides(narrow, 28, -5, 32, 35);
+    dataOf<SketchFeature>(b.doc, sketch).sketch = narrow;
+    expectOk(b.doc, pull);
+    EXPECT_TRUE(geometry::findFace(recompute(b.doc).bodies.at(0).shape, gp_Pnt(10, 15, -2), 1e-6));
+}
+
 TEST(Naming, APickedHalfIsLostWhenAGrooveCoversIt)
 {
     Block b = block();
@@ -655,39 +779,59 @@ TEST(Naming, ASketchOnASplitFaceKeepsThePieceUnderItsPoint)
     }
 }
 
-TEST(Naming, FlipOnASymmetricExtrudeKeepsTheCaps)
+TEST(Naming, CapsStayWhenAnExtrudeTurnsSymmetricAndBack)
 {
-    Document doc;
-    const FeatureId pad = addSlab(doc, 0, 20, 10.0);
-    dataOf<ExtrudeFeature>(doc, pad).extent = ExtrudeExtent::Symmetric;
-    const FeatureId pull = doc.add(OffsetFaceFeature{{faceAt(recompute(doc), gp_Pnt(10, 5, 5))}, 2.0});
-    for (const double distance : {10.0, -10.0}) {
-        SCOPED_TRACE(distance);
-        dataOf<ExtrudeFeature>(doc, pad).distance = distance;
-        expectOk(doc, pull);
-        const TopoDS_Shape shape = recompute(doc).bodies.at(0).shape;
-        EXPECT_TRUE(geometry::findFace(shape, gp_Pnt(10, 5, 7), 1e-6));
-        EXPECT_FALSE(geometry::findFace(shape, gp_Pnt(10, 5, -7), 1e-6));
+    for (const auto& [distance, extent, end] : {
+             std::tuple{10.0, ExtrudeExtent::OneSide, ExtrudeEnd::Distance},
+             std::tuple{-10.0, ExtrudeExtent::OneSide, ExtrudeEnd::Distance},
+             std::tuple{10.0, ExtrudeExtent::TwoSides, ExtrudeEnd::Distance},
+             std::tuple{-10.0, ExtrudeExtent::TwoSides, ExtrudeEnd::Distance},
+             std::tuple{10.0, ExtrudeExtent::OneSide, ExtrudeEnd::All},
+             std::tuple{-10.0, ExtrudeExtent::OneSide, ExtrudeEnd::All},
+         }) {
+        SCOPED_TRACE(testing::Message() << distance << " " << toString(extent) << " " << toString(end));
+        Document doc;
+        const FeatureId pad = addSlab(doc, 0, 20, distance);
+        dataOf<ExtrudeFeature>(doc, pad).extent = extent;
+        dataOf<ExtrudeFeature>(doc, pad).end = end;
+        const auto topOf = [](const Model& model) {
+            double top = -1e9;
+            for (TopExp_Explorer it(model.bodies.at(0).shape, TopAbs_VERTEX); it.More(); it.Next()) {
+                top = std::max(top, BRep_Tool::Pnt(TopoDS::Vertex(it.Current())).Z());
+            }
+            return top;
+        };
+        const Model base = recompute(doc);
+        const FeatureId pull = doc.add(OffsetFaceFeature{{faceAt(base, gp_Pnt(10, 5, topOf(base)))}, 2.0});
+        const auto expectTopPulled = [&] {
+            Document before = doc;
+            before.setMarker(static_cast<std::size_t>(before.indexOf(pull)));
+            const Model model = recompute(doc);
+            EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Ok) << model.status.at(pull).message;
+            EXPECT_NEAR(topOf(model), topOf(recompute(before)) + 2.0, kTolerance);
+            settle(doc, model);
+        };
+        expectTopPulled();
+        dataOf<ExtrudeFeature>(doc, pad).extent = ExtrudeExtent::Symmetric;
+        expectTopPulled();
+        ASSERT_FALSE(setFieldExpression(doc, {.feature = pad, .key = "distance"}, "6 * 2"));
+        expectTopPulled();
+        dataOf<ExtrudeFeature>(doc, pad).extent = extent;
+        expectTopPulled();
     }
 }
 
-TEST(Naming, AnOlderPickOnAFlippedSymmetricExtrudeStaysOnItsCap)
+TEST(Naming, APocketKeepsItsFloorWhenItTurnsSymmetric)
 {
-    for (const auto& [name, side] : {std::pair{"/start/p0", 1.0}, std::pair{"/end/p0", -1.0}}) {
-        SCOPED_TRACE(name);
-        Document doc;
-        const FeatureId pad = addSlab(doc, 0, 20, -10.0);
-        dataOf<ExtrudeFeature>(doc, pad).extent = ExtrudeExtent::Symmetric;
-        const TopoRef older(gp_Pnt(10, 5, 5.0 * side), {namePrefix(pad) + name});
-        const FeatureId pull = doc.add(OffsetFaceFeature{{older}, 2.0});
-        const gp_Pnt pulled(10, 5, 7.0 * side);
-        EXPECT_TRUE(geometry::findFace(recompute(doc).bodies.at(0).shape, pulled, 1e-6));
-        settle(doc, recompute(doc));
-        EXPECT_FALSE(dataOf<OffsetFaceFeature>(doc, pull).faces.at(0).isOlder());
-        dataOf<ExtrudeFeature>(doc, pad).distance = 10.0;
-        expectOk(doc, pull);
-        EXPECT_TRUE(geometry::findFace(recompute(doc).bodies.at(0).shape, pulled, 1e-6));
-    }
+    Block b = block();
+    const FeatureId across = addRectangle(b.doc, 20, 10, 30, 20);
+    dataOf<SketchFeature>(b.doc, across).plane = gp_Ax3(gp_Pnt(0, 0, 10), gp::DZ(), gp::DX());
+    const FeatureId pocket = addExtrude(b.doc, across, {25, 15}, -6.0, Operation::Cut);
+    const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(25, 15, 4))}, 1.0});
+    expectOk(b.doc, pull);
+    dataOf<ExtrudeFeature>(b.doc, pocket).extent = ExtrudeExtent::Symmetric;
+    expectOk(b.doc, pull);
+    EXPECT_NEAR(totalVolume(recompute(b.doc)), box({}) - 10.0 * 10.0 * 2.0, kTolerance);
 }
 
 TEST(Naming, AChamferOnAHoleStaysWhenItsBodyIsJoined)
@@ -699,12 +843,14 @@ TEST(Naming, AChamferOnAHoleStaysWhenItsBodyIsJoined)
     hole.diameter = 4.0;
     hole.throughAll = true;
     const auto onSecond = [&](const gp_Pnt& point) {
-        const Body& body = *recompute(doc).body({second, 0});
+        const Model model = recompute(doc);
+        const Body body = *model.body({second, 0});
         return faceRef(body, *geometry::findFace(body.shape, point, 1e-6), point);
     };
     hole.facePoints.add(onSecond(gp_Pnt(30, 5, 8)));
     const FeatureId drilled = doc.add(std::move(hole));
-    const Body body = *recompute(doc).body({second, 0});
+    const Model holed = recompute(doc);
+    const Body body = *holed.body({second, 0});
     const auto rim = geometry::findEdge(body.shape, gp_Pnt(32, 5, 8), 1e-6);
     ASSERT_TRUE(rim.has_value());
     const FeatureId chamfer = doc.add(ChamferFeature{{edgeRef(body, *rim, geometry::edgeMidpoint(*rim))}, 0.5});
@@ -731,18 +877,38 @@ TEST(Naming, AChamferOnAHoleStaysWhenItsBodyIsJoined)
 
 TEST(Naming, AWallOfOneBodyNeverStandsForTheWallOfAnother)
 {
-    Document doc;
-    addSlab(doc, 0, 20, 10.0);
-    addSlab(doc, 40, 60, 10.0);
-    const FeatureId cut = addExtrude(doc, addRectangle(doc, -5, 4, 65, 6), {30, 5}, 5.0, Operation::Cut);
-    addExtrude(doc, addRectangle(doc, 10, 7, 50, 9), {30, 8}, 5.0, Operation::Join);
-    const Model model = recompute(doc);
-    ASSERT_EQ(model.bodies.size(), 1U);
-    const FeatureId pull = doc.add(OffsetFaceFeature{{faceAt(model, gp_Pnt(50, 4, 2))}, -1.0});
-    expectOk(doc, pull);
-    insertBefore(doc, cut,
-                 [&] { dataOf<ExtrudeFeature>(doc, cut).profiles = {addRectangle(doc, -5, 4, 25, 6), {{{10, 5}}}}; });
-    expectFailed(doc, pull, kFacesGone);
+    for (const bool joinedBeforeCut : {false, true}) {
+        SCOPED_TRACE(joinedBeforeCut);
+        Document doc;
+        addSlab(doc, 0, 20, 10.0);
+        addSlab(doc, 40, 60, 10.0);
+        const FeatureId groove = addRectangle(doc, -5, 4, 65, 6);
+        const FeatureId cut = addExtrude(doc, groove, {30, 5}, 5.0, Operation::Cut);
+        const gp_Pnt point(50, 4, 2);
+        const Model apart = recompute(doc);
+        const Body& second = apart.bodies.at(1);
+        const auto wall = geometry::findFace(second.shape, point, 1e-6);
+        ASSERT_TRUE(wall.has_value());
+        const TopoRef picked = faceRef(second, *wall, point);
+        const auto addBridge = [&] { addExtrude(doc, addRectangle(doc, 10, 7, 50, 9), {30, 8}, 5.0, Operation::Join); };
+        if (!joinedBeforeCut) {
+            addBridge();
+        }
+        const FeatureId pull = doc.add(OffsetFaceFeature{{picked}, -1.0});
+        expectOk(doc, pull);
+        settle(doc, recompute(doc));
+        sketch::Sketch shorter;
+        addSides(shorter, -5, 4, 25, 6);
+        dataOf<SketchFeature>(doc, groove).sketch = shorter;
+        dataOf<ExtrudeFeature>(doc, cut).profiles.seeds.begin()->point = {10, 5};
+        expectFailed(doc, pull, kFacesGone);
+        settle(doc, recompute(doc));
+        if (joinedBeforeCut) {
+            insertBefore(doc, groove, addBridge);
+        }
+        ASSERT_EQ(recompute(doc).bodies.size(), 1U);
+        expectFailed(doc, pull, kFacesGone);
+    }
 }
 
 TEST(Naming, TwoFacesPulledInwardKeepTheirNames)
@@ -762,6 +928,37 @@ TEST(Naming, TwoFacesPulledInwardKeepTheirNames)
     dataOf<OffsetFaceFeature>(b.doc, pull).faces.pop_back();
     expectOk(b.doc, later);
     EXPECT_NEAR(totalVolume(recompute(b.doc)), box({.height = 9.0}), kTolerance);
+}
+
+TEST(Naming, AHoleStaysWhenTheHeightChangesBeforeASlot)
+{
+    for (const bool onHalf : {false, true}) {
+        SCOPED_TRACE(onHalf);
+        Block b = block();
+        if (onHalf) {
+            addThroughSlot(b.doc, 28.0);
+        }
+        HoleFeature drill;
+        drill.throughAll = true;
+        drill.facePoints.add(faceAt(recompute(b.doc), gp_Pnt(10, 15, 10)));
+        const FeatureId hole = b.doc.add(std::move(drill));
+        const auto expectDrilled = [&](double height, int slots) {
+            const Model model = recompute(b.doc);
+            EXPECT_EQ(model.status.at(hole).health, FeatureHealth::Ok) << model.status.at(hole).message;
+            const double area = (60.0 - 4.0 * slots) * kDepth - kPi * 2.5 * 2.5;
+            EXPECT_NEAR(totalVolume(model), area * height, kTolerance);
+            EXPECT_TRUE(geometry::findFace(model.bodies.at(0).shape, gp_Pnt(12.5, 15, 5), 1e-6));
+            settle(b.doc, model);
+        };
+        const int first = onHalf ? 1 : 0;
+        expectDrilled(10.0, first);
+        resize(b, {.height = 12.0});
+        expectDrilled(12.0, first);
+        insertBefore(b.doc, hole, [&] { addThroughSlot(b.doc, 45.0); });
+        expectDrilled(12.0, first + 1);
+        resize(b, {.height = 8.0});
+        expectDrilled(8.0, first + 1);
+    }
 }
 
 TEST(Naming, EveryHoleSideHasItsPart)
