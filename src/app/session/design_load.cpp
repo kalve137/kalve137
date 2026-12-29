@@ -68,6 +68,7 @@ std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, Load
 {
     auto design = std::make_unique<LoadedDesign>();
     design->path = path;
+    design->onDisk = core::stampOf(path);
     design->shapes.setFolder(core::shapeFolder(path));
     design->document = core::loadDesign(path, design->shapes);
     progress.check();

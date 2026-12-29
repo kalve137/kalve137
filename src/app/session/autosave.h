@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/document.h"
+#include "core/history.h"
 #include "core/shape_store.h"
 
 #include <QDateTime>
@@ -26,6 +27,7 @@ class DesignSession;
 struct Recovery {
     core::Document document;
     std::filesystem::path source;
+    std::optional<core::FileStamp> onDisk;
     QString name;
     QDateTime savedAt;
     std::unique_ptr<QLockFile> lock;
@@ -38,7 +40,7 @@ struct UnreadableRecovery {
 };
 
 struct FoundRecoveries {
-    std::optional<Recovery> newest;
+    std::vector<Recovery> newestFirst;
     std::vector<UnreadableRecovery> unreadable;
 };
 
@@ -50,14 +52,20 @@ public:
     ~Autosave() override;
 
     void discard();
+    void writeNow();
     void takeOver(Recovery& recovery);
     std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
     static FoundRecoveries findRecoveries();
     static void remove(const Recovery& recovery);
 
+signals:
+    void failed();
+
 private:
+    void claimFile();
     void write();
+    void onWritten(bool complete);
     void waitForWrite();
 
     DesignSession& m_session;
@@ -66,6 +74,7 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     core::ShapeStore m_shapes;
     std::shared_future<void> m_writing;
+    bool m_failing = false;
 };
 
 } // namespace kalve137::app

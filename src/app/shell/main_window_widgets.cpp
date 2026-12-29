@@ -799,6 +799,7 @@ void MainWindow::fitMinimumToScreen()
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (maybeSave()) {
+        m_waitingRecoveries.clear();
         cancelOpening();
         m_autosave->discard();
         if (!isMinimized()) {

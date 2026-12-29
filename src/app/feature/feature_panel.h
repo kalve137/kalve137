@@ -64,6 +64,7 @@ public:
 
     bool isActive() const { return m_data.has_value(); }
     QString title() const;
+    QString unsavedTool();
     void refreshPreview();
     void accept();
     void cancel();
@@ -151,6 +152,7 @@ private:
     void preselectProfile(core::ProfileRef& ref) const;
     core::AxisRef defaultAxis(const core::ProfileRef& ref) const;
     core::Document candidate() const;
+    bool changesNothing() const;
     QString selectionText() const;
     QString summaryOf(const Resolved& resolved) const;
 

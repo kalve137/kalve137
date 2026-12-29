@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/document.h"
+#include "core/history.h"
 #include "core/naming.h"
 #include "core/recompute.h"
 #include "core/shape_store.h"
@@ -15,6 +16,7 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 
 namespace kalve137::app {
 
@@ -38,6 +40,7 @@ private:
 
 struct LoadedDesign {
     std::filesystem::path path;
+    std::optional<core::FileStamp> onDisk;
     core::Document document;
     core::ShapeStore shapes;
     core::Model model;

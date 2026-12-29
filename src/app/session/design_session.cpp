@@ -125,6 +125,7 @@ void DesignSession::reset(core::Document document, std::filesystem::path path)
 {
     m_document = std::move(document);
     m_path = std::move(path);
+    m_onDisk = core::stampOf(m_path);
     K137_INFO(App, "Design reset to {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
     m_undo.clear();
@@ -140,6 +141,7 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
 {
     m_document = std::move(design.document);
     m_path = std::move(design.path);
+    m_onDisk = design.onDisk;
     K137_INFO(App, "Design replaced by {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
     m_undo.clear();
@@ -160,9 +162,16 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
 void DesignSession::markSaved(std::filesystem::path path)
 {
     m_path = std::move(path);
+    m_onDisk = core::stampOf(m_path);
     m_undo.markSaved();
     m_visibilityUnsaved = false;
     emit fileStateChanged();
+}
+
+bool DesignSession::isChangedOutside() const
+{
+    const std::optional<core::FileStamp> now = core::stampOf(m_path);
+    return now && now != m_onDisk;
 }
 
 QString DesignSession::displayName() const

@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace kalve137::core {
 
@@ -44,6 +45,8 @@ private:
     std::map<std::string, std::string> m_memory;
     std::size_t m_writes = 0;
 };
+
+std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep);
 
 void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep);
 

@@ -233,6 +233,27 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
 }
 
+TEST_F(ShapeStoreTest, PruningKeepsShapesOfOtherDesignsInTheFolder)
+{
+    ShapeStore shapes(shapeFolder(m_design));
+    const std::filesystem::path copy = m_folder / "assembly-LAPTOP.K137";
+    saveDesign(importOf(2), copy, shapes);
+    saveDesign(importOf(1), m_design, shapes);
+    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
+    writeFileAtomically(orphan, "unused");
+    const std::filesystem::path unreadable = m_folder / "newer.k137";
+    writeFileAtomically(unreadable, "not a design");
+
+    pruneShapes(m_design);
+    EXPECT_TRUE(std::filesystem::exists(orphan)) << "A design that can't be read may use any shape";
+
+    std::filesystem::remove(unreadable);
+    pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(orphan));
+    ShapeStore reopened(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(copy, reopened))), 2000.0, 1e-6);
+}
+
 TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
 {
     const std::filesystem::path name = u8"d\u0117\u017e\u0117-\u90e8\u54c1";
