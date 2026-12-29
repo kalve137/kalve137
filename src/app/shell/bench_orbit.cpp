@@ -12,6 +12,7 @@
 #include "app/view/camera_commands.h"
 #include "app/view/pick.h"
 #include "app/view/scene.h"
+#include "app/view/view_projection.h"
 #include "app/view/viewport_picker.h"
 #include "camera/camera.h"
 #include "camera/math.h"
@@ -42,6 +43,7 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPointF>
+#include <QPolygonF>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSize>
@@ -56,6 +58,7 @@
 #include <gp_Vec.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -80,6 +83,9 @@ constexpr int kOrbitTimeoutMs = 120000;
 constexpr double kPercentile = 0.95;
 constexpr double kBytesPerMegabyte = 1024.0 * 1024.0;
 constexpr double kFirstPressStep = 20.0;
+constexpr std::array kHoverSpots{QPointF(0.5, 0.5), QPointF(0.4, 0.5), QPointF(0.6, 0.5),
+                                 QPointF(0.5, 0.4), QPointF(0.5, 0.6), QPointF(0.3, 0.3),
+                                 QPointF(0.7, 0.3), QPointF(0.3, 0.7), QPointF(0.7, 0.7)};
 constexpr double kCubeClickZoom = 4.0;
 
 struct ColdBuild {
@@ -172,6 +178,80 @@ std::pair<Qt::MouseButton, Qt::KeyboardModifiers> orbitGesture(camera::Navigatio
         }
     }
     return {Qt::MiddleButton, Qt::NoModifier};
+}
+
+bool drawFirstFrame(MainWindow& window)
+{
+    if (window.viewport() != nullptr) {
+        return drawFrame(window).has_value();
+    }
+    window.oldView()->setFrameTiming(true);
+    const bool drawn = drawFrame(window).has_value();
+    window.oldView()->setFrameTiming(false);
+    return drawn;
+}
+
+std::optional<QPointF> spotOverBody(const DesignSession& session, const ViewProjection& projection)
+{
+    std::vector<QPointF> spots;
+    spots.reserve(kHoverSpots.size());
+    for (const QPointF& share : kHoverSpots) {
+        spots.emplace_back(projection.canvas()->width() * share.x(), projection.canvas()->height() * share.y());
+    }
+    std::size_t covered = spots.size();
+    for (const core::Body& body : session.model().bodies) {
+        if (covered == 0) {
+            break;
+        }
+        if (!session.isBodyVisible(body.key())) {
+            continue;
+        }
+        const snapshot::Mesh mesh = geometry::meshBody(body.shape);
+        std::vector<QPointF> screen;
+        screen.reserve(mesh.vertices.size());
+        for (const snapshot::Point& vertex : mesh.vertices) {
+            screen.push_back(projection.toScreen(gp_Pnt(vertex[0], vertex[1], vertex[2])));
+        }
+        for (const snapshot::Triangle& triangle : mesh.triangles) {
+            const QPolygonF shown{screen[triangle[0]], screen[triangle[1]], screen[triangle[2]]};
+            const auto hit =
+                std::find_if(spots.begin(), spots.begin() + static_cast<std::ptrdiff_t>(covered),
+                             [&](const QPointF& spot) { return shown.containsPoint(spot, Qt::OddEvenFill); });
+            covered = static_cast<std::size_t>(hit - spots.begin());
+        }
+    }
+    return covered < spots.size() ? std::optional(spots[covered]) : std::nullopt;
+}
+
+std::optional<double> firstHover(MainWindow& window, const DesignSession& session)
+{
+    const auto* projection = window.findChild<ViewProjection*>();
+    const std::optional<QPointF> spot = projection != nullptr ? spotOverBody(session, *projection) : std::nullopt;
+    if (!spot) {
+        K137_WARN(App, "Bench found no body under its hover spots, input_ms is left out");
+        return std::nullopt;
+    }
+    QWidget& canvas = *projection->canvas();
+    const bool picksOnMove = window.viewport() != nullptr;
+    bool answered = picksOnMove;
+    QObject frames;
+    if (!picksOnMove) {
+        QObject::connect(window.oldView(), &viewer::OcctViewWidget::rendered, &frames, [&] { answered = true; });
+    }
+    QElapsedTimer timer;
+    timer.start();
+    sendMouse(canvas, QEvent::MouseMove, *spot, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    const bool hit = waitFor([&] { return answered; }) && window.picks()->hovered();
+    const double ms = elapsedMs(timer);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&canvas, &leave);
+    QApplication::processEvents();
+    if (!hit) {
+        K137_WARN(App, "Bench hovered nothing at {:.0f}, {:.0f}, input_ms is left out", spot->x(), spot->y());
+        return std::nullopt;
+    }
+    K137_INFO(App, "Bench hovered a body at {:.0f}, {:.0f} in {:.1f} ms", spot->x(), spot->y(), ms);
+    return ms;
 }
 
 std::optional<double> firstPress(MainWindow& window)
@@ -296,6 +376,16 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     QApplication::processEvents();
     const double loadMs = elapsedMs(timer);
     const auto* session = window.findChild<DesignSession*>();
+    std::optional<double> firstFrameMs;
+    std::optional<double> inputMs;
+    if (drawFirstFrame(window)) {
+        firstFrameMs = elapsedMs(timer);
+        if (const std::optional<double> hoverMs = firstHover(window, *session)) {
+            inputMs = *firstFrameMs + *hoverMs;
+        }
+    } else {
+        K137_WARN(App, "Bench could not draw a frame after the open, first_frame_ms and input_ms are left out");
+    }
     const ColdBuild cold = buildColdSnapshots(session->model());
     const bool selected = selectForBench(window);
     SketchEditor* sketch = openDenseSketch(window, *requested);
@@ -357,6 +447,12 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     if (!timed.cameraMs.empty()) {
         result.insert("camera_median_ms", percentile(timed.cameraMs, 0.5));
         result.insert("camera_p95_ms", percentile(timed.cameraMs, kPercentile));
+    }
+    if (firstFrameMs) {
+        result.insert("first_frame_ms", *firstFrameMs);
+    }
+    if (inputMs) {
+        result.insert("input_ms", *inputMs);
     }
     if (pressMs) {
         result.insert("first_press_ms", *pressMs);

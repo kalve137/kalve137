@@ -15,7 +15,6 @@
 #include "geometry/modeling.h"
 #include "log/log.h"
 #include "render/handles.h"
-#include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "sketch/sketch.h"
 #include "viewer/occt_view_widget.h"
@@ -135,16 +134,6 @@ std::optional<FilletPlan> filletPlan(const core::Model& model, core::FeatureId t
     }
     K137_ERROR(App, "Drag bench found no {} edges to fillet in {} tries", kFilletEdges, tries);
     return std::nullopt;
-}
-
-std::optional<double> drawFrame(MainWindow& window)
-{
-    if (render::Viewport* view = window.viewport()) {
-        return view->benchFrame();
-    }
-    viewer::OcctViewWidget* view = window.oldView();
-    view->repaint();
-    return view->lastFrameMs();
 }
 
 struct DragTimes {
