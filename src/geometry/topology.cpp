@@ -486,7 +486,7 @@ ViewBlockers::ViewBlockers(std::shared_ptr<const pick::RayScene> rays, const std
 
 ViewBlockers::~ViewBlockers() = default;
 
-bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const
+bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer, double viewerDistance) const
 {
     const pick::Point origin{point.X(), point.Y(), point.Z()};
     const pick::Point direction{towardViewer.X(), towardViewer.Y(), towardViewer.Z()};
@@ -496,6 +496,9 @@ bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const
     double from = 0.0;
     const std::vector<bool>* shown = m_faces->shown.empty() ? nullptr : &m_faces->shown;
     while (const std::optional<pick::Hit> hit = m_faces->scene->first(origin, direction, from, shown)) {
+        if (hit->distance >= viewerDistance) {
+            return false;
+        }
         if (hit->distance > m_faces->margins[hit->face]) {
             return true;
         }

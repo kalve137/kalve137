@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <span>
 
 namespace kalve137::render {
 
@@ -53,23 +56,70 @@ bool segmentTouches(ScreenPoint a, ScreenPoint b, const ScreenRect& rect)
     return false;
 }
 
-bool triangleHolds(const std::array<ScreenPoint, 3>& triangle, ScreenPoint point)
+bool polygonHolds(std::span<const ScreenPoint> polygon, ScreenPoint point)
 {
-    const double first = cross(triangle[0], triangle[1], point);
-    const double second = cross(triangle[1], triangle[2], point);
-    const double third = cross(triangle[2], triangle[0], point);
-    return (first >= 0.0 && second >= 0.0 && third >= 0.0) || (first <= 0.0 && second <= 0.0 && third <= 0.0);
+    bool left = true;
+    bool right = true;
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const double side = cross(polygon[i], polygon[(i + 1) % polygon.size()], point);
+        left = left && side >= 0.0;
+        right = right && side <= 0.0;
+    }
+    return left || right;
 }
 
-bool triangleTouches(const std::array<ScreenPoint, 3>& triangle, const ScreenRect& rect)
+bool polygonTouches(std::span<const ScreenPoint> polygon, const ScreenRect& rect)
 {
-    for (std::size_t i = 0; i < triangle.size(); ++i) {
-        if (segmentTouches(triangle[i], triangle[(i + 1) % triangle.size()], rect)) {
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        if (segmentTouches(polygon[i], polygon[(i + 1) % polygon.size()], rect)) {
             return true;
         }
     }
-    return triangleHolds(triangle, {rect.left, rect.top});
+    return !polygon.empty() && polygonHolds(polygon, {rect.left, rect.top});
 }
+
+constexpr ScreenPoint kUnseen{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+
+bool isSeen(ScreenPoint point)
+{
+    return !std::isnan(point.x);
+}
+
+class Projector {
+public:
+    Projector(const camera::Camera& camera, const camera::Viewport& viewport) : m_camera(camera), m_viewport(viewport)
+    {
+        m_camera.setAspect(viewport.aspect());
+    }
+
+    ScreenPoint operator()(const snapshot::Point& point) const
+    {
+        return m_camera.isOrthographic() || depthPastNear(point) >= 0.0 ? project(point) : kUnseen;
+    }
+
+    ScreenPoint whereSeenEnds(const snapshot::Point& from, const snapshot::Point& to) const
+    {
+        const double start = depthPastNear(from);
+        const double share = start / (start - depthPastNear(to));
+        return project({from[0] + ((to[0] - from[0]) * share), from[1] + ((to[1] - from[1]) * share),
+                        from[2] + ((to[2] - from[2]) * share)});
+    }
+
+private:
+    double depthPastNear(const snapshot::Point& point) const
+    {
+        const camera::Vec3 fromEye = camera::Vec3{point[0], point[1], point[2]} - m_camera.eye();
+        return camera::dot(fromEye, m_camera.direction()) - m_camera.zNear();
+    }
+
+    ScreenPoint project(const snapshot::Point& point) const
+    {
+        return m_camera.project({point[0], point[1], point[2]}, m_viewport);
+    }
+
+    camera::Camera m_camera;
+    camera::Viewport m_viewport;
+};
 
 enum class State : std::uint8_t { Unseen, In, Out };
 
@@ -84,8 +134,25 @@ void collect(const std::vector<State>& states, const snapshot::Body& body, PickK
     }
 }
 
-void boxFaces(const snapshot::Body& body, const std::vector<ScreenPoint>& screen, const ScreenRect& rect, bool crossing,
-              std::vector<PickedItem>& items)
+bool clippedTouches(const std::array<snapshot::Point, 3>& triangle, const std::array<ScreenPoint, 3>& screen,
+                    const Projector& project, const ScreenRect& rect)
+{
+    std::array<ScreenPoint, 4> seen;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < triangle.size(); ++i) {
+        const std::size_t next = (i + 1) % triangle.size();
+        if (isSeen(screen[i])) {
+            seen[count++] = screen[i];
+        }
+        if (isSeen(screen[i]) != isSeen(screen[next])) {
+            seen[count++] = project.whereSeenEnds(triangle[i], triangle[next]);
+        }
+    }
+    return polygonTouches(std::span(seen).first(count), rect);
+}
+
+void boxFaces(const snapshot::Body& body, const std::vector<ScreenPoint>& screen, const Projector& project,
+              const ScreenRect& rect, bool crossing, std::vector<PickedItem>& items)
 {
     const snapshot::Mesh& mesh = *body.mesh;
     std::vector<State> states(mesh.faceCount, State::Unseen);
@@ -98,7 +165,15 @@ void boxFaces(const snapshot::Body& body, const std::vector<ScreenPoint>& screen
         const snapshot::Triangle& corners = mesh.triangles[t];
         const std::array<ScreenPoint, 3> triangle = {screen[corners[0]], screen[corners[1]], screen[corners[2]]};
         if (crossing) {
-            if (state != State::In && triangleTouches(triangle, rect)) {
+            if (state == State::In) {
+                continue;
+            }
+            const bool touches =
+                std::ranges::all_of(triangle, isSeen)
+                    ? polygonTouches(triangle, rect)
+                    : clippedTouches({mesh.vertices[corners[0]], mesh.vertices[corners[1]], mesh.vertices[corners[2]]},
+                                     triangle, project, rect);
+            if (touches) {
                 state = State::In;
             }
         } else if (state != State::Out) {
@@ -109,8 +184,8 @@ void boxFaces(const snapshot::Body& body, const std::vector<ScreenPoint>& screen
     collect(states, body, PickKind::Face, items);
 }
 
-void boxEdges(const snapshot::Body& body, const camera::Camera& camera, const camera::Viewport& viewport,
-              const ScreenRect& rect, bool crossing, std::vector<PickedItem>& items)
+void boxEdges(const snapshot::Body& body, const Projector& project, const ScreenRect& rect, bool crossing,
+              std::vector<PickedItem>& items)
 {
     const snapshot::Mesh& mesh = *body.mesh;
     std::vector<State> states(mesh.edgeCount, State::Unseen);
@@ -121,13 +196,23 @@ void boxEdges(const snapshot::Body& body, const camera::Camera& camera, const ca
         }
         screen.clear();
         for (const snapshot::Point& point : edge.points) {
-            screen.push_back(camera.project({point[0], point[1], point[2]}, viewport));
+            screen.push_back(project(point));
         }
         bool in = false;
         if (crossing) {
             in = screen.size() == 1 ? rect.contains(screen.front()) : false;
             for (std::size_t i = 1; i < screen.size() && !in; ++i) {
-                in = segmentTouches(screen[i - 1], screen[i], rect);
+                ScreenPoint from = screen[i - 1];
+                ScreenPoint to = screen[i];
+                if (!isSeen(from) && !isSeen(to)) {
+                    continue;
+                }
+                if (!isSeen(from)) {
+                    from = project.whereSeenEnds(edge.points[i], edge.points[i - 1]);
+                } else if (!isSeen(to)) {
+                    to = project.whereSeenEnds(edge.points[i - 1], edge.points[i]);
+                }
+                in = segmentTouches(from, to, rect);
             }
         } else {
             in = std::ranges::all_of(screen, [&](ScreenPoint point) { return rect.contains(point); });
@@ -137,15 +222,14 @@ void boxEdges(const snapshot::Body& body, const camera::Camera& camera, const ca
     collect(states, body, PickKind::Edge, items);
 }
 
-void boxPoints(const snapshot::Body& body, const camera::Camera& camera, const camera::Viewport& viewport,
-               const ScreenRect& rect, std::vector<PickedItem>& items)
+void boxPoints(const snapshot::Body& body, const Projector& project, const ScreenRect& rect,
+               std::vector<PickedItem>& items)
 {
     const snapshot::Mesh& mesh = *body.mesh;
     std::vector<State> states(mesh.pointCount, State::Unseen);
     for (const snapshot::Vertex& vertex : mesh.points) {
         if (vertex.id < states.size()) {
-            const ScreenPoint point = camera.project({vertex.point[0], vertex.point[1], vertex.point[2]}, viewport);
-            states[vertex.id] = rect.contains(point) ? State::In : State::Out;
+            states[vertex.id] = rect.contains(project(vertex.point)) ? State::In : State::Out;
         }
     }
     collect(states, body, PickKind::Point, items);
@@ -175,8 +259,7 @@ std::vector<PickedItem> boxCandidates(const std::vector<std::shared_ptr<const sn
                                       const camera::Camera& camera, const camera::Viewport& viewport,
                                       const ScreenRect& rect, bool crossing, const PickKinds& kinds)
 {
-    camera::Camera shown = camera;
-    shown.setAspect(viewport.aspect());
+    const Projector project(camera, viewport);
     std::vector<PickedItem> items;
     std::vector<ScreenPoint> screen;
     for (const auto& body : bodies) {
@@ -187,16 +270,15 @@ std::vector<PickedItem> boxCandidates(const std::vector<std::shared_ptr<const sn
         if (kinds.faces) {
             screen.resize(mesh.vertices.size());
             for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
-                const snapshot::Point& vertex = mesh.vertices[i];
-                screen[i] = shown.project({vertex[0], vertex[1], vertex[2]}, viewport);
+                screen[i] = project(mesh.vertices[i]);
             }
-            boxFaces(*body, screen, rect, crossing, items);
+            boxFaces(*body, screen, project, rect, crossing, items);
         }
         if (kinds.edges) {
-            boxEdges(*body, shown, viewport, rect, crossing, items);
+            boxEdges(*body, project, rect, crossing, items);
         }
         if (kinds.points) {
-            boxPoints(*body, shown, viewport, rect, items);
+            boxPoints(*body, project, rect, items);
         }
     }
     return items;

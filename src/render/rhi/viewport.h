@@ -146,7 +146,7 @@ public:
     Frame frame() const;
 
     bool isReady() const { return m_ready; }
-    bool hasFailed() const { return m_failed; }
+    bool hasFailed() const { return m_failure != Failure::None; }
     QString backendName() const { return m_backend; }
     QString deviceName() const { return m_device; }
     bool isSoftware() const { return m_software; }
@@ -198,6 +198,7 @@ protected:
 
 private:
     struct IdTargets;
+    enum class Failure { None, Device, Memory };
     struct CubePress {
         CubeView view;
         std::optional<std::size_t> facet;
@@ -225,7 +226,11 @@ private:
     void record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target);
     bool ensureIdTargets(QSize size);
     QRhiTexture* resolvedTexture() const;
-    void fail();
+    void createBackend();
+    void setTargets();
+    void fail(Failure failure);
+    void recover();
+    void retry();
     void placeMessage();
     bool takesTouch(const QTouchEvent& event) const;
     bool fromTouch(const QMouseEvent& event) const;
@@ -293,7 +298,8 @@ private:
     double m_updateMs = 0.0;
     bool m_software = false;
     bool m_ready = false;
-    bool m_failed = false;
+    Failure m_failure = Failure::None;
+    bool m_blocked = false;
     bool m_leftCaptured = false;
     bool m_overCube = false;
     bool m_touchSeen = false;

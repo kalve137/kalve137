@@ -57,6 +57,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - STL exports to folders and files with any letters in name
 - Log file is written with any letters in Windows user name
 - Default buttons are highlighted, including Save Zip and Restore
+- Box selection in Perspective ignores bodies behind camera
 - Sketch lines on grid plane no longer flicker against grid lines
 - Body edges and their selection highlight on grid plane no longer look dashed
 - Cut from face sketch goes into body

@@ -333,7 +333,8 @@ void Scene::updateBoxSelection()
 bool Scene::isVisible(const TopoDS_Shape& shape, const geometry::ViewBlockers& blockers) const
 {
     return std::ranges::any_of(geometry::samplePoints(shape), [&](const gp_Pnt& point) {
-        return !blockers.blocks(point, m_view->towardViewer(point));
+        const std::optional<double> distance = m_view->viewerDistance(point);
+        return distance && !blockers.blocks(point, m_view->towardViewer(point), *distance);
     });
 }
 

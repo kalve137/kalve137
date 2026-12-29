@@ -20,6 +20,7 @@
 #include <QTest>
 
 #include <array>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -91,6 +92,15 @@ TEST(SyncedView, ProjectsAndPicksLikeTheCameraWithoutAWindow)
             const gp_Dir toward = hidden.towardViewer(test::toPnt(point));
             const Vec3 back = camera.isOrthographic() ? -camera.direction() : normalized(camera.eye() - point);
             test::expectNear(back, toward.XYZ(), kTolerance);
+            const std::optional<double> distance = hidden.viewerDistance(test::toPnt(point));
+            ASSERT_TRUE(distance);
+            if (camera.isOrthographic()) {
+                EXPECT_TRUE(std::isinf(*distance));
+            } else {
+                EXPECT_NEAR(*distance, camera::distance(camera.eye(), point), kTolerance);
+                const Vec3 behind = camera.eye() * 2.0 - point;
+                EXPECT_FALSE(hidden.viewerDistance(test::toPnt(behind)));
+            }
         }
 
         for (const QPointF pos : {QPointF(640.0, 400.0), QPointF(100.5, 700.25), QPointF(1200.0, 80.0)}) {

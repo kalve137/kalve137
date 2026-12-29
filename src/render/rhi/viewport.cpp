@@ -277,7 +277,8 @@ Viewport::Viewport(GraphicsApi api, QWidget* parent) : QRhiWidget(parent), m_api
     m_message = new QLabel(this);
     styleNotice(*m_message, api, StartProblem::NoDevice);
     m_message->hide();
-    connect(this, &QRhiWidget::renderFailed, this, &Viewport::fail);
+    connect(this, &QRhiWidget::renderFailed, this, [this] { fail(Failure::Device); });
+    connect(this, &Viewport::sceneChanged, this, &Viewport::retry);
 }
 
 Viewport::~Viewport() = default;
@@ -702,7 +703,7 @@ bool Viewport::ensureIdTargets(QSize size)
 
 std::optional<IdImage> Viewport::readIds(const QRect& deviceRect, const IdStyle& style)
 {
-    if (!m_ready || m_failed || rhi() == nullptr || m_bodies == nullptr) {
+    if (!m_ready || hasFailed() || rhi() == nullptr || m_bodies == nullptr) {
         return std::nullopt;
     }
     const camera::Viewport port = viewport();
@@ -884,7 +885,7 @@ std::optional<camera::Vec3> Viewport::surfaceAt(int x, int y)
 std::optional<double> Viewport::benchFrame()
 {
     QRhiTexture* resolved = resolvedTexture();
-    if (!m_ready || m_failed || rhi() == nullptr || resolved == nullptr) {
+    if (!m_ready || hasFailed() || rhi() == nullptr || resolved == nullptr) {
         return std::nullopt;
     }
     QElapsedTimer timer;
@@ -920,11 +921,25 @@ void Viewport::initialize(QRhiCommandBuffer*)
         QMetaObject::invokeMethod(this, &Viewport::deviceChanged, Qt::QueuedConnection);
     }
     if (m_bodies == nullptr) {
-        m_bodies = std::make_unique<RhiBackend>(rhi());
-        m_bodies->setTextFamily(m_textFamily);
+        createBackend();
+    } else if (!m_blocked) {
+        setTargets();
     }
+}
+
+void Viewport::createBackend()
+{
+    m_blocked = false;
+    m_bodies = std::make_unique<RhiBackend>(rhi());
+    m_bodies->setTextFamily(m_textFamily);
+    setTargets();
+}
+
+void Viewport::setTargets()
+{
     if (!m_bodies->setTarget(renderTarget()->renderPassDescriptor(), sampleCount())) {
-        fail();
+        fail(Failure::Memory);
+        return;
     }
     if (!m_bodies->setPostTarget(resolvedTexture())) {
         K137_WARN(Viewer, "Viewport could not create its halo pass, highlights draw without halos");
@@ -951,6 +966,48 @@ void Viewport::releaseResources()
     m_idsFresh = false;
     m_idsWarm = false;
     m_idsFailed = false;
+}
+
+void Viewport::fail(Failure failure)
+{
+    m_blocked = true;
+    if (m_failure == failure) {
+        return;
+    }
+    m_failure = failure;
+    if (failure == Failure::Memory) {
+        K137_ERROR(Viewer, "Viewport could not create GPU resources for {} with {}", m_bodies->missing(),
+                   graphicsApiName(m_api));
+        m_message->setText(QLabel::tr("The viewport ran out of graphics memory.\n"
+                                      "It tries again when the design changes or a body is hidden."));
+    } else {
+        K137_ERROR(Viewer, "Viewport lost its graphics device with {}", graphicsApiName(m_api));
+        styleNotice(*m_message, m_api, StartProblem::NoDevice);
+    }
+    placeMessage();
+    m_message->show();
+}
+
+void Viewport::recover()
+{
+    if (!hasFailed()) {
+        return;
+    }
+    m_failure = Failure::None;
+    K137_INFO(Viewer, "Viewport draws again with {}", graphicsApiName(m_api));
+    m_message->hide();
+}
+
+void Viewport::retry()
+{
+    if (hasFailed()) {
+        releaseResources();
+    }
+}
+
+void Viewport::placeMessage()
+{
+    m_message->setGeometry(rect());
 }
 
 void Viewport::setCamera(const camera::Camera& camera)
