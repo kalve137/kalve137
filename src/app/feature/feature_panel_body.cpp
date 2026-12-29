@@ -7,7 +7,7 @@
 #include "app/feature/value_edit.h"
 #include "app/theme/theme.h"
 
-#include "core/naming.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
@@ -219,7 +219,10 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
         }
     } else {
         for (std::size_t i = 0; i < hole.facePoints.size(); ++i) {
-            if (const std::optional<gp_Ax1> axis = core::holeAxis(m_baseModel.bodies, hole.facePoints.items()[i])) {
+            const core::TopoRef& position = hole.facePoints.items()[i];
+            const std::optional<core::FaceHit> hit = core::resolveFace(m_baseModel.bodies, position);
+            const std::optional<gp_Ax1> axis = hit ? core::holeAxis(hit->face, position.point) : std::nullopt;
+            if (axis) {
                 resolved.holeAxes.push_back(*axis);
                 resolved.items.push_back(tr("Hole %1").arg(i + 1));
             } else {

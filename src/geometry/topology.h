@@ -16,9 +16,14 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace kalve137::geometry {
+
+double distanceTo(const gp_Pnt& point, const TopoDS_Shape& shape);
+std::string_view surfaceKind(const TopoDS_Face& face);
+std::string_view curveKind(const TopoDS_Edge& edge);
 
 std::optional<gp_Dir> faceNormal(const TopoDS_Face& face, const gp_Pnt& around);
 

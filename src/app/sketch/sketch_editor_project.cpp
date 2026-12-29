@@ -6,8 +6,8 @@
 #include "app/session/design_session.h"
 #include "app/view/pick.h"
 #include "app/view/scene.h"
-#include "core/naming.h"
 #include "core/projection.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "log/log.h"
 #include "render/rhi/viewport.h"
@@ -359,6 +359,20 @@ void SketchEditor::commitFeature(const QString& label, core::SketchFeature data)
             core::dropBrokenProjections(target);
         }
     });
+}
+
+void SketchEditor::acceptPlaces()
+{
+    const core::FeatureId id = m_sketchId;
+    const core::SketchFeature* data = feature();
+    if (data == nullptr || !m_session.model().foundByPlace.contains(id)) {
+        return;
+    }
+    core::FeatureData accepted = *data;
+    core::acceptPlaces(accepted, modelBefore().bodies);
+    const QScopedValueRollback committing(m_committing, true);
+    m_session.edit(tr("Edit Sketch"),
+                   [id, &accepted](core::Document& document) { document.find(id)->data = std::move(accepted); });
 }
 
 std::vector<std::size_t> SketchEditor::linksOf(const std::set<sketch::Id>& ids) const

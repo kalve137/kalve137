@@ -5,6 +5,7 @@
 
 #include "core/parameter_table.h"
 #include "core/projection.h"
+#include "core/stored_picks.h"
 #include "geometry/exchange.h"
 #include "log/log.h"
 
@@ -23,6 +24,7 @@ namespace kalve137::core {
 
 namespace {
 
+using core::toJson;
 using nlohmann::json;
 
 std::string utf8(const std::filesystem::path& path)
@@ -31,19 +33,9 @@ std::string utf8(const std::filesystem::path& path)
     return {text.begin(), text.end()};
 }
 
-json toJson(const gp_Pnt& p)
-{
-    return json::array({p.X(), p.Y(), p.Z()});
-}
-
 json toJson(const gp_Dir& d)
 {
     return json::array({d.X(), d.Y(), d.Z()});
-}
-
-gp_Pnt pointFrom(const json& j)
-{
-    return gp_Pnt(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>());
 }
 
 gp_Dir dirFrom(const json& j)
@@ -170,83 +162,6 @@ sketch::Sketch sketchFrom(const json& j)
     return s;
 }
 
-template <typename Pick>
-void putNumbers(json& j, const std::string& key, const PickList<Pick>& list)
-{
-    if (!list.numbered()) {
-        return;
-    }
-    const bool readsTheSameWithout = list.size() == 1 && list.next() == 1;
-    if (!list.empty() && !readsTheSameWithout) {
-        j[key + "_numbers"] = list.numbers();
-    }
-    if (list.next() > list.afterHighest()) {
-        j[key + "_next"] = list.next();
-    }
-}
-
-template <typename Pick>
-PickList<Pick> pickListFrom(const json& j, const std::string& key, std::vector<Pick> picks)
-{
-    constexpr int kHighestNumber = 1'000'000'000;
-    auto list = PickList<Pick>::withoutNumbers(std::move(picks));
-    if (const auto stored = j.find(key + "_numbers"); stored != j.end()) {
-        auto numbers = stored->get<std::vector<int>>();
-        const std::set<int> given(numbers.begin(), numbers.end());
-        if (numbers.size() != list.size() || given.size() != numbers.size() ||
-            (!given.empty() && (*given.begin() < 0 || *given.rbegin() > kHighestNumber))) {
-            throw std::runtime_error("The design file is damaged: picks and their numbers don't match");
-        }
-        list.setNumbers(std::move(numbers));
-    }
-    const int next = j.value(key + "_next", 0);
-    if (next < 0 || next > kHighestNumber) {
-        throw std::runtime_error("The design file is damaged: a pick number is out of range");
-    }
-    list.raiseNext(next);
-    return list;
-}
-
-json profilesToJson(const ProfileRef& ref)
-{
-    json seeds = json::array();
-    json curves = json::array();
-    bool keyed = false;
-    for (const ProfilePick& pick : ref.seeds) {
-        seeds.push_back(json::array({pick.point.x, pick.point.y}));
-        curves.push_back(pick.curves);
-        keyed = keyed || !pick.curves.empty();
-    }
-    json result = {{"sketch", ref.sketch}, {"seeds", std::move(seeds)}};
-    if (keyed) {
-        result["curves"] = std::move(curves);
-    }
-    putNumbers(result, "seeds", ref.seeds);
-    return result;
-}
-
-ProfileRef profilesFrom(const json& j)
-{
-    std::vector<ProfilePick> seeds;
-    for (const json& seed : j.at("seeds")) {
-        seeds.emplace_back(sketch::Vec2{seed.at(0).get<double>(), seed.at(1).get<double>()});
-    }
-    if (const auto curves = j.find("curves"); curves != j.end()) {
-        if (curves->size() != seeds.size()) {
-            throw std::runtime_error("The design file is damaged: profile picks and their curves don't match");
-        }
-        for (std::size_t i = 0; i < seeds.size(); ++i) {
-            std::vector<sketch::Id>& ids = seeds[i].curves;
-            ids = curves->at(i).get<std::vector<int>>();
-            if (std::ranges::find(ids, 0) != ids.end()) {
-                throw std::runtime_error("The design file is damaged: a profile pick names curve 0");
-            }
-            std::ranges::sort(ids);
-        }
-    }
-    return {j.at("sketch").get<int>(), pickListFrom(j, "seeds", std::move(seeds))};
-}
-
 template <typename Parse>
 auto enumFrom(const json& j, Parse parse, const char* what)
 {
@@ -263,33 +178,11 @@ Operation operationFrom(const json& j)
     return enumFrom(j, operationFromString, "operation");
 }
 
-json refsToJson(const std::vector<TopoRef>& refs)
-{
-    json result = json::array();
-    for (const TopoRef& ref : refs) {
-        result.push_back({{"point", toJson(ref.point)}, {"names", ref.names}});
-    }
-    return result;
-}
-
-std::vector<TopoRef> refsFrom(const json& j)
-{
-    std::vector<TopoRef> result;
-    for (const json& ref : j) {
-        if (ref.is_array()) {
-            result.push_back({pointFrom(ref), {}});
-            continue;
-        }
-        result.push_back({pointFrom(ref.at("point")), ref.value("names", std::vector<std::string>())});
-    }
-    return result;
-}
-
 json projectionsToJson(const std::vector<Projection>& projections)
 {
     json result = json::array();
     for (const Projection& link : projections) {
-        json entry = {{"kind", toString(link.kind)}, {"ref", refsToJson({link.ref}).front()}};
+        json entry = {{"kind", toString(link.kind)}, {"ref", refToJson(link.ref)}};
         if (link.curve != 0) {
             entry["curve"] = link.curve;
         }
@@ -299,14 +192,6 @@ json projectionsToJson(const std::vector<Projection>& projections)
         result.push_back(std::move(entry));
     }
     return result;
-}
-
-TopoRef projectionRefFrom(const json& j)
-{
-    if (!j.is_object()) {
-        throw std::runtime_error("The design file is damaged: a projection ref is not an object");
-    }
-    return {pointFrom(j.at("point")), j.at("names").get<std::vector<std::string>>()};
 }
 
 std::vector<Projection> projectionsFrom(const json& j)
@@ -342,16 +227,6 @@ json lineToJson(const gp_Ax1& line)
 gp_Ax1 lineFrom(const json& j)
 {
     return gp_Ax1(pointFrom(j.at("origin")), dirFrom(j.at("direction")));
-}
-
-json vecToJson(const gp_Vec& v)
-{
-    return json::array({v.X(), v.Y(), v.Z()});
-}
-
-gp_Vec vecFrom(const json& j)
-{
-    return gp_Vec(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>());
 }
 
 json planeFeatureToJson(const PlaneFeature& f)
@@ -440,7 +315,7 @@ json moveToJson(const MoveFeature& f)
         copyNames.pop_back();
     }
     json result = {{"bodies", std::move(bodies)},
-                   {"translation", vecToJson(f.translation)},
+                   {"translation", toJson(f.translation)},
                    {"rotate_axis", toString(f.rotateAxis)},
                    {"angle", f.angleDegrees},
                    {"pivot", toJson(f.pivot)},

@@ -17,6 +17,8 @@
 
 namespace kalve137::core {
 
+struct RefNotes;
+
 enum class ProjectedShape { Point, Line, Circle, Arc };
 
 struct ProjectedEdge {
@@ -36,7 +38,8 @@ void dropBrokenProjections(SketchFeature& feature);
 
 bool placeProjection(sketch::Sketch& sketch, const Projection& link, const ProjectedEdge& edge);
 std::vector<sketch::Id> followProjections(sketch::Sketch& sketch, const std::vector<Projection>& links,
-                                          const std::vector<Body>& bodies, const gp_Ax3& plane);
+                                          const std::vector<Body>& bodies, const gp_Ax3& plane,
+                                          RefNotes* notes = nullptr);
 std::string brokenProjectionsMessage(std::size_t broken);
 
 Model modelBefore(const Document& document, const Model& current, FeatureId sketch);

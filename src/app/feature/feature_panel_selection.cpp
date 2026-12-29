@@ -7,6 +7,7 @@
 #include "app/session/design_session.h"
 
 #include "core/naming.h"
+#include "core/references.h"
 
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"

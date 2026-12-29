@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/document.h"
-#include "core/naming.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "geometry/modeling.h"
 #include "sketch/edit.h"

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/document.h"
-#include "core/naming.h"
 #include "core/parameter_table.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "core/undo_stack.h"
 #include "geometry/modeling.h"
@@ -260,6 +260,38 @@ TEST(Sweep, EveryKindRoundTripsThroughJson)
     const Document loaded = fromJson(text, shapes);
     EXPECT_EQ(toJson(loaded, shapes), text);
     expectSameVolumes(recompute(loaded), recompute(doc));
+}
+
+TEST(Sweep, EveryReferenceAndListOfEveryKindIsVisited)
+{
+    ShapeStore shapes;
+    const Document doc = everyKind();
+    std::size_t refs = 0;
+    std::size_t lists = 0;
+    for (const Feature& feature : doc.features()) {
+        forEachRef(feature.data, [&](const TopoRef&, RefTo) { ++refs; });
+        FeatureData data = feature.data;
+        forEachPickList(data, [&](const auto&) { ++lists; });
+    }
+    std::size_t savedRefs = 0;
+    std::size_t savedLists = 0;
+    const std::function<void(const nlohmann::json&)> count = [&](const nlohmann::json& j) {
+        if (j.is_object()) {
+            savedRefs += j.contains("faces") && j.contains("point") ? 1 : 0;
+            savedRefs += j.contains("names") && j.contains("point") ? 1 : 0;
+            savedLists += j.contains("seeds") ? 1 : 0;
+            savedLists += j.contains("face_points") ? 1 : 0;
+            savedLists += j.contains("sketch_points") ? 1 : 0;
+            savedLists += j.contains("pivot") ? 1 : 0;
+        }
+        if (j.is_structured()) {
+            std::ranges::for_each(j, count);
+        }
+    };
+    count(nlohmann::json::parse(toJson(doc, shapes)));
+    EXPECT_GT(refs, 5u);
+    EXPECT_EQ(refs, savedRefs);
+    EXPECT_EQ(lists, savedLists);
 }
 
 TEST(Sweep, EveryKindSurvivesSaveAndLoad)
@@ -549,7 +581,7 @@ TEST(SketchOnFace, RoundTripsTheFaceReference)
     EXPECT_EQ(toJson(loaded, shapes), text);
     const auto& sketch = std::get<SketchFeature>(loaded.find(design.sketch)->data);
     ASSERT_TRUE(sketch.face.has_value());
-    EXPECT_FALSE(sketch.face->names.empty());
+    EXPECT_FALSE(sketch.face->isOlder());
 }
 
 TEST(FilletSets, EachSetUsesItsOwnRadius)
@@ -720,7 +752,7 @@ TEST(ExtrudeEnds, ToObjectStopsAtAPlaneOrAFlatFace)
     const auto& data = std::get<ExtrudeFeature>(loaded.find(toFace)->data);
     EXPECT_EQ(data.end, ExtrudeEnd::ToObject);
     ASSERT_TRUE(data.toFace.has_value());
-    EXPECT_FALSE(data.toFace->names.empty());
+    EXPECT_FALSE(data.toFace->isOlder());
 }
 
 TEST(ExtrudeEnds, ToObjectRejectsATiltedPlane)

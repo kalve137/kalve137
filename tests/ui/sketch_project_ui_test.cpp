@@ -15,6 +15,7 @@
 #include "core/naming.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "render/rhi/viewport.h"
 #include "sketch/sketch.h"
@@ -266,6 +267,26 @@ TEST_F(ProjectTest, PickAgainMovesALostLinkToANewEdgeWithOneUndoStep)
 
     ui->trigger("Undo Pick Again");
     EXPECT_EQ(ui->session().model().sketches.at(design.sketch).lostProjections.size(), 1U);
+}
+
+TEST_F(ProjectTest, FinishAcceptsACurveFoundByItsPlaceOnly)
+{
+    Design design = projectedAndLost();
+    auto& links = std::get<core::SketchFeature>(design.doc.find(design.sketch)->data).projections;
+    links.at(0).ref.faces.at(1) = {"F2/p0/side/c99"};
+    ui->session().reset(std::move(design.doc), {});
+    const auto message = [&] { return ui->session().model().status.at(design.sketch).message; };
+    const std::string lost = core::brokenProjectionsMessage(1);
+    EXPECT_EQ(message(), lost + ". 1 projected curve was found by its place only, check it");
+
+    openSketch(*ui, design.sketch);
+    ui->trigger("Finish Sketch");
+    EXPECT_EQ(message(), lost);
+    EXPECT_EQ(ui->action("Undo")->text(), QStringLiteral("Undo Edit Sketch"));
+    openSketch(*ui, design.sketch);
+    ui->trigger("Finish Sketch");
+    ui->trigger("Undo Edit Sketch");
+    EXPECT_FALSE(ui->session().canUndo());
 }
 
 TEST_F(ProjectTest, ProjectsAVertexAsAFixedPoint)

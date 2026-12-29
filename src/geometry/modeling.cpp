@@ -17,6 +17,7 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
@@ -41,6 +42,7 @@
 #include <GeomLib_IsPlanarSurface.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_List.hxx>
+#include <NCollection_Map.hxx>
 #include <Precision.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeFix_Shape.hxx>
@@ -94,20 +96,28 @@ TopoDS_Shape unify(const TopoDS_Shape& shape, BRepTools_History* history = nullp
 }
 
 template <typename Op>
-TopoDS_Shape guarded(const char* what, Op&& op)
+auto locked(const char* what, Op&& op)
 {
     const ShapeChangeLock lock;
     try {
+        return op();
+    } catch (const Standard_Failure& failure) {
+        K137_DEBUG(Geometry, "{}: OCCT failure {}", what, failure.what() != nullptr ? failure.what() : "");
+        fail(what);
+    }
+}
+
+template <typename Op>
+TopoDS_Shape guarded(const char* what, Op&& op)
+{
+    return locked(what, [&] {
         TopoDS_Shape result = op();
         if (result.IsNull()) {
             K137_DEBUG(Geometry, "{}: the result is empty", what);
             fail(what);
         }
         return result;
-    } catch (const Standard_Failure& failure) {
-        K137_DEBUG(Geometry, "{}: OCCT failure {}", what, failure.what() != nullptr ? failure.what() : "");
-        fail(what);
-    }
+    });
 }
 
 std::optional<std::pair<gp_Pnt, double>> roundCenter(const BRepAdaptor_Surface& surface, const gp_Pnt& point)
@@ -267,24 +277,10 @@ bool runsIntoRound(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& fa
     return false;
 }
 
-TopoDS_Shape fuseAll(const std::vector<TopoDS_Shape>& shapes)
+std::optional<Swept> draftSides(const Swept& prism, const gp_Dir& pull, const gp_Pln& neutral, double angle)
 {
-    TopoDS_Shape result = shapes.front();
-    for (std::size_t i = 1; i < shapes.size(); ++i) {
-        result = fuse(result, shapes[i]);
-    }
-    return result;
-}
-
-struct Prism {
-    TopoDS_Shape solid;
-    TopoDS_Shape cap;
-};
-
-std::optional<Prism> draftSides(const Prism& prism, const gp_Dir& pull, const gp_Pln& neutral, double angle)
-{
-    BRepOffsetAPI_DraftAngle draft(prism.solid);
-    for (TopExp_Explorer it(prism.solid, TopAbs_FACE); it.More(); it.Next()) {
+    BRepOffsetAPI_DraftAngle draft(prism.shape);
+    for (TopExp_Explorer it(prism.shape, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face& face = TopoDS::Face(it.Current());
         const BRepAdaptor_Surface surface(face);
         if (surface.GetType() == GeomAbs_Plane && surface.Plane().Axis().Direction().IsParallel(pull, kTangentAngle)) {
@@ -299,7 +295,7 @@ std::optional<Prism> draftSides(const Prism& prism, const gp_Dir& pull, const gp
     if (!draft.IsDone() || draft.Shape().IsNull()) {
         return std::nullopt;
     }
-    return Prism{.solid = draft.Shape(), .cap = draft.ModifiedShape(prism.cap)};
+    return Swept{.shape = draft.Shape(), .profile = prism.profile, .cap = draft.ModifiedShape(prism.cap)};
 }
 
 bool isSoundSolid(const TopoDS_Shape& shape)
@@ -311,19 +307,19 @@ bool isSoundSolid(const TopoDS_Shape& shape)
     return check.IsValid();
 }
 
-Prism draftedPrism(const TopoDS_Face& face, const gp_Vec& vector, double taperRadians)
+Swept draftedPrism(const TopoDS_Face& face, std::size_t profile, const gp_Vec& vector, double taperRadians)
 {
     BRepPrimAPI_MakePrism make(face, vector, true);
-    const Prism straight{.solid = make.Shape(), .cap = make.LastShape()};
-    const double straightVolume = std::abs(volume(straight.solid));
+    const Swept straight{.shape = make.Shape(), .profile = profile, .cap = make.LastShape()};
+    const double straightVolume = std::abs(volume(straight.shape));
     const gp_Dir pull(vector);
     const gp_Pln neutral(facePoint(face), pull);
     for (const double sign : {1.0, -1.0}) {
-        const std::optional<Prism> drafted = draftSides(straight, pull, neutral, sign * taperRadians);
-        if (!drafted || !isSoundSolid(drafted->solid)) {
+        const std::optional<Swept> drafted = draftSides(straight, pull, neutral, sign * taperRadians);
+        if (!drafted || !isSoundSolid(drafted->shape)) {
             continue;
         }
-        const double draftedVolume = std::abs(volume(drafted->solid));
+        const double draftedVolume = std::abs(volume(drafted->shape));
         if ((draftedVolume < straightVolume) == (taperRadians > 0.0)) {
             return *drafted;
         }
@@ -331,28 +327,24 @@ Prism draftedPrism(const TopoDS_Face& face, const gp_Vec& vector, double taperRa
     fail("The taper is too steep for this profile");
 }
 
-TopoDS_Shape taperedExtrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to,
-                            double taperRadians, std::vector<TopoDS_Shape>* caps)
+std::vector<Swept> taperedExtrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to,
+                                  double taperRadians)
 {
-    std::vector<TopoDS_Shape> solids;
-    for (const TopoDS_Face& face : faces) {
+    std::vector<Swept> prisms;
+    for (std::size_t i = 0; i < faces.size(); ++i) {
         for (const gp_Vec* end : {&from, &to}) {
             if (end->Magnitude() > kMinDistance) {
-                Prism prism = draftedPrism(face, *end, taperRadians);
-                solids.push_back(prism.solid);
-                if (caps != nullptr) {
-                    caps->push_back(prism.cap);
-                }
+                prisms.push_back(draftedPrism(faces[i], i, *end, taperRadians));
             }
         }
     }
-    return fuseAll(solids);
+    return prisms;
 }
 
 } // namespace
 
-TopoDS_Shape extrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to, double taperRadians,
-                     std::vector<TopoDS_Shape>* caps)
+std::vector<Swept> extrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to,
+                           double taperRadians)
 {
     if (faces.empty()) {
         fail("Nothing to extrude");
@@ -368,31 +360,28 @@ TopoDS_Shape extrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, 
         if (from.Magnitude() > kMinDistance && from.Dot(to) > 0.0) {
             fail("A tapered extrude starts on the sketch plane");
         }
-        return guarded("Extrude failed", [&] { return taperedExtrude(faces, from, to, taperRadians, caps); });
+        return locked("Extrude failed", [&] { return taperedExtrude(faces, from, to, taperRadians); });
     }
-    return guarded("Extrude failed", [&] {
-        std::vector<TopoDS_Shape> solids;
-        for (const TopoDS_Face& face : faces) {
-            TopoDS_Shape base = face;
+    return locked("Extrude failed", [&] {
+        std::vector<Swept> prisms;
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            TopoDS_Shape base = faces[i];
             if (from.Magnitude() > 0.0) {
                 gp_Trsf shift;
                 shift.SetTranslation(from);
-                base = BRepBuilderAPI_Transform(face, shift, true).Shape();
+                base = BRepBuilderAPI_Transform(base, shift, true).Shape();
             }
             BRepPrimAPI_MakePrism prism(base, vector, true);
             if (!prism.IsDone()) {
                 fail("Extrude failed");
             }
-            solids.push_back(prism.Shape());
-            if (caps != nullptr) {
-                caps->push_back(prism.LastShape());
-            }
+            prisms.push_back({.shape = prism.Shape(), .profile = i, .cap = prism.LastShape()});
         }
-        return fuseAll(solids);
+        return prisms;
     });
 }
 
-TopoDS_Shape revolve(const std::vector<TopoDS_Face>& faces, const gp_Ax1& axis, double angleRadians)
+std::vector<Swept> revolve(const std::vector<TopoDS_Face>& faces, const gp_Ax1& axis, double angleRadians)
 {
     if (faces.empty()) {
         fail("Nothing to revolve");
@@ -400,17 +389,26 @@ TopoDS_Shape revolve(const std::vector<TopoDS_Face>& faces, const gp_Ax1& axis, 
     if (angleRadians <= 1e-9) {
         fail("Revolve angle is zero");
     }
-    return guarded("Revolve failed", [&] {
-        std::vector<TopoDS_Shape> solids;
-        for (const TopoDS_Face& face : faces) {
-            BRepPrimAPI_MakeRevol revol(face, axis, angleRadians, true);
+    return locked("Revolve failed", [&] {
+        std::vector<Swept> turned;
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            BRepPrimAPI_MakeRevol revol(faces[i], axis, angleRadians, true);
             if (!revol.IsDone()) {
                 fail("Revolve failed");
             }
-            solids.push_back(revol.Shape());
+            turned.push_back({.shape = revol.Shape(), .profile = i, .cap = {}});
         }
-        return fuseAll(solids);
+        return turned;
     });
+}
+
+TopoDS_Shape fuseAll(const std::vector<TopoDS_Shape>& shapes, BRepTools_History* history)
+{
+    TopoDS_Shape result = shapes.front();
+    for (std::size_t i = 1; i < shapes.size(); ++i) {
+        result = fuse(result, shapes[i], history);
+    }
+    return result;
 }
 
 TopoDS_Shape fuse(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_History* history)
@@ -425,7 +423,8 @@ TopoDS_Shape fuse(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_Histor
     });
 }
 
-TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& placements, BRepTools_History* history)
+TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& placements, BRepTools_History* history,
+                     PatternSteps* steps)
 {
     if (placements.empty()) {
         fail("A pattern needs at least two copies");
@@ -435,19 +434,20 @@ TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& plac
         arguments.Append(shape);
         NCollection_List<TopoDS_Shape> tools;
         BRepTools_History copies;
-        if (history != nullptr) {
-            for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-                copies.AddModified(it.Current(), it.Current());
-            }
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            copies.AddModified(it.Current(), it.Current());
         }
         for (const gp_Trsf& placement : placements) {
             BRepBuilderAPI_Transform transform(shape, placement, true);
             tools.Append(transform.Shape());
-            if (history == nullptr) {
-                continue;
-            }
+            PlacedCopy placed{.shape = transform.Shape(), .fromOriginal = {}};
             for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-                copies.AddModified(it.Current(), transform.ModifiedShape(it.Current()));
+                const TopoDS_Shape& copied = transform.ModifiedShape(it.Current());
+                copies.AddModified(it.Current(), copied);
+                placed.fromOriginal.AddModified(it.Current(), copied);
+            }
+            if (steps != nullptr) {
+                steps->copies.push_back(placed);
             }
         }
         BRepAlgoAPI_Fuse op;
@@ -457,12 +457,42 @@ TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& plac
         if (!op.IsDone()) {
             fail("Pattern failed");
         }
+        BRepTools_History unified;
+        const TopoDS_Shape result = unify(op.Shape(), &unified);
         if (history != nullptr) {
             history->Merge(copies);
+            history->Merge(op.History());
+            history->Merge(unified);
         }
-        record(history, op.History());
-        return unify(op.Shape(), history);
+        if (steps != nullptr) {
+            steps->joined.Merge(op.History());
+            steps->joined.Merge(unified);
+        }
+        return result;
     });
+}
+
+bool sharesFaces(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    NCollection_Map<Handle(TopoDS_TShape)> faces;
+    for (TopExp_Explorer it(a, TopAbs_FACE); it.More(); it.Next()) {
+        faces.Add(it.Current().TShape());
+    }
+    for (TopExp_Explorer it(b, TopAbs_FACE); it.More(); it.Next()) {
+        if (faces.Contains(it.Current().TShape())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+TopoDS_Shape withOwnFaces(const TopoDS_Shape& shape, BRepTools_History& history)
+{
+    BRepBuilderAPI_Copy copy(shape, false);
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        history.AddModified(it.Current(), copy.ModifiedShape(it.Current()));
+    }
+    return copy.Shape();
 }
 
 TopoDS_Shape common(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_History* history)
@@ -708,7 +738,7 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Fac
     return result;
 }
 
-TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params)
+TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params, std::vector<HoleSide>* sides)
 {
     const double radius = params.diameter * 0.5;
     if (radius < kMinDistance || params.depth < kMinDistance) {
@@ -719,18 +749,23 @@ TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params)
     if (hasHead && headRadius <= radius) {
         fail("The head diameter must be larger than the hole diameter");
     }
-    std::vector<std::pair<double, double>> profile{{0.0, -kHoleEntryMargin}};
+    struct Corner {
+        double radius = 0.0;
+        double depth = 0.0;
+        const char* sideAfter = "";
+    };
+    std::vector<Corner> profile{{0.0, -kHoleEntryMargin, "entry"}};
     switch (params.head) {
     case HoleHead::None:
-        profile.emplace_back(radius, -kHoleEntryMargin);
+        profile.push_back({radius, -kHoleEntryMargin, "wall"});
         break;
     case HoleHead::Counterbore:
         if (params.headDepth < kMinDistance || params.headDepth >= params.depth) {
             fail("The counterbore must be shallower than the hole");
         }
-        profile.emplace_back(headRadius, -kHoleEntryMargin);
-        profile.emplace_back(headRadius, params.headDepth);
-        profile.emplace_back(radius, params.headDepth);
+        profile.push_back({headRadius, -kHoleEntryMargin, "head"});
+        profile.push_back({headRadius, params.headDepth, "seat"});
+        profile.push_back({radius, params.headDepth, "wall"});
         break;
     case HoleHead::Countersink: {
         const double halfAngle = params.countersinkAngleDegrees * 0.5 * std::numbers::pi / 180.0;
@@ -741,24 +776,28 @@ TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params)
         if (coneDepth >= params.depth) {
             fail("The countersink must be shallower than the hole");
         }
-        profile.emplace_back(headRadius, -kHoleEntryMargin);
-        profile.emplace_back(headRadius, 0.0);
-        profile.emplace_back(radius, coneDepth);
+        profile.push_back({headRadius, -kHoleEntryMargin, "rim"});
+        profile.push_back({headRadius, 0.0, "head"});
+        profile.push_back({radius, coneDepth, "wall"});
         break;
     }
     }
-    profile.emplace_back(radius, params.depth);
+    profile.push_back({radius, params.depth, "tip"});
     const double tipHalfAngle = params.tipAngleDegrees * 0.5 * std::numbers::pi / 180.0;
     const bool pointed = tipHalfAngle > 0.0 && tipHalfAngle < std::numbers::pi * 0.5;
-    profile.emplace_back(0.0, params.depth + (pointed ? radius / std::tan(tipHalfAngle) : 0.0));
+    profile.push_back({0.0, params.depth + (pointed ? radius / std::tan(tipHalfAngle) : 0.0), ""});
 
     return guarded("Hole failed", [&] {
         const gp_Ax3 frame(axis.Location(), axis.Direction());
         const gp_Vec across(frame.XDirection());
         const gp_Vec along(axis.Direction());
         BRepBuilderAPI_MakePolygon polygon;
-        for (const auto& [r, z] : profile) {
-            polygon.Add(axis.Location().Translated(across * r + along * z));
+        std::vector<std::pair<TopoDS_Edge, const char*>> outline;
+        for (const Corner& corner : profile) {
+            polygon.Add(axis.Location().Translated(across * corner.radius + along * corner.depth));
+            if (polygon.Added()) {
+                outline.emplace_back(polygon.Edge(), profile.at(outline.size()).sideAfter);
+            }
         }
         polygon.Close();
         BRepBuilderAPI_MakeFace face(polygon.Wire(), true);
@@ -768,6 +807,13 @@ TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params)
         BRepPrimAPI_MakeRevol revol(face.Face(), axis, 2.0 * std::numbers::pi, true);
         if (!revol.IsDone()) {
             fail("Hole failed");
+        }
+        if (sides != nullptr) {
+            for (const auto& [edge, part] : outline) {
+                for (const TopoDS_Shape& side : revol.Generated(edge)) {
+                    sides->push_back({side, part});
+                }
+            }
         }
         return revol.Shape();
     });
