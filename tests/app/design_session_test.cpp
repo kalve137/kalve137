@@ -9,6 +9,7 @@
 #include "core/shape_store.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
+#include "log/log.h"
 
 #include <gtest/gtest.h>
 
@@ -19,10 +20,13 @@
 #include <gp_Vec.hxx>
 
 #include <nlohmann/json.hpp>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -400,6 +404,45 @@ TEST(DesignSessionSketches, ASketchStaysAtItsLastPlaceWhenItsFaceGoes)
     session.undo();
     session.undo();
     EXPECT_NEAR(height(), 10.0, kTolerance);
+}
+
+TEST(DesignSessionTimeline, AnEditWhileRolledBackBuildsNothingBehindTheMarker)
+{
+    core::Document document;
+    document.add(core::ImportFeature{"box.step", {{"Box", geometry::makeBox(10.0, 10.0, 10.0)}}});
+    core::TopoRef gone(gp_Pnt(0, 0, 0));
+    gone.faces = {{"F99/end/p1"}};
+    gone.kind = "plane";
+    const core::FeatureId pull = document.add(core::OffsetFaceFeature{{gone}, 2.0}, "Gone");
+    int builds = 0;
+    const auto count = [&](const spdlog::details::log_msg& line) {
+        const std::string_view text(line.payload.data(), line.payload.size());
+        builds += text.starts_with("Gone (") && text.find("failed") != std::string_view::npos ? 1 : 0;
+    };
+    spdlog::logger& core = log::channel(log::Channel::Core);
+    const log::Level level = core.level();
+    core.set_level(log::Level::debug);
+    core.sinks().push_back(std::make_shared<spdlog::sinks::callback_sink_mt>(count));
+    const auto buildsOf = [&](const std::function<void()>& change) {
+        builds = 0;
+        change();
+        return builds;
+    };
+
+    DesignSession session;
+    const auto moveMarker = [&](std::size_t to) {
+        session.edit(QStringLiteral("Marker"), [to](core::Document& d) { d.setMarker(to); });
+    };
+    const auto rename = [&] { session.edit(QStringLiteral("Rename"), [](core::Document& d) { d.takeBodyName(); }); };
+    EXPECT_EQ(buildsOf([&] { session.reset(document, {}); }), 1);
+    EXPECT_EQ(buildsOf(rename), 1);
+    const std::size_t end = document.features().size();
+    EXPECT_EQ(buildsOf([&] { moveMarker(end - 1); }), 0);
+    EXPECT_EQ(buildsOf(rename), 0);
+    EXPECT_EQ(session.model().status.at(pull).health, core::FeatureHealth::RolledBack);
+    EXPECT_EQ(buildsOf([&] { moveMarker(end); }), 1);
+    core.sinks().pop_back();
+    core.set_level(level);
 }
 
 TEST(DesignSessionParameters, OneEditIsOneUndoStep)

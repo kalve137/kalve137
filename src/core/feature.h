@@ -15,6 +15,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -45,6 +46,8 @@ struct Twin {
     gp_Vec fromMiddleInBody;
     double apart = 0.0;
     bool merged = false;
+    bool lost = false;
+    std::set<std::string> beside;
 };
 
 struct TopoRef {

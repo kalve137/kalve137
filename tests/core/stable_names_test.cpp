@@ -135,8 +135,41 @@ void insertBefore(Document& doc, FeatureId later, const std::function<void()>& a
     doc.setMarker(doc.features().size());
 }
 
-} // namespace
+enum class LaterFeature { Built, Suppressed, RolledBack };
 
+void editBefore(Document& doc, FeatureId later, LaterFeature state, const std::vector<std::function<void()>>& edits)
+{
+    const auto saveAndOpen = [&] {
+        settle(doc, recompute(doc));
+        ShapeStore shapes;
+        doc = fromJson(toJson(doc, shapes), shapes);
+    };
+    const auto putAway = [&](bool away) {
+        if (state == LaterFeature::Suppressed) {
+            doc.find(later)->suppressed = away;
+        }
+        const bool rolledBack = away && state == LaterFeature::RolledBack;
+        doc.setMarker(rolledBack ? static_cast<std::size_t>(doc.indexOf(later)) : doc.features().size());
+    };
+    saveAndOpen();
+    putAway(true);
+    for (const std::function<void()>& edit : edits) {
+        saveAndOpen();
+        insertBefore(doc, later, edit);
+        putAway(true);
+    }
+    saveAndOpen();
+    putAway(false);
+}
+
+void redraw(Document& doc, FeatureId sketch, double x0, double y0, double x1, double y1)
+{
+    sketch::Sketch drawn;
+    addSides(drawn, x0, y0, x1, y1);
+    dataOf<SketchFeature>(doc, sketch).sketch = drawn;
+}
+
+} // namespace
 TEST(Naming, AHoleWallStaysWhenAnEarlierHoleLeaves)
 {
     const double chamfered = 0.5;
@@ -544,7 +577,7 @@ TEST(Naming, AHalfOnAPlaneThatTurnsAroundIsToldAsUnclear)
         dataOf<PlaneFeature>(doc, plane).angleDegrees = degrees;
         expectOk(doc, pull);
     }
-    for (const double degrees : {65.0, 160.0}) {
+    for (const double degrees : {65.0, 160.0, 200.0}) {
         dataOf<PlaneFeature>(doc, plane).angleDegrees = degrees;
         expectWarning(doc, pull, kFaceByPlace);
     }
@@ -682,6 +715,190 @@ TEST(Naming, APickedHalfIsLostWhenAGrooveCoversIt)
     const std::optional<FaceHit> kept = resolveFace(covered.bodies, right);
     ASSERT_TRUE(kept.has_value());
     EXPECT_NEAR(geometry::area(kept->face), 28.0 * kDepth, kTolerance);
+}
+
+TEST(Naming, ALostHalfStaysLostUntilItsPlaceIsBack)
+{
+    for (const LaterFeature state : {LaterFeature::Built, LaterFeature::Suppressed, LaterFeature::RolledBack}) {
+        for (const bool atOnce : {false, true}) {
+            SCOPED_TRACE(testing::Message() << static_cast<int>(state) << " " << atOnce);
+            Block b = block();
+            const FeatureId slot = addRectangle(b.doc, 28, -5, 32, 35);
+            addExtrude(b.doc, slot, {30, 15}, 3.0, Operation::Cut);
+            const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 0))}, 2.0});
+            const auto cover = [&] { redraw(b.doc, slot, -5, -5, 32, 35); };
+            const auto split = [&] {
+                addExtrude(b.doc, addRectangle(b.doc, 45, -5, 49, 35), {47, 15}, 3.0, Operation::Cut);
+            };
+            if (atOnce) {
+                editBefore(b.doc, pull, state, {[&] {
+                               cover();
+                               split();
+                           }});
+            } else {
+                editBefore(b.doc, pull, state, {cover, split});
+            }
+            expectFailed(b.doc, pull, kFacesGone);
+            editBefore(b.doc, pull, state, {[&] { redraw(b.doc, slot, 28, -5, 32, 35); }});
+            expectOk(b.doc, pull);
+            EXPECT_NEAR(totalVolume(recompute(b.doc)), box({}) - 8.0 * kDepth * 3.0 + 28.0 * kDepth * 2.0, kTolerance);
+        }
+    }
+}
+
+TEST(Naming, ACutThatLeavesItsWallNeverTakesThePickToAnother)
+{
+    Document doc;
+    SketchFeature comb;
+    const std::vector<sketch::Vec2> corners{{0, 0},   {50, 0},  {50, 20}, {40, 20}, {40, 5},  {30, 5},
+                                            {30, 20}, {20, 20}, {20, 5},  {10, 5},  {10, 20}, {0, 20}};
+    std::vector<sketch::Id> points;
+    points.reserve(corners.size());
+    for (const sketch::Vec2& corner : corners) {
+        points.push_back(comb.sketch.addPoint(corner));
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        comb.sketch.addLine(points[i], points[(i + 1) % points.size()]);
+    }
+    addExtrude(doc, doc.add(std::move(comb)), {25, 2}, 10.0, Operation::NewBody);
+    const FeatureId across = addRectangle(doc, -5, 10, 35, 14);
+    addExtrude(doc, across, {15, 12}, 3.0, Operation::Cut);
+    const TopoRef first = faceAt(recompute(doc), gp_Pnt(5, 12, 3));
+    ASSERT_TRUE(first.twin.has_value());
+    const FeatureId pull = doc.add(OffsetFaceFeature{{first}, 1.0});
+    expectOk(doc, pull);
+    settle(doc, recompute(doc));
+    redraw(doc, across, 15, 10, 55, 14);
+    expectFailed(doc, pull, kFacesGone);
+}
+
+TEST(Naming, ASlotMovedAcrossAPickedHalfNeverGivesItTheOther)
+{
+    for (const LaterFeature state : {LaterFeature::Built, LaterFeature::Suppressed, LaterFeature::RolledBack}) {
+        for (const bool atOnce : {false, true}) {
+            SCOPED_TRACE(testing::Message() << static_cast<int>(state) << " " << atOnce);
+            Block b = block();
+            const FeatureId slot = addRectangle(b.doc, 28, -5, 32, 35);
+            addExtrude(b.doc, slot, {30, 15}, 3.0, Operation::Cut);
+            const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 0))}, 2.0});
+            const auto move = [&] { redraw(b.doc, slot, 5, -5, 9, 35); };
+            const auto split = [&] {
+                addExtrude(b.doc, addRectangle(b.doc, 40, -5, 44, 35), {42, 15}, 3.0, Operation::Cut);
+            };
+            if (atOnce) {
+                editBefore(b.doc, pull, state, {[&] {
+                               move();
+                               split();
+                           }});
+            } else {
+                editBefore(b.doc, pull, state, {move, split});
+            }
+            expectOk(b.doc, pull);
+            EXPECT_NEAR(totalVolume(recompute(b.doc)), box({}) - 8.0 * kDepth * 3.0 + 5.0 * kDepth * 2.0, kTolerance);
+            EXPECT_TRUE(geometry::findFace(recompute(b.doc).bodies.at(0).shape, gp_Pnt(2, 15, -2), 1e-6));
+        }
+    }
+}
+
+TEST(Naming, ThePieceUnderThePointIsNotTakenWhenItIsTheOtherHalf)
+{
+    for (const LaterFeature state : {LaterFeature::Built, LaterFeature::Suppressed, LaterFeature::RolledBack}) {
+        for (const bool split : {false, true}) {
+            SCOPED_TRACE(testing::Message() << static_cast<int>(state) << " " << split);
+            Block b = block();
+            const FeatureId slot = addRectangle(b.doc, 28, -5, 32, 35);
+            addExtrude(b.doc, slot, {30, 15}, 3.0, Operation::Cut);
+            const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 0))}, 2.0});
+            editBefore(b.doc, pull, state, {[&] {
+                           redraw(b.doc, slot, -5, -5, 9, 35);
+                           if (split) {
+                               addExtrude(b.doc, addRectangle(b.doc, 45, -5, 49, 35), {47, 15}, 3.0, Operation::Cut);
+                           }
+                       }});
+            expectFailed(b.doc, pull, kFacesGone);
+            editBefore(b.doc, pull, state, {[&] { resize(b, {.height = 12.0}); }});
+            expectFailed(b.doc, pull, kFacesGone);
+            editBefore(b.doc, pull, state, {[&] { redraw(b.doc, slot, 28, -5, 32, 35); }});
+            expectOk(b.doc, pull);
+        }
+    }
+}
+
+TEST(Naming, EditsBehindTheMarkerFindTheSameHalfOrSaySo)
+{
+    for (const LaterFeature state : {LaterFeature::Built, LaterFeature::Suppressed, LaterFeature::RolledBack}) {
+        SCOPED_TRACE(static_cast<int>(state));
+        Block b = block();
+        const FeatureId slot = addRectangle(b.doc, 28, -5, 32, 35);
+        dataOf<ExtrudeFeature>(b.doc, addExtrude(b.doc, slot, {30, 15}, 3.0, Operation::Cut)).end = ExtrudeEnd::All;
+        const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 10))}, 2.0});
+        editBefore(b.doc, pull, state,
+                   {[&] { resize(b, {.height = 12.0}); }, [&] { redraw(b.doc, slot, 5, -5, 9, 35); }});
+        expectOk(b.doc, pull);
+        EXPECT_NEAR(totalVolume(recompute(b.doc)), 56.0 * kDepth * 12.0 + 5.0 * kDepth * 2.0, kTolerance);
+        editBefore(b.doc, pull, state, {[&] { resize(b, {.height = 14.0}); }, [&] { addThroughSlot(b.doc, 40.0); }});
+        if (state == LaterFeature::RolledBack) {
+            expectFailed(b.doc, pull, kFacesGone);
+            continue;
+        }
+        expectOk(b.doc, pull);
+        EXPECT_NEAR(totalVolume(recompute(b.doc)), 52.0 * kDepth * 14.0 + 5.0 * kDepth * 2.0, kTolerance);
+    }
+}
+TEST(Naming, AHalfCutTwiceBehindTheMarkerIsLostWhenItsMiddleLiesUnderThePoint)
+{
+    for (const LaterFeature state : {LaterFeature::Built, LaterFeature::RolledBack}) {
+        SCOPED_TRACE(static_cast<int>(state));
+        Block b = block();
+        addExtrude(b.doc, addRectangle(b.doc, 28, -5, 32, 35), {30, 15}, 3.0, Operation::Cut);
+        const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 0))}, 2.0});
+        const auto cutAt = [&](double from) {
+            addExtrude(b.doc, addRectangle(b.doc, from, -5, from + 4.0, 35), {from + 2.0, 15}, 3.0, Operation::Cut);
+        };
+        editBefore(b.doc, pull, state, {[&] { cutAt(5.0); }, [&] { cutAt(19.0); }});
+        if (state == LaterFeature::RolledBack) {
+            expectFailed(b.doc, pull, kFacesGone);
+        } else {
+            expectOk(b.doc, pull);
+        }
+    }
+}
+
+TEST(Naming, ALostHalfOfATopStaysLostWhenTheHeightChangedMeanwhile)
+{
+    Block b = block();
+    const FeatureId slot = addRectangle(b.doc, 28, -5, 32, 35);
+    dataOf<ExtrudeFeature>(b.doc, addExtrude(b.doc, slot, {30, 15}, 3.0, Operation::Cut)).end = ExtrudeEnd::All;
+    const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 10))}, 2.0});
+    editBefore(b.doc, pull, LaterFeature::Built,
+               {[&] { redraw(b.doc, slot, -5, -5, 32, 35); }, [&] { resize(b, {.height = 12.0}); },
+                [&] { redraw(b.doc, slot, 28, -5, 32, 35); }});
+    expectFailed(b.doc, pull, kFacesGone);
+    editBefore(b.doc, pull, LaterFeature::Built, {[&] { resize(b, {}); }});
+    expectOk(b.doc, pull);
+}
+
+TEST(Naming, AHalfIsLostWhenItsBodyMovedAwayWhileItsSlotWasOff)
+{
+    for (const auto& [away, found] : {std::pair{40.0, false}, std::pair{-30.0, true}}) {
+        SCOPED_TRACE(away);
+        Block b = block();
+        const FeatureId slot = addExtrude(b.doc, addRectangle(b.doc, 28, -5, 32, 35), {30, 15}, 3.0, Operation::Cut);
+        MoveFeature aside;
+        aside.bodies.add(MovedBody(b.pad, 0));
+        const FeatureId move = b.doc.add(std::move(aside));
+        const FeatureId pull = b.doc.add(OffsetFaceFeature{{faceAt(recompute(b.doc), gp_Pnt(14, 15, 0))}, 2.0});
+        editBefore(b.doc, pull, LaterFeature::Built,
+                   {[&] { b.doc.find(slot)->suppressed = true; },
+                    [&] { dataOf<MoveFeature>(b.doc, move).translation = gp_Vec(away, 0, 0); },
+                    [&] { b.doc.find(slot)->suppressed = false; }});
+        if (!found) {
+            expectFailed(b.doc, pull, kFacesGone);
+            continue;
+        }
+        expectOk(b.doc, pull);
+        EXPECT_TRUE(geometry::findFace(recompute(b.doc).bodies.at(0).shape, gp_Pnt(14 + away, 15, -2), 1e-6));
+    }
 }
 
 TEST(Naming, AFilletOnAnEdgeThatIsSplitLaterRoundsBothPieces)

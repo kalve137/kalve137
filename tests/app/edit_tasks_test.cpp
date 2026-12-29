@@ -17,7 +17,7 @@
 #include "sketch/build.h"
 #include "sketch/profiles.h"
 
-#include "name_designs.h"
+#include "../core/name_designs.h"
 
 #include <gtest/gtest.h>
 
@@ -718,7 +718,7 @@ TEST_P(EditTasks, WallsMeasuredAgainAfterASlotMoved)
     EXPECT_NEAR(distanceBetween(gp_Pnt(24, 15, 8), gp_Pnt(40, 15, 8)), 16.0, kLengthTolerance);
 }
 
-TEST_P(EditTasks, DISABLED_ALostHalfDoesNotComeBackElsewhere)
+TEST_P(EditTasks, ALostHalfDoesNotComeBackElsewhere)
 {
     addPlate();
     const FeatureId sketch = addRectangleOn({}, 28, 0, 32, 30);
