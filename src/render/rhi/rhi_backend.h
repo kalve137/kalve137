@@ -192,6 +192,8 @@ private:
     struct AnnotationGpu {
         std::uint64_t revision = 0;
         std::uint64_t atlasRevision = 0;
+        bool onGrid = false;
+        std::unique_ptr<GlyphAtlas> glyphs;
         Geometry quads;
         Owned<QRhiTexture> atlas;
         Owned<QRhiShaderResourceBindings> bindings;
@@ -286,8 +288,9 @@ private:
     bool createSketchShared();
     bool refreshActiveSketch(const ActiveSketchDraw& sketch, QRhiResourceUpdateBatch* updates);
     void drawActiveSketch(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
-    bool refreshAnnotations(const AnnotationDraw& annotations, double ratio, QRhiResourceUpdateBatch* updates);
-    bool uploadAtlas(QRhiResourceUpdateBatch* updates);
+    bool refreshAnnotations(const AnnotationDraw& annotations, double ratio, AnnotationGpu& text,
+                            QRhiResourceUpdateBatch* updates);
+    bool uploadAtlas(AnnotationGpu& text, QRhiResourceUpdateBatch* updates) const;
     bool createHandleShared();
     bool createHandlePipelines(QRhiRenderPassDescriptor* pass, int samples);
     bool refreshHandles(const HandleDraw& handles, QRhiResourceUpdateBatch* updates);
@@ -343,6 +346,7 @@ private:
     Owned<QRhiShaderResourceBindings> m_overlayHoverBindings;
     Owned<QRhiGraphicsPipeline> m_gridWash;
     Owned<QRhiGraphicsPipeline> m_gridLines;
+    Owned<QRhiGraphicsPipeline> m_gridText;
     Owned<QRhiGraphicsPipeline> m_datumFill;
     Owned<QRhiGraphicsPipeline> m_datumLines;
     Owned<QRhiGraphicsPipeline> m_originFill;
@@ -363,8 +367,8 @@ private:
     Owned<QRhiGraphicsPipeline> m_viewCubeLabels;
     ViewCubeGpu m_viewCube;
     QString m_textFamily = QStringLiteral("Roboto");
-    std::unique_ptr<GlyphAtlas> m_atlas;
     AnnotationGpu m_annotations;
+    AnnotationGpu m_gridLabels{.onGrid = true};
     HighlightGpu m_highlight;
     GridGpu m_grid;
     DatumGpu m_datums;

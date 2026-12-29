@@ -10,9 +10,12 @@
 #include "core/feature.h"
 #include "geometry/shapes.h"
 #include "pair_shots.h"
+#include "render/grid.h"
+#include "render/grid_overlay.h"
 #include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "scenario.h"
+#include "sketch/sketch.h"
 #include "ui_driver.h"
 #include "viewer/occt_view_widget.h"
 
@@ -22,7 +25,9 @@
 #include <QPointF>
 #include <QPolygonF>
 #include <QRect>
+#include <QRectF>
 #include <QSize>
+#include <QSizeF>
 #include <QString>
 #include <QTest>
 
@@ -39,6 +44,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -58,6 +64,11 @@ constexpr double kSmallBody = 5.0;
 constexpr QSize kRimCrop{64, 48};
 constexpr int kRimZoom = 8;
 constexpr double kRimLeakShare = 0.25;
+constexpr int kLabelInk = 12;
+constexpr double kLabelTolerance = 3.0;
+constexpr int kLabelColorTolerance = 24;
+constexpr QSizeF kLabelArea(28.0, 14.0);
+constexpr std::size_t kLabelsSeen = 10;
 constexpr std::array kProjections{camera::Projection::Perspective, camera::Projection::Orthographic};
 constexpr std::array kElevations{40.0, 12.0, -12.0, -40.0};
 constexpr std::array kBelowElevations{-12.0, -40.0};
@@ -205,6 +216,53 @@ std::vector<double> lineCenters(const QImage& image, int row)
         }
     }
     return centers;
+}
+
+core::Document dimensionedSketch()
+{
+    core::Document document = blockDocument();
+    core::SketchFeature feature;
+    sketch::Sketch& s = feature.sketch;
+    const sketch::Id a = s.addPoint({28.0, -34.0});
+    const sketch::Id b = s.addPoint({68.0, -34.0});
+    const sketch::Id c = s.addPoint({68.0, -12.0});
+    const sketch::Id d = s.addPoint({28.0, -12.0});
+    const sketch::Id bottom = s.addLine(a, b);
+    s.addLine(b, c);
+    s.addLine(c, d);
+    s.addLine(d, a);
+    s.addConstraint(sketch::ConstraintKind::Horizontal, {bottom});
+    s.addConstraint(sketch::ConstraintKind::Distance, {bottom}, 40.0);
+    document.add(std::move(feature));
+    return document;
+}
+
+struct Ink {
+    QRect box;
+    QRgb strongest = 0;
+};
+
+Ink labelInk(const QImage& plain, const QImage& labeled, QPointF at, bool alongV, double ratio)
+{
+    const QPointF corner = at - (alongV ? QPointF(kLabelArea.width() - 1.0, kLabelArea.height() / 2.0)
+                                        : QPointF(kLabelArea.width() / 2.0, 0.0));
+    const QRect window = QRectF(corner * ratio, kLabelArea * ratio).toAlignedRect() & plain.rect();
+    Ink ink;
+    int most = 0;
+    for (int y = window.top(); y <= window.bottom(); ++y) {
+        for (int x = window.left(); x <= window.right(); ++x) {
+            const int gap = gapOf(plain.pixel(x, y), labeled.pixel(x, y));
+            if (gap < kLabelInk) {
+                continue;
+            }
+            ink.box |= QRect(x, y, 1, 1);
+            if (gap > most) {
+                most = gap;
+                ink.strongest = labeled.pixel(x, y);
+            }
+        }
+    }
+    return ink;
 }
 
 class GridPairTest : public testing::Test {
@@ -448,6 +506,76 @@ TEST_F(GridPairTest, GridLinesLandOnTheOldViewsLines)
         const double cell = std::ranges::min(gaps);
         for (const double gap : gaps) {
             EXPECT_NEAR(gap, cell, kLineTolerance) << stem << ": new lines keep one step";
+        }
+    }
+}
+
+TEST_F(GridPairTest, SketchLabelsSitWhereTheOldViewsDo)
+{
+    if (const std::optional<std::string> missing = viewportMissing()) {
+        GTEST_SKIP() << *missing;
+    }
+    ASSERT_TRUE(start()) << kViewportDidNotStart;
+    const core::Document document = dimensionedSketch();
+    load(document);
+    for (app::MainWindow* window : {m_old.get(), m_new.get()}) {
+        window->beginSketch(document.features().back().id);
+    }
+    EXPECT_TRUE(m_new->viewport()->grid().settings().labels) << "a sketch shows labels by default";
+    std::ofstream table(m_folder / "grid-labels.tsv");
+    table << "view\tlabel\told box\tnew box\told color\tnew color\n";
+    const auto setLabels = [&](bool shown) {
+        render::GridSettings settings = m_new->viewport()->grid().settings();
+        settings.labels = shown;
+        m_new->viewport()->setGrid(settings);
+        m_old->oldView()->setGridLabels(shown);
+    };
+    const auto text = [](const QRect& box) {
+        return std::format("{},{} {}x{}", box.x(), box.y(), box.width(), box.height());
+    };
+    for (const auto& [scheme, theme] :
+         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+        app::theme::setScheme(scheme);
+        const QRgb color = app::theme::palette().viewport.gridLabel.rgb();
+        for (const auto& [name, elevation, projection] :
+             {std::tuple{"above", 90.0, camera::Projection::Orthographic},
+              std::tuple{"across", 35.0, camera::Projection::Perspective},
+              std::tuple{"below", -60.0, camera::Projection::Perspective}}) {
+            if (scheme == app::theme::Scheme::Light && elevation != 90.0 && !fullChecks()) {
+                continue;
+            }
+            const std::string stem = std::format("sketch labels {} {}", name, theme);
+            setLabels(false);
+            const Shots plain = grabPair(*m_old, *m_new, orbit({10.0, -5.0, 0.0}, -90.0, elevation, 130.0, projection));
+            setLabels(true);
+            const Shots labeled = shoot([](app::MainWindow&) {}, stem);
+            const render::GridPlane plane = m_new->viewport()->grid().settings().plane;
+            const std::vector<render::GridLabel> labels = render::gridLabels(m_new->viewport()->grid().layout());
+            const double ratio = labeled.viewport.pixelRatio;
+            std::size_t seen = 0;
+            for (const render::GridLabel& label : labels) {
+                const QPointF at =
+                    screenOf(labeled.camera, labeled.viewport, render::gridPoint(plane, label.at.u, label.at.v));
+                const Ink old = labelInk(plain.old, labeled.old, at, label.alongV, ratio);
+                const Ink fresh = labelInk(plain.fresh, labeled.fresh, at, label.alongV, ratio);
+                table << stem << '\t' << label.text << '\t' << text(old.box) << '\t' << text(fresh.box) << '\t'
+                      << hex(old.strongest) << '\t' << hex(fresh.strongest) << '\n';
+                EXPECT_EQ(fresh.box.isNull(), old.box.isNull()) << stem << " " << label.text;
+                if (old.box.isNull() || fresh.box.isNull()) {
+                    continue;
+                }
+                ++seen;
+                EXPECT_LE(std::abs(fresh.box.left() - old.box.left()), kLabelTolerance * ratio)
+                    << stem << " " << label.text;
+                EXPECT_LE(std::abs(fresh.box.right() - old.box.right()), kLabelTolerance * ratio)
+                    << stem << " " << label.text;
+                EXPECT_LE(std::abs(fresh.box.top() - old.box.top()), kLabelTolerance * ratio)
+                    << stem << " " << label.text;
+                EXPECT_LE(std::abs(fresh.box.bottom() - old.box.bottom()), kLabelTolerance * ratio)
+                    << stem << " " << label.text;
+                EXPECT_LE(gapOf(fresh.strongest, color), kLabelColorTolerance) << stem << " " << label.text;
+            }
+            EXPECT_GE(seen, kLabelsSeen) << stem;
         }
     }
 }

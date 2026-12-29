@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "render/grid.h"
 #include "render/rhi/glyph_atlas.h"
 #include "render/rhi/rhi_backend.h"
+#include "render/style.h"
 
 #include <QImage>
 #include <rhi/qrhi.h>
@@ -15,57 +17,59 @@ namespace kalve137::render {
 void RhiBackend::setTextFamily(const QString& family)
 {
     m_textFamily = family;
-    if (m_atlas != nullptr) {
-        m_atlas->setFamily(family);
+    for (const AnnotationGpu* text : {&m_annotations, &m_gridLabels}) {
+        if (text->glyphs != nullptr) {
+            text->glyphs->setFamily(family);
+        }
     }
     m_viewCube.ratio = 0.0;
 }
 
-bool RhiBackend::uploadAtlas(QRhiResourceUpdateBatch* updates)
+bool RhiBackend::uploadAtlas(AnnotationGpu& text, QRhiResourceUpdateBatch* updates) const
 {
-    const QImage image = m_atlas->image().convertToFormat(QImage::Format_RGBA8888);
-    if (m_annotations.atlas == nullptr || m_annotations.atlas->pixelSize() != image.size()) {
-        m_annotations.bindings.reset();
-        m_annotations.atlas.reset(m_rhi->newTexture(QRhiTexture::RGBA8, image.size()));
-        if (!m_annotations.atlas->create()) {
-            m_annotations.atlas.reset();
+    const QImage image = text.glyphs->image().convertToFormat(QImage::Format_RGBA8888);
+    if (text.atlas == nullptr || text.atlas->pixelSize() != image.size()) {
+        text.bindings.reset();
+        text.atlas.reset(m_rhi->newTexture(QRhiTexture::RGBA8, image.size()));
+        if (!text.atlas->create()) {
+            text.atlas.reset();
             return false;
         }
-        m_annotations.bindings = bindingsFor(m_annotations.atlas.get());
-        if (m_annotations.bindings == nullptr) {
+        text.bindings = bindingsWith(text.atlas.get(), text.onGrid ? m_gridUniforms.get() : m_uniforms.get());
+        if (text.bindings == nullptr) {
             return false;
         }
     }
-    updates->uploadTexture(m_annotations.atlas.get(),
+    updates->uploadTexture(text.atlas.get(),
                            QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(image)));
-    m_annotations.atlasRevision = m_atlas->revision();
+    text.atlasRevision = text.glyphs->revision();
     return true;
 }
 
-bool RhiBackend::refreshAnnotations(const AnnotationDraw& annotations, double ratio, QRhiResourceUpdateBatch* updates)
+bool RhiBackend::refreshAnnotations(const AnnotationDraw& annotations, double ratio, AnnotationGpu& text,
+                                    QRhiResourceUpdateBatch* updates)
 {
     if (annotations.empty()) {
-        m_annotations.quads.count = 0;
-        m_annotations.revision = annotations.revision;
+        text.quads.count = 0;
+        text.revision = annotations.revision;
         return true;
     }
-    if (m_atlas == nullptr) {
-        m_atlas = std::make_unique<GlyphAtlas>(m_textFamily);
+    if (text.glyphs == nullptr) {
+        text.glyphs = std::make_unique<GlyphAtlas>(m_textFamily, text.onGrid ? kGridLabelPixels : kLabelTextPixels);
     }
-    m_atlas->prepare(ratio, annotations.labels);
-    const bool atlasChanged = m_atlas->revision() != m_annotations.atlasRevision;
-    if (atlasChanged && !uploadAtlas(updates)) {
-        m_annotations.quads.count = 0;
-        return false;
-    }
-    if (!atlasChanged && annotations.revision == m_annotations.revision && m_annotations.quads.count > 0) {
+    if (annotations.revision == text.revision && text.quads.count > 0 && text.glyphs->isReady(ratio)) {
         return true;
     }
-    const std::vector<AnnotationQuad> quads = layoutAnnotations(annotations, m_atlas->layout());
-    if (!uploadInto(quads.data(), quads.size() * sizeof(AnnotationQuad), quads.size(), m_annotations.quads, updates)) {
+    text.glyphs->prepare(ratio, annotations.labels);
+    if (text.glyphs->revision() != text.atlasRevision && !uploadAtlas(text, updates)) {
+        text.quads.count = 0;
         return false;
     }
-    m_annotations.revision = annotations.revision;
+    const std::vector<AnnotationQuad> quads = layoutAnnotations(annotations, text.glyphs->layout());
+    if (!uploadInto(quads.data(), quads.size() * sizeof(AnnotationQuad), quads.size(), text.quads, updates)) {
+        return false;
+    }
+    text.revision = annotations.revision;
     return true;
 }
 

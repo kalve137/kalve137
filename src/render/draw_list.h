@@ -149,6 +149,7 @@ struct GridDraw {
     std::uint64_t revision = 0;
     std::span<const OverlayVertex> wash;
     std::span<const OverlayLine> lines;
+    std::span<const Label> labels;
     Normal shift{};
     std::array<float, 4> plane{};
     bool behind = false;

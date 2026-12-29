@@ -85,6 +85,17 @@ TEST(Annotations, ALabelPadsItsTextToAnEvenSizeAndSetsGlyphsOnOneBaseline)
     EXPECT_EQ(quads[1].color, kInk);
 }
 
+TEST(Annotations, ALabelHeldByAnEdgePutsItsTextAtTheAnchor)
+{
+    const AtlasLayout atlas = atlasAt(1.0);
+    const std::vector<Label> labels{{.glyphs = U"12", .hold = LabelHold::Top},
+                                    {.glyphs = U"12", .hold = LabelHold::Right}};
+    const std::vector<AnnotationQuad> quads = layoutAnnotations(drawOf({}, labels), atlas);
+    ASSERT_EQ(quads.size(), 6U);
+    EXPECT_EQ(quads[0].corner, (PixelOffset{-16.0F, static_cast<float>(-kLabelPadY)}));
+    EXPECT_EQ(quads[3].corner, (PixelOffset{-32.0F + static_cast<float>(kLabelPadX), -14.0F}));
+}
+
 TEST(Annotations, BlankGlyphsAdvanceWithoutAQuad)
 {
     const std::vector<Label> labels{{.glyphs = U"1 2"}};
