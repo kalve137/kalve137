@@ -315,6 +315,25 @@ TEST(Recompute, JoinThatTouchesNoBodyWarns)
     EXPECT_EQ(model.status.at(boss).message, "This join touches no body, so it is a body of its own");
 }
 
+TEST(Recompute, JoinSearchesNoneOfTheBodiesFarAway)
+{
+    constexpr int kFar = 700;
+    std::vector<geometry::StepPart> parts{{"Block", boxAt({0, 0, 0}, 40.0, 20.0, 10.0)}};
+    for (int i = 0; i < kFar; ++i) {
+        parts.push_back({"Far " + std::to_string(i), boxAt({100.0 + 20.0 * i, 0, 0}, 10.0, 10.0, 10.0)});
+    }
+    Document doc;
+    doc.add(ImportFeature{"assembly.step", std::move(parts)});
+    const FeatureId boss = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, Operation::Join);
+
+    const std::size_t before = geometry::touchSearches();
+    const Model model = recompute(doc);
+    EXPECT_EQ(geometry::touchSearches() - before, 1U) << "only the block it stands in";
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Ok) << model.status.at(boss).message;
+    EXPECT_EQ(model.bodies.size(), kFar + 1U);
+    EXPECT_NEAR(geometry::volume(model.bodies.front().shape), 8000.0 + std::numbers::pi * 25.0 * 5.0, 1e-3);
+}
+
 TEST(Recompute, ToolsKeepSurfaceBodies)
 {
     const std::vector<geometry::StepPart> parts{

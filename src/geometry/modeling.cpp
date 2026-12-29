@@ -36,11 +36,13 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Geom2d_Curve.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
 #include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
 #include <NCollection_Map.hxx>
 #include <Precision.hxx>
@@ -52,6 +54,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <gp.hxx>
 #include <gp_Ax3.hxx>
@@ -63,6 +66,7 @@
 #include <gp_Trsf.hxx>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -80,9 +84,60 @@ constexpr double kOffsetTolerance = 1e-4;
 constexpr double kMinDistance = 1e-6;
 constexpr double kMinOverlap = 1e-6;
 constexpr double kTouchDistance = 1e-6;
+constexpr double kInsideMargin = 1e-3;
 constexpr double kHoleEntryMargin = 0.01;
 constexpr double kShellWallSlack = 2.0;
 constexpr double kTangentAngle = std::numbers::pi / 180.0;
+
+std::atomic<std::size_t> g_touchSearches = 0;
+
+std::optional<TopoDS_Compound> facesMeeting(const TopoDS_Shape& shape, const Bnd_Box& box)
+{
+    BRep_Builder builder;
+    std::optional<TopoDS_Compound> faces;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        if (box.IsOut(boxAround(it.Current()))) {
+            continue;
+        }
+        if (!faces) {
+            builder.MakeCompound(faces.emplace());
+        }
+        builder.Add(*faces, it.Current());
+    }
+    return faces;
+}
+
+bool surfacesTouch(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    ++g_touchSearches;
+    const BRepExtrema_DistShapeShape distance(a, b);
+    if (!distance.IsDone()) {
+        fail("Could not check for touching");
+    }
+    return distance.Value() <= kTouchDistance;
+}
+
+bool holdsVertexOf(const TopoDS_Shape& solid, const TopoDS_Shape& other)
+{
+    if (solid.ShapeType() != TopAbs_SOLID && solid.ShapeType() != TopAbs_COMPSOLID) {
+        return false;
+    }
+    const Bnd_Box box = boxAround(solid);
+    BRepClass3d_SolidClassifier classifier(solid);
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> vertices;
+    TopExp::MapShapes(other, TopAbs_VERTEX, vertices);
+    for (int i = 1; i <= vertices.Extent(); ++i) {
+        const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
+        if (box.IsOut(point)) {
+            continue;
+        }
+        classifier.Perform(point, kInsideMargin);
+        if (classifier.State() == TopAbs_IN) {
+            return true;
+        }
+    }
+    return false;
+}
 
 TopoDS_Shape unify(const TopoDS_Shape& shape, BRepTools_History* history = nullptr)
 {
@@ -484,12 +539,18 @@ bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b)
 bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b)
 {
     return attempted("Could not check for touching", [&] {
-        const BRepExtrema_DistShapeShape distance(a, b);
-        if (!distance.IsDone()) {
-            fail("Could not check for touching");
+        const Bnd_Box around = boxAround(b, kTouchDistance);
+        if (around.IsOut(boxAround(a))) {
+            return false;
         }
-        return distance.Value() <= kTouchDistance;
+        const std::optional<TopoDS_Compound> near = facesMeeting(a, around);
+        return (near && surfacesTouch(*near, b)) || holdsVertexOf(a, b);
     });
+}
+
+std::size_t touchSearches()
+{
+    return g_touchSearches;
 }
 
 bool holdsSolid(const TopoDS_Shape& shape)
