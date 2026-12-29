@@ -101,6 +101,7 @@ std::optional<ProfilePick> profilePick(const SketchState& state, std::size_t pro
 std::vector<std::optional<std::size_t>> resolveProfiles(const SketchState& state,
                                                         const std::vector<ProfilePick>& picks);
 void keyProfiles(Document& document, const Model& model);
+void keepSketchPlanes(Document& document, const Model& model);
 
 geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,
                                   const std::vector<TopoDS_Face>& profiles, const gp_Vec& from, const gp_Vec& to);

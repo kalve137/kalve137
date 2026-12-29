@@ -108,6 +108,7 @@ void NameCompleter::insert(const QString& name)
     const QString text = m_edit->text();
     m_edit->setText(text.left(start) + name + text.mid(end));
     m_edit->setCursorPosition(start + static_cast<int>(name.size()));
+    m_edit->setModified(true);
     m_justCompleted = true;
     QTimer::singleShot(0, this, [this] { m_justCompleted = false; });
     emit m_edit->textEdited(m_edit->text());

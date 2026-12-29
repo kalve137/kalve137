@@ -61,9 +61,9 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
     m_recentValues = new RecentValuesMenu(
         m_valueEditor, [this] { return m_valueQuantity; },
         [this](double value) {
-            m_valueEditor->setText(formatValue(value));
+            showValue(value, {});
             m_valueEditor->selectAll();
-            previewValue(m_valueEditor->text());
+            previewValue();
         });
     m_valueNames = new NameCompleter(m_valueEditor, [this]() -> std::optional<core::ParameterValues> {
         if (!m_valueTakesNames) {
@@ -77,7 +77,7 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
             return;
         }
         m_valueNames->hide();
-        const TypedValue typed = readTyped(m_valueEditor->text(), m_valueQuantity, valueNames());
+        const TypedValue typed = enteredValue();
         if (typed.error) {
             if (m_valueTakesNames) {
                 m_valueError->showError(*typed.error);
@@ -513,9 +513,6 @@ void SketchEditor::seed()
 {
     const core::SketchFeature* data = feature();
     m_current = data->sketch;
-    if (data->projections.empty()) {
-        return;
-    }
     const auto state = m_session.model().sketches.find(m_sketchId);
     if (state == m_session.model().sketches.end()) {
         return;
@@ -739,7 +736,7 @@ void SketchEditor::onMove(QPointF pos, Qt::MouseButtons buttons)
             const int side = sketch::offsetSide(current(), *chain, *p);
             if (side != 0 && side != m_offsetSide) {
                 m_offsetSide = side;
-                previewValue(m_valueEditor->text());
+                previewValue();
             }
         }
     }
@@ -839,6 +836,10 @@ void SketchEditor::clickSelect(const Hit& hit, Qt::KeyboardModifiers modifiers)
 
 bool SketchEditor::commit(const QString& label, sketch::Sketch candidate)
 {
+    if (candidate == current()) {
+        redraw();
+        return true;
+    }
     const sketch::SolveResult result = sketch::solve(candidate);
     if (!result.solved || !result.conflicting.empty()) {
         emit message(tr("That would over-constrain the sketch"));

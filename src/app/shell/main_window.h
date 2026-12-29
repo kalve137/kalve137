@@ -68,6 +68,7 @@ class LoadProgress;
 struct FindingState;
 struct ImportedStep;
 struct LoadedDesign;
+struct Pick;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -115,8 +116,8 @@ private:
     void stopPickingPlane();
     void updatePickMode();
     void leaveModes();
-    void createSketchOn(const gp_Ax3& plane, const std::string& planeName, core::FeatureId planeFeature = 0,
-                        std::optional<core::TopoRef> face = std::nullopt);
+    std::optional<core::SketchFeature> sketchOn(const Pick& pick) const;
+    void createSketch(core::SketchFeature sketch);
     bool sceneIsEmpty() const;
     void finishSketch();
     void editFeature(core::FeatureId id);

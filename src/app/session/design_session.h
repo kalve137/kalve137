@@ -47,7 +47,7 @@ public:
     void reset(core::Document document, std::filesystem::path path);
     void adopt(LoadedDesign& design, bool dirty);
     const std::filesystem::path& path() const { return m_path; }
-    bool isDirty() const { return m_dirty; }
+    bool isDirty() const { return m_visibilityUnsaved || !m_undo.isSaved(); }
     void markSaved(std::filesystem::path path);
     QString displayName() const;
 
@@ -71,7 +71,7 @@ private:
     void rebuild();
     void publish();
     void jump();
-    void markUnsaved();
+    void markVisibilityUnsaved();
 
     core::Document m_document;
     core::Model m_model;
@@ -80,7 +80,7 @@ private:
     pick::SceneRays m_rays;
     core::UndoStack m_undo;
     std::filesystem::path m_path;
-    bool m_dirty = false;
+    bool m_visibilityUnsaved = false;
     double m_recomputeMs = 0.0;
 };
 

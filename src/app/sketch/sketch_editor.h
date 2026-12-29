@@ -281,9 +281,11 @@ private:
     void promptValue(QPointF pos, double initial, core::Quantity quantity, sketch::Id label,
                      std::function<void(double, const std::string&)> apply,
                      std::function<sketch::Sketch(double)> preview = {},
-                     std::optional<QString> expression = std::nullopt);
+                     const std::optional<QString>& expression = std::nullopt);
     ParameterSource valueNames() const;
-    void previewValue(const QString& text);
+    void showValue(double value, const QString& expression);
+    TypedValue enteredValue() const;
+    void previewValue();
     void closeValueEditor();
     void resetProgress();
     void dropDrag();
@@ -373,6 +375,7 @@ private:
     sketch::Id m_editingLabel = 0;
     std::optional<QRectF> m_editedLabel;
     core::Quantity m_valueQuantity = core::Quantity::Length;
+    TypedValue m_shownValue;
     SketchInputs* m_inputs = nullptr;
     sketch::Id m_chainLine = 0;
 

@@ -64,6 +64,7 @@ void answerFile(const std::filesystem::path& path);
 void answerMessage(QMessageBox::StandardButton button);
 void answerText(const QString& text);
 void chooseFromMenu(const QString& item);
+QWidget* openMarkingMenu();
 std::size_t pendingAnswers();
 bool paintsAccent(QWidget& button);
 bool drawsReferenceColors(const viewer::OcctViewWidget& oldView);

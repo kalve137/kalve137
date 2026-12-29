@@ -46,6 +46,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Finish Sketch stays visible in narrow windows, next to a button for tools that don't fit
 - Viewport lines and grid labels follow display scaling
 - Designs save in newer file format that 0.1.0 can't open. Designs from 0.1.0 open as before
+- New Extrude or Revolve joins when it touches a body and makes new body when it touches none, until operation is chosen by hand
 
 ### Fixed
 
@@ -79,6 +80,16 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - STEP import names unnamed parts after their folder or file
 - Damaged shape file shows message instead of crashing Kalve 137
 - Extrude and Revolve follow their sketch profiles when size changes move them
+- Sketch on face that was selected first follows that face
+- Enter in value box that wasn't edited keeps every digit and parameter formula
+- Opened sketch shows shape its parameters give
+- Join that touches no body shows warning instead of silently adding second body
+- Sketch stays at its last place when its face goes
+- Undo and redo name step they changed in status bar
+- Panel names hidden bodies that Extrude, Revolve or Hole also changes
+- Appearance of faces opens on faces, so next face joins it instead of coloring whole body
+- Undo back to last save counts as saved again
+- OK in panel and Enter in dimension without change add no undo step and keep redo
 
 ## [0.1.0] - 2026-11-11
 

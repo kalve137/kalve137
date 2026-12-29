@@ -7,12 +7,14 @@
 #include "core/parameter_table.h"
 #include "core/serialization.h"
 #include "core/shape_store.h"
+#include "geometry/modeling.h"
 #include "geometry/shapes.h"
 
 #include <gtest/gtest.h>
 
 #include <QString>
 
+#include <TopoDS_Face.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
@@ -165,6 +167,48 @@ TEST_F(DesignSessionTest, UndoRedoAndRestoreKeepVisibility)
     expectKept("undo of the restore");
 }
 
+TEST_F(DesignSessionTest, UndoBackToTheSaveIsSavedAgain)
+{
+    m_session.markSaved("part.k137");
+    movePin();
+    movePin();
+    m_session.undo();
+    EXPECT_TRUE(m_session.isDirty());
+    m_session.undo();
+    EXPECT_FALSE(m_session.isDirty());
+    m_session.redo();
+    EXPECT_TRUE(m_session.isDirty());
+
+    m_session.markSaved("part.k137");
+    m_session.undo();
+    EXPECT_TRUE(m_session.isDirty()) << "Undo behind the save differs from the file";
+    m_session.redo();
+    EXPECT_FALSE(m_session.isDirty());
+    m_session.undo();
+    movePin();
+    EXPECT_TRUE(m_session.isDirty()) << "Another edit took the place of the saved one";
+    m_session.undo();
+    EXPECT_TRUE(m_session.isDirty());
+
+    m_session.markSaved("part.k137");
+    movePin();
+    m_session.setOriginVisible(true);
+    m_session.undo();
+    EXPECT_TRUE(m_session.isDirty()) << "Undo keeps visibility, so the file still differs";
+}
+
+TEST_F(DesignSessionTest, ARecoveredDesignStaysUnsavedThroughUndo)
+{
+    LoadedDesign design;
+    design.document = m_session.document();
+    LoadProgress progress;
+    prepareDesign(design, progress);
+    m_session.adopt(design, true);
+    movePin();
+    m_session.undo();
+    EXPECT_TRUE(m_session.isDirty());
+}
+
 TEST_F(DesignSessionTest, AnItemThatTakesAnUndoneIdStartsVisible)
 {
     core::FeatureId first = 0;
@@ -233,6 +277,48 @@ TEST(DesignSessionProfiles, AnOlderPickGainsCurvesAtTheNextEdit)
     session.redo();
     EXPECT_EQ(curves(), std::vector<sketch::Id>{outline});
     EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
+}
+
+TEST(DesignSessionSketches, ASketchStaysAtItsLastPlaceWhenItsFaceGoes)
+{
+    DesignSession session;
+    core::FeatureId block = 0;
+    core::FeatureId sketch = 0;
+    session.edit(QStringLiteral("Block"), [&block](core::Document& document) {
+        core::SketchFeature circle;
+        circle.sketch.addCircle(circle.sketch.addPoint({0, 0}), 5.0);
+        core::ExtrudeFeature pad;
+        pad.profiles = {document.add(std::move(circle)), {{{0, 0}}}};
+        pad.distance = 10.0;
+        block = document.add(std::move(pad));
+    });
+    session.edit(QStringLiteral("Sketch"), [&](core::Document& document) {
+        const core::Body& body = session.model().bodies.front();
+        const gp_Pnt top(0.0, 0.0, 10.0);
+        const std::optional<TopoDS_Face> face = geometry::findFace(body.shape, top, 1e-6);
+        ASSERT_TRUE(face.has_value());
+        core::SketchFeature onTop;
+        onTop.plane = *geometry::planarFrame(*face);
+        onTop.face = core::faceRef(body, *face, top);
+        sketch = document.add(std::move(onTop));
+    });
+    const auto height = [&] { return session.model().sketches.at(sketch).plane.Location().Z(); };
+    session.edit(QStringLiteral("Grow"), [&](core::Document& document) {
+        std::get<core::ExtrudeFeature>(document.find(block)->data).distance = 25.0;
+    });
+    ASSERT_NEAR(height(), 25.0, kTolerance);
+
+    session.edit(QStringLiteral("Suppress"),
+                 [&](core::Document& document) { document.find(block)->suppressed = true; });
+    EXPECT_EQ(session.model().status.at(sketch).health, core::FeatureHealth::Warning);
+    EXPECT_NEAR(height(), 25.0, kTolerance);
+    session.edit(QStringLiteral("Rename"), [&](core::Document& document) { document.find(sketch)->name = "Lid"; });
+    EXPECT_NEAR(height(), 25.0, kTolerance) << "Place holds through edits without the face";
+
+    session.undo();
+    session.undo();
+    session.undo();
+    EXPECT_NEAR(height(), 10.0, kTolerance);
 }
 
 TEST(DesignSessionParameters, OneEditIsOneUndoStep)

@@ -84,7 +84,6 @@ bool FeaturePanel::handOffPressPull(const Pick& pick)
     switch (pick.kind) {
     case Pick::Kind::Profile: {
         core::ExtrudeFeature extrude;
-        extrude.operation = m_baseModel.bodies.empty() ? core::Operation::NewBody : core::Operation::Join;
         toggleProfile(extrude.profiles, pick);
         if (!extrude.profiles.seeds.empty()) {
             K137_DEBUG(Input, "Press Pull on a profile extrudes");

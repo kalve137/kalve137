@@ -66,11 +66,11 @@ ValueEdit::ValueEdit(core::Quantity quantity, double value, QWidget* parent)
             showText();
         }
     });
-    connect(this, &QLineEdit::textEdited, this, [this](const QString& text) {
+    connect(this, &QLineEdit::textEdited, this, [this] {
         if (m_error != nullptr) {
             m_error->dismiss();
         }
-        const TypedValue typed = readTyped(text, m_quantity, m_source);
+        const TypedValue typed = entered();
         setInvalid(typed.error.has_value());
         if (typed.error || !whole(typed.value) || typed.value < m_minimum || typed.value > m_maximum ||
             typed.value == m_value) {
@@ -98,8 +98,7 @@ void ValueEdit::setExpression(const QString& canonical)
 void ValueEdit::setValue(double value)
 {
     const double clamped = std::clamp(value, m_minimum, m_maximum);
-    if (const TypedValue typed = readTyped(text(), m_quantity, m_source);
-        hasFocus() && !typed.error && typed.value == clamped) {
+    if (const TypedValue typed = entered(); hasFocus() && !typed.error && typed.value == clamped) {
         m_value = clamped;
         return;
     }
@@ -116,6 +115,12 @@ void ValueEdit::setValue(double value)
     } else {
         showValue();
     }
+}
+
+void ValueEdit::replaceValue(double value)
+{
+    dropExpression();
+    setValue(value);
 }
 
 void ValueEdit::chooseValue(double value)
@@ -213,12 +218,24 @@ void ValueEdit::resizeEvent(QResizeEvent* event)
     showMark();
 }
 
+TypedValue ValueEdit::entered() const
+{
+    if (!isModified()) {
+        return {.value = m_committed, .canonical = m_expression.toStdString(), .error = {}};
+    }
+    return readTyped(text(), m_quantity, m_source);
+}
+
 bool ValueEdit::commit()
 {
     if (m_completer != nullptr) {
         m_completer->hide();
     }
-    const TypedValue typed = readTyped(text(), m_quantity, m_source);
+    if (!isModified()) {
+        showValue();
+        return true;
+    }
+    const TypedValue typed = entered();
     std::optional<core::ExpressionError> error = typed.error;
     if (!error && !whole(typed.value)) {
         error = core::ExpressionError{
@@ -263,6 +280,7 @@ bool ValueEdit::commit()
     if (rewritten) {
         emit expressionChanged(m_expression);
     }
+    emit textCommitted(m_value);
     return true;
 }
 
@@ -317,8 +335,8 @@ void ValueEdit::setInvalid(bool invalid)
 
 void ValueEdit::step(int steps)
 {
-    if (const std::optional<double> parsed = parseValue(text(), m_quantity)) {
-        m_value = *parsed;
+    if (const TypedValue typed = entered(); !typed.error) {
+        m_value = typed.value;
     }
     const double value = std::clamp(m_value + steps * m_step, m_minimum, m_maximum);
     m_value = value;

@@ -469,6 +469,16 @@ void chooseFromMenu(const QString& item)
     menuChoices().push_back(item);
 }
 
+QWidget* openMarkingMenu()
+{
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        if (widget->isVisible() && widget->inherits("kalve137::app::MarkingMenu")) {
+            return widget;
+        }
+    }
+    return nullptr;
+}
+
 std::size_t pendingAnswers()
 {
     const std::size_t count = answers().size() + menuChoices().size();

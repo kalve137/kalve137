@@ -13,6 +13,8 @@
 #include <QPoint>
 #include <QPointF>
 #include <QRect>
+#include <QTest>
+#include <QWidget>
 
 #include <gp_Pnt.hxx>
 #include <gtest/gtest.h>
@@ -21,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -28,6 +31,8 @@ namespace kalve137::uitest {
 namespace {
 
 using WorkflowTest = UiTest;
+
+constexpr QPoint kCreateSketchInMenu(0, 80);
 
 TEST_F(WorkflowTest, SketchesARectangleAndExtrudesIt)
 {
@@ -93,37 +98,65 @@ TEST_F(WorkflowTest, DimensionsTheSketchAndEditsItFromTheTimeline)
     EXPECT_NEAR(state["bodies"][0]["volume"].get<double>(), 60.0 * 20.0 * 10.0, 1e-6) << state.dump(2);
 }
 
-TEST_F(WorkflowTest, SketchOnAFaceFollowsTheFace)
+void expectSketchFollowsTheFace(UiDriver& ui, const std::function<void(const gp_Pnt&)>& startOn)
 {
-    block(*ui);
-    ui->trigger("Create Sketch");
-    ui->click(gp_Pnt(5, 3, kBlockHeight));
-    ASSERT_EQ(ui->state()["sketch"], 3) << ui->state().dump(2);
-    ui->trigger("Rectangle");
-    ui->click(gp_Pnt(-5, -5, kBlockHeight));
-    ui->click(gp_Pnt(5, 5, kBlockHeight));
-    ui->save("sketch on face");
-    ui->trigger("Finish Sketch");
-    extrude(*ui, "5");
+    block(ui);
+    startOn(gp_Pnt(5, 3, kBlockHeight));
+    ASSERT_EQ(ui.state()["sketch"], 3) << ui.state().dump(2);
+    ui.trigger("Rectangle");
+    ui.click(gp_Pnt(-5, -5, kBlockHeight));
+    ui.click(gp_Pnt(5, 5, kBlockHeight));
+    ui.save("sketch on face");
+    ui.trigger("Finish Sketch");
+    extrude(ui, "5");
     const auto total = [&] {
-        const nlohmann::json state = ui->state();
+        const nlohmann::json state = ui.state();
         double sum = 0.0;
         for (const nlohmann::json& body : state["bodies"]) {
             sum += body["volume"].get<double>();
         }
         return sum;
     };
-    ASSERT_NEAR(total(), kBlockVolume + 10.0 * 10.0 * 5.0, 1e-3) << ui->state().dump(2);
+    ASSERT_NEAR(total(), kBlockVolume + 10.0 * 10.0 * 5.0, 1e-3) << ui.state().dump(2);
 
-    ui->doubleClick(ui->timelineChip(2));
-    ASSERT_TRUE(ui->state()["featurePanel"]) << ui->state().dump(2);
-    ui->fill("Distance", "25");
-    ui->save("base grown");
-    const nlohmann::json state = ui->state();
+    ui.doubleClick(ui.timelineChip(2));
+    ASSERT_TRUE(ui.state()["featurePanel"]) << ui.state().dump(2);
+    ui.fill("Distance", "25");
+    ui.save("base grown");
+    const nlohmann::json state = ui.state();
     EXPECT_NEAR(total(), kBlockWidth * kBlockDepth * 25.0 + 10.0 * 10.0 * 5.0, 1e-3) << state.dump(2);
     for (const nlohmann::json& feature : state["features"]) {
         EXPECT_EQ(feature["health"], "ok") << feature.dump();
     }
+}
+
+TEST_F(WorkflowTest, SketchOnAFaceFollowsTheFace)
+{
+    expectSketchFollowsTheFace(*ui, [this](const gp_Pnt& face) {
+        ui->trigger("Create Sketch");
+        ui->click(face);
+    });
+}
+
+TEST_F(WorkflowTest, SketchOnASelectedFaceFollowsTheFace)
+{
+    expectSketchFollowsTheFace(*ui, [this](const gp_Pnt& face) {
+        ui->click(face);
+        ui->trigger("Create Sketch");
+    });
+}
+
+TEST_F(WorkflowTest, SketchFromTheMarkingMenuFollowsTheFace)
+{
+    expectSketchFollowsTheFace(*ui, [this](const gp_Pnt& face) {
+        const QPointF center = ui->at(face);
+        ui->click(center, Qt::RightButton);
+        QWidget* menu = openMarkingMenu();
+        ASSERT_NE(menu, nullptr);
+        const QPoint below = menu->mapFromGlobal(ui->canvas()->mapToGlobal(center)).toPoint() + kCreateSketchInMenu;
+        QTest::mouseClick(menu, Qt::LeftButton, {}, below);
+        ui->settle();
+    });
 }
 
 TEST_F(WorkflowTest, CutFromAFaceSketchGoesIntoTheBody)
