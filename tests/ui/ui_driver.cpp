@@ -216,6 +216,8 @@ protected:
             widget->setAttribute(Qt::WA_DontShowOnScreen, !m_onScreen);
         } else if (auto* menu = qobject_cast<QMenu*>(widget); menu != nullptr && event->type() == QEvent::Show) {
             answerMenu(*menu);
+        } else if (widget->objectName() == QStringLiteral("importProgress")) {
+            return false;
         } else if (event->type() == QEvent::Show && widget->isModal() && !answers().empty()) {
             DialogAnswer answer = std::move(answers().front());
             answers().pop_front();

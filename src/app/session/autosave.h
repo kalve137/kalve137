@@ -53,6 +53,7 @@ public:
 
     void discard();
     void writeNow();
+    void waitForWrite();
     void takeOver(Recovery& recovery);
     std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
@@ -66,7 +67,6 @@ private:
     void claimFile();
     void write();
     void onWritten(bool complete);
-    void waitForWrite();
 
     DesignSession& m_session;
     QTimer* m_timer = nullptr;
