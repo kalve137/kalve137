@@ -1,0 +1,940 @@
+{
+  "counters": {
+    "appearance": 3,
+    "body": 5,
+    "chamfer": 2,
+    "extrude": 2,
+    "fillet": 2,
+    "hole": 2,
+    "move": 1,
+    "offset_face": 2,
+    "pattern": 1,
+    "sketch": 4
+  },
+  "features": [
+    {
+      "data": {
+        "plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        },
+        "plane_name": "XY",
+        "sketch": {
+          "constraints": [],
+          "curves": [
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 6,
+              "kind": "line",
+              "points": [
+                2,
+                3
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 7,
+              "kind": "line",
+              "points": [
+                3,
+                4
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 8,
+              "kind": "line",
+              "points": [
+                4,
+                5
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 9,
+              "kind": "line",
+              "points": [
+                5,
+                2
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 14,
+              "kind": "line",
+              "points": [
+                10,
+                11
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 15,
+              "kind": "line",
+              "points": [
+                11,
+                12
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 16,
+              "kind": "line",
+              "points": [
+                12,
+                13
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 17,
+              "kind": "line",
+              "points": [
+                13,
+                10
+              ],
+              "radius": 0.0
+            }
+          ],
+          "points": [
+            {
+              "fixed": true,
+              "id": 1,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 2,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 3,
+              "x": 40.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 4,
+              "x": 40.0,
+              "y": 20.0
+            },
+            {
+              "fixed": false,
+              "id": 5,
+              "x": 0.0,
+              "y": 20.0
+            },
+            {
+              "fixed": false,
+              "id": 10,
+              "x": 60.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 11,
+              "x": 100.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 12,
+              "x": 100.0,
+              "y": 20.0
+            },
+            {
+              "fixed": false,
+              "id": 13,
+              "x": 60.0,
+              "y": 20.0
+            }
+          ]
+        }
+      },
+      "id": 1,
+      "name": "Sketch1",
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "data": {
+        "body_name": "Body1",
+        "distance": 10.0,
+        "extent": "one_side",
+        "operation": "new_body",
+        "profiles": {
+          "curves": [
+            [
+              6,
+              7,
+              8,
+              9
+            ],
+            [
+              6,
+              7,
+              8,
+              9
+            ],
+            [
+              14,
+              15,
+              16,
+              17
+            ]
+          ],
+          "seeds": [
+            [
+              10.0,
+              10.0
+            ],
+            [
+              30.0,
+              5.0
+            ],
+            [
+              80.0,
+              10.0
+            ]
+          ],
+          "sketch": 1
+        },
+        "second_distance": 10.0
+      },
+      "id": 2,
+      "name": "Extrude1",
+      "suppressed": false,
+      "type": "extrude"
+    },
+    {
+      "data": {
+        "sets": [
+          {
+            "edges": [
+              {
+                "names": [
+                  "F2/end/p1",
+                  "F2/side/c14"
+                ],
+                "point": [
+                  80.0,
+                  0.0,
+                  10.0
+                ]
+              }
+            ],
+            "radius": 2.0
+          }
+        ]
+      },
+      "id": 3,
+      "name": "Fillet1",
+      "suppressed": false,
+      "type": "fillet"
+    },
+    {
+      "data": {
+        "bodies": [],
+        "color": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "faces": [
+          {
+            "names": [
+              "F2/end/p1"
+            ],
+            "point": [
+              80.0,
+              10.0,
+              10.0
+            ]
+          }
+        ]
+      },
+      "id": 4,
+      "name": "Appearance1",
+      "suppressed": false,
+      "type": "appearance"
+    },
+    {
+      "data": {
+        "face": {
+          "names": [
+            "F2/end/p0"
+          ],
+          "point": [
+            5.0,
+            5.0,
+            10.0
+          ]
+        },
+        "plane": {
+          "normal": [
+            -0.0,
+            -0.0,
+            1.0
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            10.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        "plane_name": "Face",
+        "sketch": {
+          "constraints": [],
+          "curves": [],
+          "points": [
+            {
+              "fixed": true,
+              "id": 1,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 2,
+              "x": 10.0,
+              "y": 10.0
+            },
+            {
+              "fixed": false,
+              "id": 3,
+              "x": 13.0,
+              "y": 10.0
+            },
+            {
+              "fixed": false,
+              "id": 4,
+              "x": 16.0,
+              "y": 10.0
+            }
+          ]
+        }
+      },
+      "id": 5,
+      "name": "Sketch2",
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "data": {
+        "countersink_angle": 90.0,
+        "depth": 6.0,
+        "diameter": 4.0,
+        "face_points": [],
+        "flip": false,
+        "head_depth": 3.0,
+        "head_diameter": 9.0,
+        "kind": "simple",
+        "sketch": 5,
+        "sketch_points": [
+          99,
+          2,
+          3,
+          4
+        ],
+        "through_all": false,
+        "tip_angle": 118.0
+      },
+      "id": 6,
+      "name": "Hole1",
+      "suppressed": false,
+      "type": "hole"
+    },
+    {
+      "data": {
+        "distance": 0.5,
+        "edges": [
+          {
+            "names": [
+              "F2/end/p0",
+              "F6/hole/f1"
+            ],
+            "point": [
+              18.0,
+              10.0,
+              10.0
+            ]
+          }
+        ]
+      },
+      "id": 7,
+      "name": "Chamfer1",
+      "suppressed": false,
+      "type": "chamfer"
+    },
+    {
+      "data": {
+        "countersink_angle": 90.0,
+        "depth": 5.0,
+        "diameter": 4.0,
+        "face_points": [
+          {
+            "names": [
+              "F2/end/p1"
+            ],
+            "point": [
+              90.0,
+              12.0,
+              10.0
+            ]
+          },
+          {
+            "names": [
+              "F2/end/p1"
+            ],
+            "point": [
+              92.0,
+              12.0,
+              10.0
+            ]
+          }
+        ],
+        "flip": false,
+        "head_depth": 3.0,
+        "head_diameter": 9.0,
+        "kind": "simple",
+        "sketch": 0,
+        "sketch_points": [],
+        "through_all": false,
+        "tip_angle": 118.0
+      },
+      "id": 8,
+      "name": "Hole2",
+      "suppressed": false,
+      "type": "hole"
+    },
+    {
+      "data": {
+        "bodies": [],
+        "color": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "faces": [
+          {
+            "names": [
+              "F8/hole/f1"
+            ],
+            "point": [
+              94.0,
+              12.0,
+              8.0
+            ]
+          }
+        ]
+      },
+      "id": 9,
+      "name": "Appearance2",
+      "suppressed": false,
+      "type": "appearance"
+    },
+    {
+      "data": {
+        "plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        },
+        "plane_name": "XY",
+        "sketch": {
+          "constraints": [],
+          "curves": [
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 6,
+              "kind": "line",
+              "points": [
+                2,
+                3
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 7,
+              "kind": "line",
+              "points": [
+                3,
+                4
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 8,
+              "kind": "line",
+              "points": [
+                4,
+                5
+              ],
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": false,
+              "id": 9,
+              "kind": "line",
+              "points": [
+                5,
+                2
+              ],
+              "radius": 0.0
+            }
+          ],
+          "points": [
+            {
+              "fixed": true,
+              "id": 1,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "fixed": false,
+              "id": 2,
+              "x": 0.0,
+              "y": 40.0
+            },
+            {
+              "fixed": false,
+              "id": 3,
+              "x": 10.0,
+              "y": 40.0
+            },
+            {
+              "fixed": false,
+              "id": 4,
+              "x": 10.0,
+              "y": 50.0
+            },
+            {
+              "fixed": false,
+              "id": 5,
+              "x": 0.0,
+              "y": 50.0
+            }
+          ]
+        }
+      },
+      "id": 10,
+      "name": "Sketch3",
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "data": {
+        "body_name": "Body2",
+        "distance": 8.0,
+        "extent": "one_side",
+        "operation": "new_body",
+        "profiles": {
+          "curves": [
+            [
+              6,
+              7,
+              8,
+              9
+            ]
+          ],
+          "seeds": [
+            [
+              5.0,
+              45.0
+            ]
+          ],
+          "sketch": 10
+        },
+        "second_distance": 10.0
+      },
+      "id": 11,
+      "name": "Extrude2",
+      "suppressed": false,
+      "type": "extrude"
+    },
+    {
+      "data": {
+        "angle": 360.0,
+        "axis": {
+          "kind": "x",
+          "line": 0,
+          "sketch": 0
+        },
+        "body": 11,
+        "body_part": 0,
+        "count": 3,
+        "kind": "linear",
+        "spacing": 20.0
+      },
+      "id": 12,
+      "name": "Pattern1",
+      "suppressed": false,
+      "type": "pattern"
+    },
+    {
+      "data": {
+        "sets": [
+          {
+            "edges": [
+              {
+                "names": [
+                  "F11/end/p0",
+                  "F11/side/c6"
+                ],
+                "point": [
+                  45.0,
+                  40.0,
+                  8.0
+                ]
+              }
+            ],
+            "radius": 1.0
+          }
+        ]
+      },
+      "id": 13,
+      "name": "Fillet2",
+      "suppressed": false,
+      "type": "fillet"
+    },
+    {
+      "data": {
+        "distance": 1.0,
+        "faces": [
+          {
+            "names": [
+              "F11/side/c7"
+            ],
+            "point": [
+              30.0,
+              45.0,
+              4.0
+            ]
+          },
+          {
+            "names": [
+              "F11/end/p0"
+            ],
+            "point": [
+              25.0,
+              45.0,
+              8.0
+            ]
+          }
+        ]
+      },
+      "id": 14,
+      "name": "OffsetFace1",
+      "suppressed": false,
+      "type": "offset_face"
+    },
+    {
+      "data": {
+        "angle": 0.0,
+        "bodies": [
+          [
+            99,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            11,
+            0
+          ]
+        ],
+        "copy": true,
+        "copy_names": [
+          "Body3",
+          "Body4",
+          "Body5"
+        ],
+        "pivot": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotate_axis": "z",
+        "translation": [
+          0.0,
+          0.0,
+          40.0
+        ]
+      },
+      "id": 15,
+      "name": "Move1",
+      "suppressed": false,
+      "type": "move"
+    },
+    {
+      "data": {
+        "distance": 3.0,
+        "faces": [
+          {
+            "names": [
+              "F2/end/p1"
+            ],
+            "point": [
+              80.0,
+              10.0,
+              50.0
+            ]
+          }
+        ]
+      },
+      "id": 16,
+      "name": "OffsetFace2",
+      "suppressed": false,
+      "type": "offset_face"
+    },
+    {
+      "data": {
+        "distance": 1.0,
+        "edges": [
+          {
+            "names": [
+              "F11/end/p0",
+              "F11/side/c6"
+            ],
+            "point": [
+              5.0,
+              40.0,
+              48.0
+            ]
+          }
+        ]
+      },
+      "id": 17,
+      "name": "Chamfer2",
+      "suppressed": false,
+      "type": "chamfer"
+    },
+    {
+      "data": {
+        "bodies": [
+          [
+            15,
+            1
+          ]
+        ],
+        "color": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "faces": []
+      },
+      "id": 18,
+      "name": "Appearance3",
+      "suppressed": false,
+      "type": "appearance"
+    },
+    {
+      "data": {
+        "plane": {
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        },
+        "plane_name": "XY",
+        "projections": [
+          {
+            "curve": 4,
+            "kind": "edge",
+            "ref": {
+              "names": [
+                "F11/side/c7",
+                "F11/start/p0"
+              ],
+              "point": [
+                50.0,
+                45.0,
+                40.0
+              ]
+            }
+          },
+          {
+            "curve": 7,
+            "kind": "edge",
+            "ref": {
+              "names": [
+                "F11/side/c7",
+                "F11/start/p0"
+              ],
+              "point": [
+                10.0,
+                45.0,
+                40.0
+              ]
+            }
+          },
+          {
+            "kind": "vertex",
+            "point": 8,
+            "ref": {
+              "names": [
+                "F11/side/c7",
+                "F11/side/c8",
+                "F11/start/p0"
+              ],
+              "point": [
+                50.0,
+                50.0,
+                40.0
+              ]
+            }
+          }
+        ],
+        "sketch": {
+          "constraints": [],
+          "curves": [
+            {
+              "construction": false,
+              "fixed": true,
+              "id": 4,
+              "kind": "line",
+              "points": [
+                3,
+                2
+              ],
+              "projected": true,
+              "radius": 0.0
+            },
+            {
+              "construction": false,
+              "fixed": true,
+              "id": 7,
+              "kind": "line",
+              "points": [
+                6,
+                5
+              ],
+              "projected": true,
+              "radius": 0.0
+            }
+          ],
+          "points": [
+            {
+              "fixed": true,
+              "id": 1,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "fixed": true,
+              "id": 2,
+              "projected": true,
+              "x": 50.0,
+              "y": 50.0
+            },
+            {
+              "fixed": true,
+              "id": 3,
+              "projected": true,
+              "x": 50.0,
+              "y": 40.0
+            },
+            {
+              "fixed": true,
+              "id": 5,
+              "projected": true,
+              "x": 10.0,
+              "y": 50.0
+            },
+            {
+              "fixed": true,
+              "id": 6,
+              "projected": true,
+              "x": 10.0,
+              "y": 40.0
+            },
+            {
+              "fixed": true,
+              "id": 8,
+              "projected": true,
+              "x": 50.0,
+              "y": 50.0
+            }
+          ]
+        }
+      },
+      "id": 19,
+      "name": "Sketch4",
+      "suppressed": false,
+      "type": "sketch"
+    }
+  ],
+  "format": "kalve137-design",
+  "marker": 19,
+  "next_id": 20,
+  "units": "mm",
+  "version": 8
+}

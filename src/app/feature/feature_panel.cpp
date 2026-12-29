@@ -9,6 +9,7 @@
 #include "app/session/design_session.h"
 #include "app/theme/theme.h"
 #include "app/view/view_projection.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
 #include "core/serialization.h"
 
@@ -615,11 +616,11 @@ void FeaturePanel::edit(core::FeatureId id)
         emit message(tr("An imported body has no settings to edit"));
         return;
     }
-    m_base = m_session.document();
+    m_base = settledDocument();
     m_base.setMarker(static_cast<std::size_t>(m_base.indexOf(id)));
     m_baseModel = core::recompute(m_base);
     m_expressions = feature->expressions;
-    start(feature->data, id);
+    start(m_base.find(id)->data, id);
 }
 
 void FeaturePanel::bindField(ValueEdit* box, const std::string& key)
@@ -688,14 +689,13 @@ void FeaturePanel::accept()
                        [](core::OffsetFaceFeature&) {},
                        [](core::HoleFeature&) {},
                        [&](core::MoveFeature& f) {
-                           if (!f.copy) {
-                               f.copyNames.clear();
-                               return;
+                           for (core::MovedBody& moved : f.bodies) {
+                               if (!f.copy) {
+                                   moved.copyName.clear();
+                               } else if (moved.copyName.empty()) {
+                                   moved.copyName = document.takeBodyName();
+                               }
                            }
-                           while (f.copyNames.size() < f.bodies.size()) {
-                               f.copyNames.push_back(document.takeBodyName());
-                           }
-                           f.copyNames.resize(f.bodies.size());
                        },
                        [](core::AxisFeature&) {},
                        [](core::PointFeature&) {},
@@ -785,9 +785,17 @@ void FeaturePanel::finish()
     emit activeChanged(false);
 }
 
+core::Document FeaturePanel::settledDocument() const
+{
+    core::Document document = m_session.document();
+    core::settle(document, m_session.model());
+    return document;
+}
+
 bool FeaturePanel::changesNothing() const
 {
-    const core::Feature* edited = m_session.document().find(m_editing);
+    const core::Document saved = settledDocument();
+    const core::Feature* edited = saved.find(m_editing);
     return edited != nullptr && m_expressions == edited->expressions && core::savesTheSame(*m_data, edited->data);
 }
 
@@ -954,8 +962,8 @@ std::vector<const core::Body*> FeaturePanel::highlightedBodies(const core::Model
                 }
             }
         } else {
-            for (const core::BodyKey& key : move->bodies) {
-                if (const core::Body* body = model.body(key)) {
+            for (const core::MovedBody& moved : move->bodies) {
+                if (const core::Body* body = model.body(moved.key)) {
                     bodies.push_back(body);
                 }
             }

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/pick_list.h"
 #include "geometry/exchange.h"
 #include "sketch/sketch.h"
 
@@ -119,7 +120,7 @@ struct ProfilePick {
 
 struct ProfileRef {
     FeatureId sketch = 0;
-    std::vector<ProfilePick> seeds;
+    PickList<ProfilePick> seeds;
 };
 
 enum class ExtrudeExtent { OneSide, Symmetric, TwoSides };
@@ -212,9 +213,9 @@ std::optional<HoleKind> holeKindFromString(std::string_view name);
 
 struct HoleFeature {
     HoleKind kind = HoleKind::Simple;
-    std::vector<TopoRef> facePoints;
+    PickList<TopoRef> facePoints;
     FeatureId sketch = 0;
-    std::vector<sketch::Id> sketchPoints;
+    PickList<sketch::Id> sketchPoints;
     double diameter = 5.0;
     double depth = 10.0;
     bool throughAll = false;
@@ -225,14 +226,21 @@ struct HoleFeature {
     bool flip = false;
 };
 
+struct MovedBody {
+    MovedBody(const BodyKey& moved) : key(moved) {} // NOLINT(google-explicit-constructor) a body alone has no name yet
+    MovedBody(FeatureId feature, int part) : key{feature, part} {}
+
+    BodyKey key;
+    std::string copyName;
+};
+
 struct MoveFeature {
-    std::vector<BodyKey> bodies;
+    PickList<MovedBody> bodies;
     gp_Vec translation{0.0, 0.0, 0.0};
     AxisKind rotateAxis = AxisKind::Z;
     double angleDegrees = 0.0;
     gp_Pnt pivot;
     bool copy = false;
-    std::vector<std::string> copyNames;
 };
 
 struct AppearanceFeature {
@@ -261,5 +269,31 @@ template <typename... Ts>
 struct Overloaded : Ts... {
     using Ts::operator()...;
 };
+
+template <typename Visit>
+void forEachPickList(FeatureData& data, Visit&& visit)
+{
+    std::visit(Overloaded{
+                   [](SketchFeature&) {},
+                   [&](ExtrudeFeature& f) { visit(f.profiles.seeds); },
+                   [&](RevolveFeature& f) { visit(f.profiles.seeds); },
+                   [](FilletFeature&) {},
+                   [](ChamferFeature&) {},
+                   [](ShellFeature&) {},
+                   [](PatternFeature&) {},
+                   [](ImportFeature&) {},
+                   [](PlaneFeature&) {},
+                   [](OffsetFaceFeature&) {},
+                   [&](HoleFeature& f) {
+                       visit(f.facePoints);
+                       visit(f.sketchPoints);
+                   },
+                   [&](MoveFeature& f) { visit(f.bodies); },
+                   [](AxisFeature&) {},
+                   [](PointFeature&) {},
+                   [](AppearanceFeature&) {},
+               },
+               data);
+}
 
 } // namespace kalve137::core

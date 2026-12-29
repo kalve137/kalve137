@@ -170,6 +170,43 @@ sketch::Sketch sketchFrom(const json& j)
     return s;
 }
 
+template <typename Pick>
+void putNumbers(json& j, const std::string& key, const PickList<Pick>& list)
+{
+    if (!list.numbered()) {
+        return;
+    }
+    const bool readsTheSameWithout = list.size() == 1 && list.next() == 1;
+    if (!list.empty() && !readsTheSameWithout) {
+        j[key + "_numbers"] = list.numbers();
+    }
+    if (list.next() > list.afterHighest()) {
+        j[key + "_next"] = list.next();
+    }
+}
+
+template <typename Pick>
+PickList<Pick> pickListFrom(const json& j, const std::string& key, std::vector<Pick> picks)
+{
+    constexpr int kHighestNumber = 1'000'000'000;
+    auto list = PickList<Pick>::withoutNumbers(std::move(picks));
+    if (const auto stored = j.find(key + "_numbers"); stored != j.end()) {
+        auto numbers = stored->get<std::vector<int>>();
+        const std::set<int> given(numbers.begin(), numbers.end());
+        if (numbers.size() != list.size() || given.size() != numbers.size() ||
+            (!given.empty() && (*given.begin() < 0 || *given.rbegin() > kHighestNumber))) {
+            throw std::runtime_error("The design file is damaged: picks and their numbers don't match");
+        }
+        list.setNumbers(std::move(numbers));
+    }
+    const int next = j.value(key + "_next", 0);
+    if (next < 0 || next > kHighestNumber) {
+        throw std::runtime_error("The design file is damaged: a pick number is out of range");
+    }
+    list.raiseNext(next);
+    return list;
+}
+
 json profilesToJson(const ProfileRef& ref)
 {
     json seeds = json::array();
@@ -184,22 +221,22 @@ json profilesToJson(const ProfileRef& ref)
     if (keyed) {
         result["curves"] = std::move(curves);
     }
+    putNumbers(result, "seeds", ref.seeds);
     return result;
 }
 
 ProfileRef profilesFrom(const json& j)
 {
-    ProfileRef ref;
-    ref.sketch = j.at("sketch").get<int>();
+    std::vector<ProfilePick> seeds;
     for (const json& seed : j.at("seeds")) {
-        ref.seeds.emplace_back(sketch::Vec2{seed.at(0).get<double>(), seed.at(1).get<double>()});
+        seeds.emplace_back(sketch::Vec2{seed.at(0).get<double>(), seed.at(1).get<double>()});
     }
     if (const auto curves = j.find("curves"); curves != j.end()) {
-        if (curves->size() != ref.seeds.size()) {
+        if (curves->size() != seeds.size()) {
             throw std::runtime_error("The design file is damaged: profile picks and their curves don't match");
         }
-        for (std::size_t i = 0; i < ref.seeds.size(); ++i) {
-            std::vector<sketch::Id>& ids = ref.seeds[i].curves;
+        for (std::size_t i = 0; i < seeds.size(); ++i) {
+            std::vector<sketch::Id>& ids = seeds[i].curves;
             ids = curves->at(i).get<std::vector<int>>();
             if (std::ranges::find(ids, 0) != ids.end()) {
                 throw std::runtime_error("The design file is damaged: a profile pick names curve 0");
@@ -207,7 +244,7 @@ ProfileRef profilesFrom(const json& j)
             std::ranges::sort(ids);
         }
     }
-    return ref;
+    return {j.at("sketch").get<int>(), pickListFrom(j, "seeds", std::move(seeds))};
 }
 
 template <typename Parse>
@@ -362,21 +399,24 @@ PlaneFeature planeFeatureFrom(const json& j)
 
 json holeToJson(const HoleFeature& f)
 {
-    return {{"kind", toString(f.kind)},    {"face_points", refsToJson(f.facePoints)},
-            {"sketch", f.sketch},          {"sketch_points", f.sketchPoints},
-            {"diameter", f.diameter},      {"depth", f.depth},
-            {"through_all", f.throughAll}, {"head_diameter", f.headDiameter},
-            {"head_depth", f.headDepth},   {"countersink_angle", f.countersinkAngle},
-            {"tip_angle", f.tipAngle},     {"flip", f.flip}};
+    json result = {{"kind", toString(f.kind)},    {"face_points", refsToJson(f.facePoints.items())},
+                   {"sketch", f.sketch},          {"sketch_points", f.sketchPoints.items()},
+                   {"diameter", f.diameter},      {"depth", f.depth},
+                   {"through_all", f.throughAll}, {"head_diameter", f.headDiameter},
+                   {"head_depth", f.headDepth},   {"countersink_angle", f.countersinkAngle},
+                   {"tip_angle", f.tipAngle},     {"flip", f.flip}};
+    putNumbers(result, "face_points", f.facePoints);
+    putNumbers(result, "sketch_points", f.sketchPoints);
+    return result;
 }
 
 HoleFeature holeFrom(const json& j)
 {
     HoleFeature f;
     f.kind = enumFrom(j.at("kind"), holeKindFromString, "hole kind");
-    f.facePoints = refsFrom(j.at("face_points"));
+    f.facePoints = pickListFrom(j, "face_points", refsFrom(j.at("face_points")));
     f.sketch = j.value("sketch", 0);
-    f.sketchPoints = j.value("sketch_points", std::vector<sketch::Id>());
+    f.sketchPoints = pickListFrom(j, "sketch_points", j.value("sketch_points", std::vector<sketch::Id>()));
     f.diameter = j.at("diameter").get<double>();
     f.depth = j.at("depth").get<double>();
     f.throughAll = j.value("through_all", false);
@@ -391,30 +431,42 @@ HoleFeature holeFrom(const json& j)
 json moveToJson(const MoveFeature& f)
 {
     json bodies = json::array();
-    for (const BodyKey& key : f.bodies) {
-        bodies.push_back(json::array({key.feature, key.part}));
+    std::vector<std::string> copyNames;
+    for (const MovedBody& moved : f.bodies) {
+        bodies.push_back(json::array({moved.key.feature, moved.key.part}));
+        copyNames.push_back(moved.copyName);
     }
-    return {{"bodies", std::move(bodies)},
-            {"translation", vecToJson(f.translation)},
-            {"rotate_axis", toString(f.rotateAxis)},
-            {"angle", f.angleDegrees},
-            {"pivot", toJson(f.pivot)},
-            {"copy", f.copy},
-            {"copy_names", f.copyNames}};
+    while (!copyNames.empty() && copyNames.back().empty()) {
+        copyNames.pop_back();
+    }
+    json result = {{"bodies", std::move(bodies)},
+                   {"translation", vecToJson(f.translation)},
+                   {"rotate_axis", toString(f.rotateAxis)},
+                   {"angle", f.angleDegrees},
+                   {"pivot", toJson(f.pivot)},
+                   {"copy", f.copy},
+                   {"copy_names", std::move(copyNames)}};
+    putNumbers(result, "bodies", f.bodies);
+    return result;
 }
 
 MoveFeature moveFrom(const json& j)
 {
     MoveFeature f;
+    std::vector<MovedBody> bodies;
     for (const json& key : j.at("bodies")) {
-        f.bodies.push_back({key.at(0).get<int>(), key.at(1).get<int>()});
+        bodies.emplace_back(key.at(0).get<int>(), key.at(1).get<int>());
     }
+    const auto copyNames = j.value("copy_names", std::vector<std::string>());
+    for (std::size_t i = 0; i < std::min(bodies.size(), copyNames.size()); ++i) {
+        bodies[i].copyName = copyNames[i];
+    }
+    f.bodies = pickListFrom(j, "bodies", std::move(bodies));
     f.translation = vecFrom(j.at("translation"));
     f.rotateAxis = enumFrom(j.at("rotate_axis"), axisKindFromString, "axis");
     f.angleDegrees = j.value("angle", 0.0);
     f.pivot = pointFrom(j.at("pivot"));
     f.copy = j.value("copy", false);
-    f.copyNames = j.value("copy_names", std::vector<std::string>());
     return f;
 }
 
@@ -763,7 +815,11 @@ json parseDesign(const std::string& text)
 bool savesTheSame(const FeatureData& a, const FeatureData& b)
 {
     ShapeStore shapes;
-    return a.index() == b.index() && dataToJson(a, shapes) == dataToJson(b, shapes);
+    const auto stored = [&shapes](FeatureData data) {
+        forEachPickList(data, [](auto& list) { list.forgetUnusedNumbers(); });
+        return dataToJson(data, shapes);
+    };
+    return a.index() == b.index() && stored(a) == stored(b);
 }
 
 std::string toJson(const Document& document, ShapeStore& shapes)

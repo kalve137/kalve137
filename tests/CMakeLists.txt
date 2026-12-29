@@ -29,6 +29,7 @@ add_executable(kalve137_tests
     core/feature_test.cpp
     core/history_test.cpp
     core/naming_test.cpp
+    core/pick_list_test.cpp
     core/parameter_grammar_test.cpp
     core/parameters_test.cpp
     core/projection_test.cpp

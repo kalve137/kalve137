@@ -101,12 +101,17 @@ std::optional<ProfilePick> profilePick(const SketchState& state, std::size_t pro
 std::vector<std::optional<std::size_t>> resolveProfiles(const SketchState& state,
                                                         const std::vector<ProfilePick>& picks);
 void keyProfiles(Document& document, const Model& model);
-void keepSketchPlanes(Document& document, const Model& model);
+void settle(Document& document, const Model& model);
+
+struct PickedProfiles {
+    std::vector<TopoDS_Face> faces;
+    std::vector<std::vector<int>> numbers;
+};
 
 geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,
-                                  const std::vector<TopoDS_Face>& profiles, const gp_Vec& from, const gp_Vec& to);
+                                  const PickedProfiles& profiles, const gp_Vec& from, const gp_Vec& to);
 geometry::FaceNames nameRevolution(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,
-                                   const std::vector<TopoDS_Face>& profiles, const gp_Ax1& axis);
+                                   const PickedProfiles& profiles, const gp_Ax1& axis);
 geometry::FaceNames nameByIndex(const TopoDS_Shape& shape, const std::string& prefix);
 
 } // namespace kalve137::core

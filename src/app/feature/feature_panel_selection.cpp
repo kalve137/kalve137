@@ -48,7 +48,7 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
         if (state == m_baseModel.sketches.end()) {
             return;
         }
-        const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, ref.seeds);
+        const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, ref.seeds.items());
         for (std::size_t i = 0; i < found.size(); ++i) {
             const std::optional<std::size_t>& index = found[i];
             if (!index) {
@@ -122,8 +122,8 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
             [&](const core::OffsetFaceFeature& f) { collectFaces(f.faces); },
             [&](const core::HoleFeature& f) { resolveHole(f, resolved); },
             [&](const core::MoveFeature& f) {
-                for (const core::BodyKey& key : f.bodies) {
-                    const core::Body* body = m_baseModel.body(key);
+                for (const core::MovedBody& moved : f.bodies) {
+                    const core::Body* body = m_baseModel.body(moved.key);
                     resolved.items.push_back(body != nullptr ? QString::fromStdString(body->name) : tr("Missing body"));
                 }
                 resolved.complete = !f.bodies.empty();
@@ -387,16 +387,20 @@ void FeaturePanel::toggleProfile(core::ProfileRef& ref, const Pick& pick)
     }
     const auto index = static_cast<std::size_t>(pick.index);
     if (ref.sketch != pick.feature) {
+        ref.seeds.changeSketch(ref.sketch, pick.feature);
         ref.sketch = pick.feature;
-        ref.seeds.clear();
     }
-    const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, ref.seeds);
-    if (const auto existing = std::ranges::find(found, std::optional(index)); existing != found.end()) {
-        ref.seeds.erase(ref.seeds.begin() + (existing - found.begin()));
-        return;
-    }
-    if (std::optional<core::ProfilePick> added = core::profilePick(state->second, index)) {
-        ref.seeds.push_back(std::move(*added));
+    const auto placeIn = [&](const std::vector<core::ProfilePick>& picks) -> std::optional<std::size_t> {
+        const std::vector<std::optional<std::size_t>> found = core::resolveProfiles(state->second, picks);
+        const auto at = std::ranges::find(found, std::optional(index));
+        return at == found.end() ? std::nullopt : std::optional(static_cast<std::size_t>(at - found.begin()));
+    };
+    if (const std::optional<std::size_t> held = placeIn(ref.seeds.items())) {
+        ref.seeds.eraseAt(*held);
+    } else if (const std::optional<std::size_t> removed = placeIn(ref.seeds.removed())) {
+        ref.seeds.bringBack(*removed);
+    } else if (std::optional<core::ProfilePick> added = core::profilePick(state->second, index)) {
+        ref.seeds.add(std::move(*added));
     }
 }
 
@@ -548,7 +552,12 @@ void FeaturePanel::removeItem(std::size_t index)
         return;
     }
     const auto eraseAt = [index](auto& list) {
-        if (index < list.size()) {
+        if (index >= list.size()) {
+            return;
+        }
+        if constexpr (requires { list.eraseAt(index); }) {
+            list.eraseAt(index);
+        } else {
             list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
         }
     };
@@ -578,6 +587,7 @@ void FeaturePanel::removeItem(std::size_t index)
                        if (f.sketch != 0) {
                            eraseAt(f.sketchPoints);
                            if (f.sketchPoints.empty()) {
+                               f.sketchPoints.changeSketch(f.sketch, 0);
                                f.sketch = 0;
                            }
                        } else {
@@ -615,7 +625,7 @@ void FeaturePanel::preselectProfile(core::ProfileRef& ref) const
         ref.sketch = feature.id;
         if (state->second.profiles.size() == 1) {
             if (std::optional<core::ProfilePick> only = core::profilePick(state->second, 0)) {
-                ref.seeds.push_back(std::move(*only));
+                ref.seeds.add(std::move(*only));
             }
         }
         return;

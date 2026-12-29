@@ -12,14 +12,19 @@
 
 #include <BRep_Tool.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
 #include <gp.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Trsf.hxx>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <vector>
 
 using namespace kalve137;
 using namespace kalve137::core;
@@ -40,6 +45,15 @@ double totalVolume(const Model& model)
 FeatureId addBlock(Document& doc)
 {
     return doc.add(ImportFeature{"block.step", {{"Block", geometry::makeBox(40.0, 20.0, 10.0), std::nullopt}}});
+}
+
+void nameCopies(MoveFeature& move, const std::vector<std::string>& names)
+{
+    ASSERT_EQ(names.size(), move.bodies.size());
+    std::ranges::transform(names, move.bodies, move.bodies.begin(), [](const std::string& name, MovedBody moved) {
+        moved.copyName = name;
+        return moved;
+    });
 }
 
 bool hasVertexAt(const TopoDS_Shape& shape, const gp_Pnt& point)
@@ -212,13 +226,44 @@ TEST(Move, CopyTakesItsAcceptedName)
     move.bodies = {{block, 0}};
     move.translation = gp_Vec(0, 20, 0);
     move.copy = true;
-    move.copyNames = {"Body2"};
+    nameCopies(move, {"Body2"});
     doc.add(move);
 
     const Model model = recompute(doc);
     ASSERT_EQ(model.bodies.size(), 2u);
     EXPECT_EQ(model.bodies[0].name, "Cube");
     EXPECT_EQ(model.bodies[1].name, "Body2");
+}
+
+TEST(Move, CopiesKeepKeyAndNameWhenAnEarlierBodyLeaves)
+{
+    Document doc;
+    MoveFeature move;
+    for (const double x : {0.0, 20.0, 40.0}) {
+        gp_Trsf shift;
+        shift.SetTranslation(gp_Vec(x, 0, 0));
+        const TopoDS_Shape cube = geometry::makeBox(10.0, 10.0, 10.0).Moved(TopLoc_Location(shift));
+        move.bodies.add({doc.add(ImportFeature{"cube.step", {{"Cube", cube}}}), 0});
+    }
+    nameCopies(move, {"First", "Second", "Third"});
+    move.translation = gp_Vec(0, 20, 0);
+    move.copy = true;
+    const FeatureId moveId = doc.add(move);
+    const geometry::Color blue{0, 0, 1};
+    doc.add(AppearanceFeature{{{moveId, 1}}, {}, blue});
+
+    std::get<MoveFeature>(doc.find(moveId)->data).bodies.eraseAt(0);
+    const Model model = recompute(doc);
+    ASSERT_EQ(model.bodies.size(), 5u);
+    const Body* second = model.body({moveId, 1});
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second->name, "Second");
+    EXPECT_EQ(second->color, blue);
+    EXPECT_TRUE(hasVertexAt(second->shape, gp_Pnt(20, 20, 0)));
+    const Body* third = model.body({moveId, 2});
+    ASSERT_NE(third, nullptr);
+    EXPECT_EQ(third->name, "Third");
+    EXPECT_FALSE(third->color.has_value());
 }
 
 TEST(Move, LaterFilletFindsTheMovedEdge)
@@ -464,7 +509,7 @@ TEST(Serialization, NewFeatureTypesRoundTrip)
     move.angleDegrees = 30.0;
     move.pivot = gp_Pnt(20, 10, 5);
     move.copy = true;
-    move.copyNames = {"Body2"};
+    nameCopies(move, {"Body2"});
     doc.add(move);
     PlaneFeature angle;
     angle.kind = PlaneKind::Angle;
@@ -493,7 +538,62 @@ TEST(Serialization, NewFeatureTypesRoundTrip)
     EXPECT_EQ(toJson(loaded, shapes), text);
     EXPECT_EQ(loaded.features()[1].name, "OffsetFace1");
     EXPECT_EQ(std::get<PlaneFeature>(loaded.features()[4].data).kind, PlaneKind::Angle);
-    EXPECT_EQ(std::get<MoveFeature>(loaded.features()[3].data).copyNames, std::vector<std::string>{"Body2"});
+    EXPECT_EQ(std::get<MoveFeature>(loaded.features()[3].data).bodies.front().copyName, "Body2");
+}
+
+TEST(Serialization, PickNumbersRoundTripAndDamagedOnesAreRefused)
+{
+    using nlohmann::json;
+    Document doc;
+    const FeatureId block = addBlock(doc);
+    HoleFeature hole = faceHole(3.0, 4.0);
+    hole.facePoints.add(gp_Pnt(10, 10, 10));
+    hole.facePoints.eraseAt(0);
+    hole.sketchPoints = {4, 5};
+    hole.sketchPoints.clear();
+    doc.add(hole);
+    MoveFeature move;
+    move.bodies = {{block, 0}, {block, 0}, {block, 0}};
+    move.copy = true;
+    nameCopies(move, {"First", "Second", "Third"});
+    move.bodies.eraseAt(1);
+    move.bodies.add({block, 0});
+    doc.add(move);
+
+    ShapeStore shapes;
+    const std::string text = toJson(doc, shapes);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+    const json root = json::parse(text);
+    const json& drilled = root["features"][1]["data"];
+    EXPECT_EQ(drilled["face_points_numbers"], json({1}));
+    EXPECT_FALSE(drilled.contains("face_points_next"));
+    EXPECT_FALSE(drilled.contains("sketch_points_numbers"));
+    EXPECT_EQ(drilled["sketch_points_next"], 2);
+    const json& copied = root["features"][2]["data"];
+    EXPECT_EQ(copied["bodies_numbers"], json({0, 2, 3}));
+    EXPECT_EQ(copied["copy_names"], json({"First", "Third"}));
+
+    for (const char* numbers : {"[0, 2]", "[0, 2, 2]", "[-1, 2, 3]", "[0, 2, 2147483647]", "[0, 2, \"3\"]", "7"}) {
+        json damaged = root;
+        damaged["features"][2]["data"]["bodies_numbers"] = json::parse(numbers);
+        EXPECT_THROW(fromJson(damaged.dump(), shapes), std::runtime_error) << numbers;
+    }
+    json damaged = root;
+    damaged["features"][1]["data"]["sketch_points_next"] = -1;
+    EXPECT_THROW(fromJson(damaged.dump(), shapes), std::runtime_error);
+}
+
+TEST(Serialization, NumbersThatWereOnlyTriedDontCountAsAChange)
+{
+    MoveFeature move;
+    move.bodies = {{1, 0}, {2, 0}};
+    MoveFeature tried = move;
+    tried.bodies.add({3, 0});
+    tried.bodies.eraseAt(2);
+    EXPECT_TRUE(savesTheSame(move, tried));
+    tried.bodies.eraseAt(1);
+    tried.bodies.add({2, 0});
+    EXPECT_FALSE(savesTheSame(move, tried)) << "Another number is another copy";
 }
 
 TEST(Serialization, VersionThreeOffsetPlaneLoads)

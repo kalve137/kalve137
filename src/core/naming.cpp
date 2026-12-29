@@ -125,11 +125,18 @@ private:
     std::map<sketch::Id, TopoDS_Edge> m_edges;
 };
 
-std::string profileSuffix(const SketchState& state, const std::vector<TopoDS_Face>& profiles, const gp_Pnt& onPlane)
+void nameCap(geometry::FaceNames& names, const TopoDS_Face& face, const std::string& cap, const SketchState& state,
+             const PickedProfiles& profiles, const gp_Pnt& onPlane)
 {
     const std::optional<std::size_t> index =
-        sketch::profileAt(profiles, state.plane, sketch::toSketch(state.plane, onPlane));
-    return index ? "/p" + std::to_string(*index) : std::string();
+        sketch::profileAt(profiles.faces, state.plane, sketch::toSketch(state.plane, onPlane));
+    if (!index) {
+        names.add(face, cap);
+        return;
+    }
+    for (const int number : profiles.numbers.at(*index)) {
+        names.add(face, cap + "/p" + std::to_string(number));
+    }
 }
 
 bool holdsAnyOf(const geometry::FaceNames& names, const TopoDS_Shape& face, const std::vector<std::string>& wanted)
@@ -195,6 +202,17 @@ ProfileRef* profilesOf(FeatureData& data)
     }
     auto* revolve = std::get_if<RevolveFeature>(&data);
     return revolve != nullptr ? &revolve->profiles : nullptr;
+}
+
+void keepSketchPlanes(Document& document, const Model& model)
+{
+    for (const auto& [id, state] : model.sketches) {
+        Feature* feature = document.find(id);
+        auto* sketch = feature != nullptr ? std::get_if<SketchFeature>(&feature->data) : nullptr;
+        if (sketch != nullptr && sketch->face) {
+            sketch->plane = state.plane;
+        }
+    }
 }
 
 std::optional<gp_Pln> planeOf(const TopoDS_Face& face)
@@ -263,15 +281,15 @@ bool namesFeature(const Body& body, FeatureId id)
 
 std::vector<BodyKey> bodiesOf(const Model& model, const Feature& feature)
 {
-    const std::vector<BodyKey>* listed = nullptr;
+    std::vector<BodyKey> listed;
     if (const auto* move = std::get_if<MoveFeature>(&feature.data); move != nullptr && !move->copy) {
-        listed = &move->bodies;
+        std::ranges::transform(move->bodies, std::back_inserter(listed), &MovedBody::key);
     } else if (const auto* appearance = std::get_if<AppearanceFeature>(&feature.data)) {
-        listed = &appearance->bodies;
+        listed = appearance->bodies;
     }
     std::vector<BodyKey> keys;
     for (const Body& body : model.bodies) {
-        if (body.id == feature.id || (listed != nullptr && std::ranges::find(*listed, body.key()) != listed->end()) ||
+        if (body.id == feature.id || std::ranges::find(listed, body.key()) != listed.end() ||
             namesFeature(body, feature.id)) {
             keys.push_back(body.key());
         }
@@ -565,19 +583,23 @@ void keyProfiles(Document& document, const Model& model)
     }
 }
 
-void keepSketchPlanes(Document& document, const Model& model)
+void settle(Document& document, const Model& model)
 {
-    for (const auto& [id, state] : model.sketches) {
-        Feature* feature = document.find(id);
-        auto* sketch = feature != nullptr ? std::get_if<SketchFeature>(&feature->data) : nullptr;
-        if (sketch != nullptr && sketch->face) {
-            sketch->plane = state.plane;
+    keyProfiles(document, model);
+    keepSketchPlanes(document, model);
+    for (const auto& [id, numbers] : model.placeNumbers) {
+        if (Feature* feature = document.find(id)) {
+            forEachPickList(feature->data, [&](auto& list) {
+                if (!list.numbered() && list.size() == numbers.size()) {
+                    list.setNumbers(numbers);
+                }
+            });
         }
     }
 }
 
 geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,
-                                  const std::vector<TopoDS_Face>& profiles, const gp_Vec& from, const gp_Vec& to)
+                                  const PickedProfiles& profiles, const gp_Vec& from, const gp_Vec& to)
 {
     const std::string prefix = namePrefix(id);
     const gp_Dir normal = state.plane.Direction();
@@ -594,7 +616,7 @@ geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const 
         const std::optional<gp_Pln> plane = planeOf(face);
         if (plane && std::abs(std::abs(plane->Axis().Direction().Dot(normal)) - 1.0) < kParallel) {
             const char* cap = std::abs(height - start) <= std::abs(height - end) ? "/start" : "/end";
-            names.add(face, prefix + cap + profileSuffix(state, profiles, onPlane));
+            nameCap(names, face, prefix + cap, state, profiles, onPlane);
             continue;
         }
         if (const auto curve = curves.nearest(onPlane)) {
@@ -606,7 +628,7 @@ geometry::FaceNames nameExtrusion(const TopoDS_Shape& tool, FeatureId id, const 
 }
 
 geometry::FaceNames nameRevolution(const TopoDS_Shape& tool, FeatureId id, const SketchState& state,
-                                   const std::vector<TopoDS_Face>& profiles, const gp_Ax1& axis)
+                                   const PickedProfiles& profiles, const gp_Ax1& axis)
 {
     const std::string prefix = namePrefix(id);
     const gp_Vec along(axis.Direction());
@@ -642,7 +664,7 @@ geometry::FaceNames nameRevolution(const TopoDS_Shape& tool, FeatureId id, const
                                plane->Distance(axis.Location()) < kOnPlane;
         if (holdsAxis) {
             const bool onSketch = gp_Pln(state.plane).Distance(point) < kOnPlane;
-            names.add(face, prefix + (onSketch ? "/start" : "/end") + profileSuffix(state, profiles, source));
+            nameCap(names, face, prefix + (onSketch ? "/start" : "/end"), state, profiles, source);
             continue;
         }
         if (best) {

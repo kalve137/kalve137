@@ -124,16 +124,12 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
     switch (pick.kind) {
     case Pick::Kind::SketchPoint: {
         if (hole.sketch != pick.feature) {
-            hole.sketch = pick.feature;
-            hole.sketchPoints.clear();
+            hole.sketchPoints.changeSketch(hole.sketch, pick.feature);
             hole.facePoints.clear();
+            hole.sketch = pick.feature;
         }
         const auto id = static_cast<sketch::Id>(pick.index);
-        if (auto existing = std::ranges::find(hole.sketchPoints, id); existing != hole.sketchPoints.end()) {
-            hole.sketchPoints.erase(existing);
-        } else {
-            hole.sketchPoints.push_back(id);
-        }
+        hole.sketchPoints.toggle(id, [id](sketch::Id picked) { return picked == id; });
         return;
     }
     case Pick::Kind::Face: {
@@ -154,7 +150,7 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
             return placed.point.Distance(*pick.point) <= hole.diameter;
         });
         if (hole.sketch == 0 && existing != hole.facePoints.end()) {
-            hole.facePoints.erase(existing);
+            hole.facePoints.eraseAt(static_cast<std::size_t>(existing - hole.facePoints.begin()));
             return;
         }
         if (!ref) {
@@ -162,10 +158,10 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
             return;
         }
         if (hole.sketch != 0) {
+            hole.sketchPoints.changeSketch(hole.sketch, 0);
             hole.sketch = 0;
-            hole.sketchPoints.clear();
         }
-        hole.facePoints.push_back(std::move(*ref));
+        hole.facePoints.add(std::move(*ref));
         return;
     }
     case Pick::Kind::OriginPlane:
@@ -191,14 +187,10 @@ void FeaturePanel::toggleBody(core::MoveFeature& move, const Pick& pick)
         emit message(tr("Pick a body that exists before this move, not a copy it makes"));
         return;
     }
-    if (auto existing = std::ranges::find(move.bodies, key); existing != move.bodies.end()) {
-        move.bodies.erase(existing);
-    } else {
-        move.bodies.push_back(key);
-    }
+    move.bodies.toggle(key, [&key](const core::MovedBody& moved) { return moved.key == key; });
     Bnd_Box box;
-    for (const core::BodyKey& selected : move.bodies) {
-        if (const core::Body* body = m_baseModel.body(selected)) {
+    for (const core::MovedBody& moved : move.bodies) {
+        if (const core::Body* body = m_baseModel.body(moved.key)) {
             BRepBndLib::Add(body->shape, box);
         }
     }
@@ -218,7 +210,7 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
         const gp_Ax3& plane = state->second.plane;
         const gp_Dir drill = hole.flip ? plane.Direction() : plane.Direction().Reversed();
         for (std::size_t i = 0; i < hole.sketchPoints.size(); ++i) {
-            if (const sketch::Point* point = state->second.solved.point(hole.sketchPoints[i])) {
+            if (const sketch::Point* point = state->second.solved.point(hole.sketchPoints.items()[i])) {
                 resolved.holeAxes.emplace_back(sketch::toWorld(plane, point->pos), drill);
                 resolved.items.push_back(tr("Sketch point %1").arg(i + 1));
             } else {
@@ -227,7 +219,7 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
         }
     } else {
         for (std::size_t i = 0; i < hole.facePoints.size(); ++i) {
-            if (const std::optional<gp_Ax1> axis = core::holeAxis(m_baseModel.bodies, hole.facePoints[i])) {
+            if (const std::optional<gp_Ax1> axis = core::holeAxis(m_baseModel.bodies, hole.facePoints.items()[i])) {
                 resolved.holeAxes.push_back(*axis);
                 resolved.items.push_back(tr("Hole %1").arg(i + 1));
             } else {

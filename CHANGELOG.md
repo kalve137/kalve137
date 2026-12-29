@@ -74,6 +74,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Box selection in Perspective ignores bodies behind camera
 - Sketch lines on grid plane no longer flicker against grid lines
 - Body edges and their selection highlight on grid plane no longer look dashed
+- Later features stay on their face or copy when profile or body is removed from Extrude, Revolve or Move
 - Cut from face sketch goes into body
 - Line tool angle box stays clear of line
 - Status bar hint returns after menu closes

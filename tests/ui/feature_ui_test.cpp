@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <numbers>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace kalve137::uitest {
@@ -552,6 +553,45 @@ TEST_F(FeatureTest, OkWithoutAChangeIsNoEdit)
     ui->trigger("Undo");
     EXPECT_FALSE(ui->session().isDirty());
     EXPECT_FALSE(ui->window().windowTitle().contains('*')) << ui->window().windowTitle().toStdString();
+}
+
+TEST_F(FeatureTest, PicksPutBackAreNoEdit)
+{
+    core::Document older;
+    core::SketchFeature circles;
+    for (const double x : {-20.0, 0.0, 20.0}) {
+        circles.sketch.addCircle(circles.sketch.addPoint({x, 0}), 6.0);
+    }
+    core::ExtrudeFeature pad;
+    const core::FeatureId sketch = older.add(std::move(circles));
+    older.visibility().features[sketch] = true;
+    pad.profiles = {sketch, core::PickList<core::ProfilePick>::withoutNumbers({{{-20, 0}}, {{0, 0}}})};
+    pad.distance = -10.0;
+    const core::FeatureId extrude = older.add(std::move(pad));
+    ui->session().reset(std::move(older), {});
+    ui->settle();
+    const auto edit = [&](const std::vector<std::pair<double, const char*>>& clicks) {
+        ui->doubleClick(ui->timelineChip(extrude));
+        for (const auto& [x, selected] : clicks) {
+            ui->click(gp_Pnt(x, 0, 0));
+            EXPECT_TRUE(ui->selectionText().startsWith(QLatin1String(selected)))
+                << x << ": " << ui->selectionText().toStdString();
+        }
+        ui->save("edit");
+        ui->pressButton("OK");
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    };
+    edit({});
+    EXPECT_FALSE(ui->session().isDirty()) << "An older list alone is no change";
+    edit({{0, "1 Profile "}, {3, "2 Profiles "}});
+    EXPECT_FALSE(ui->session().isDirty()) << "The same profile removed and picked again";
+    edit({{20, "3 Profiles "}, {23, "2 Profiles "}});
+    EXPECT_FALSE(ui->session().isDirty()) << "Another profile picked and removed";
+    edit({{-20, "1 Profile "}});
+    EXPECT_TRUE(ui->session().isDirty());
+    const core::ProfileRef& left = std::get<core::ExtrudeFeature>(ui->document().find(extrude)->data).profiles;
+    EXPECT_EQ(left.seeds.numbers(), std::vector<int>{1});
+    expectHealthy();
 }
 
 TEST_F(FeatureTest, UndoesToEmptyAndRedoesToTheEnd)
