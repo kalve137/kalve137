@@ -61,8 +61,7 @@ DesignSession::tryEdit(const QString& label,
                        const std::function<std::optional<core::ExpressionError>(core::Document&)>& change)
 {
     core::Document candidate = m_document;
-    core::keyProfiles(candidate, m_model);
-    core::keepSketchPlanes(candidate, m_model);
+    core::settle(candidate, m_model);
     std::optional<core::ExpressionError> error = change(candidate);
     if (!error) {
         core::reconcileExpressions(m_document, candidate);
@@ -75,8 +74,14 @@ DesignSession::tryEdit(const QString& label,
     const core::Document before = std::exchange(m_document, std::move(candidate));
     core::Visibility& visibility = m_document.visibility() = before.visibility();
     const auto isUndone = [&before](core::FeatureId id) { return id >= before.nextId(); };
+    const auto isUndoneCopy = [&before](const core::BodyKey& key) {
+        const core::Feature* feature = before.find(key.feature);
+        const auto* move = feature != nullptr ? std::get_if<core::MoveFeature>(&feature->data) : nullptr;
+        return move != nullptr && key.part >= move->bodies.next();
+    };
     std::erase_if(visibility.features, [&](const auto& item) { return isUndone(item.first); });
-    std::erase_if(visibility.hiddenBodies, [&](const core::BodyKey& key) { return isUndone(key.feature); });
+    std::erase_if(visibility.hiddenBodies,
+                  [&](const core::BodyKey& key) { return isUndone(key.feature) || isUndoneCopy(key); });
     K137_INFO(App, "Edit: {}", label.toStdString());
     m_undo.push(label.toStdString(), before);
     if (movesTimeline(before, m_document)) {

@@ -110,7 +110,7 @@ struct PickedSketch {
     FeatureId extrude = 0;
 
     sketch::Sketch& curves() { return std::get<SketchFeature>(doc.find(sketch)->data).sketch; }
-    const std::vector<ProfilePick>& picks() const
+    const PickList<ProfilePick>& picks() const
     {
         return std::get<ExtrudeFeature>(doc.find(extrude)->data).profiles.seeds;
     }

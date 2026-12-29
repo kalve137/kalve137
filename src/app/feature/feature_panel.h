@@ -151,6 +151,7 @@ private:
     void removeItem(std::size_t index);
     void preselectProfile(core::ProfileRef& ref) const;
     core::AxisRef defaultAxis(const core::ProfileRef& ref) const;
+    core::Document settledDocument() const;
     core::Document candidate() const;
     bool changesNothing() const;
     QString selectionText() const;

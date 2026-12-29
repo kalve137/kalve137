@@ -226,6 +226,32 @@ TEST_F(DesignSessionTest, AnItemThatTakesAnUndoneIdStartsVisible)
     EXPECT_TRUE(m_session.isVisible(second));
 }
 
+TEST_F(DesignSessionTest, ABodyThatTakesAnUndoneNumberStartsVisible)
+{
+    core::FeatureId copies = 0;
+    m_session.edit(QStringLiteral("Copy"), [&](core::Document& document) {
+        core::MoveFeature move;
+        move.bodies = {{m_pin, 0}};
+        move.copy = true;
+        copies = document.add(std::move(move));
+    });
+    const auto copyBox = [&] {
+        m_session.edit(QStringLiteral("Copy Box"), [&](core::Document& document) {
+            std::get<core::MoveFeature>(document.find(copies)->data).bodies.add({m_pin - 1, 0});
+        });
+        ASSERT_NE(m_session.model().body({copies, 1}), nullptr);
+    };
+    copyBox();
+    m_session.setBodiesVisible({{copies, 0}, {copies, 1}}, false);
+    m_session.undo();
+    m_session.redo();
+    EXPECT_FALSE(m_session.isBodyVisible({copies, 1}));
+    m_session.undo();
+    copyBox();
+    EXPECT_TRUE(m_session.isBodyVisible({copies, 1}));
+    EXPECT_FALSE(m_session.isBodyVisible({copies, 0}));
+}
+
 TEST_F(DesignSessionTest, ADesignStartsFromItsOwnVisibility)
 {
     core::ShapeStore shapes;
@@ -277,6 +303,37 @@ TEST(DesignSessionProfiles, AnOlderPickGainsCurvesAtTheNextEdit)
     session.redo();
     EXPECT_EQ(curves(), std::vector<sketch::Id>{outline});
     EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
+}
+
+TEST(DesignSessionProfiles, AnOlderListGainsNumbersAtTheNextEdit)
+{
+    core::Document older;
+    core::SketchFeature circles;
+    std::vector<core::ProfilePick> picks;
+    for (const double x : {0.0, 10.0, 20.0}) {
+        circles.sketch.addCircle(circles.sketch.addPoint({x, 0}), 2.0);
+        picks.emplace_back(sketch::Vec2{x, 0});
+    }
+    core::ExtrudeFeature pad;
+    pad.profiles = {older.add(std::move(circles)), core::PickList<core::ProfilePick>::withoutNumbers(picks)};
+    const core::FeatureId extrude = older.add(std::move(pad));
+    DesignSession session;
+    session.reset(std::move(older), {});
+    const auto numbers = [&] {
+        return std::get<core::ExtrudeFeature>(session.document().find(extrude)->data).profiles.seeds.numbers();
+    };
+    EXPECT_TRUE(numbers().empty());
+    EXPECT_FALSE(session.isDirty());
+
+    session.edit(QStringLiteral("Remove First"), [&](core::Document& document) {
+        std::get<core::ExtrudeFeature>(document.find(extrude)->data).profiles.seeds.eraseAt(0);
+    });
+    EXPECT_EQ(numbers(), (std::vector<int>{1, 2}));
+    session.undo();
+    EXPECT_TRUE(numbers().empty());
+    EXPECT_FALSE(session.isDirty());
+    session.redo();
+    EXPECT_EQ(numbers(), (std::vector<int>{1, 2}));
 }
 
 TEST(DesignSessionSketches, ASketchStaysAtItsLastPlaceWhenItsFaceGoes)

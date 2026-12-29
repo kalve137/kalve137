@@ -19,6 +19,7 @@ add_library(kalve137_core STATIC
     parameters.cpp
     parameters_expression.cpp
     parameters.h
+    pick_list.h
     project.cpp
     project.h
     projection.cpp

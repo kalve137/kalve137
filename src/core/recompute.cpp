@@ -131,7 +131,7 @@ private:
     void buildFeature(const Feature& feature, const ExtrudeFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const std::vector<TopoDS_Face> faces = pickedFaces(state, data.profiles);
+        const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
         const gp_Vec normal(state.plane.Direction());
         gp_Vec from(0.0, 0.0, 0.0);
         gp_Vec to = normal * data.distance;
@@ -155,7 +155,7 @@ private:
             to = normal * distanceToObject(data, state.plane);
             break;
         case ExtrudeEnd::All: {
-            const auto [below, above] = spanAlong(state.plane, faces);
+            const auto [below, above] = spanAlong(state.plane, picked.faces);
             if (data.extent == ExtrudeExtent::OneSide) {
                 to = normal * (data.distance < 0.0 ? below : above);
             } else {
@@ -167,10 +167,10 @@ private:
         }
         std::vector<TopoDS_Shape> caps;
         const TopoDS_Shape tool =
-            geometry::extrude(faces, from, to, data.taperDegrees * std::numbers::pi / 180.0, &caps);
+            geometry::extrude(picked.faces, from, to, data.taperDegrees * std::numbers::pi / 180.0, &caps);
         m_model.tool = {.feature = feature.id, .shape = tool, .caps = std::move(caps)};
         applyOperation(feature.id, data.bodyName, data.operation, tool,
-                       nameExtrusion(tool, feature.id, state, faces, from, to));
+                       nameExtrusion(tool, feature.id, state, picked, from, to));
     }
 
     double distanceToObject(const ExtrudeFeature& data, const gp_Ax3& sketchPlane) const
@@ -242,12 +242,12 @@ private:
     void buildFeature(const Feature& feature, const RevolveFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const std::vector<TopoDS_Face> faces = pickedFaces(state, data.profiles);
+        const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
         const gp_Ax1 axis = resolveAxis(data.axis);
         const double angle = std::clamp(data.angleDegrees, 0.0, 360.0) * std::numbers::pi / 180.0;
-        const TopoDS_Shape tool = geometry::revolve(faces, axis, angle);
+        const TopoDS_Shape tool = geometry::revolve(picked.faces, axis, angle);
         applyOperation(feature.id, data.bodyName, data.operation, tool,
-                       nameRevolution(tool, feature.id, state, faces, axis));
+                       nameRevolution(tool, feature.id, state, picked, axis));
     }
 
     void buildFeature(const Feature& feature, const FilletFeature& data)
@@ -328,26 +328,29 @@ private:
     void buildFeature(const Feature& feature, const HoleFeature& data)
     {
         std::vector<gp_Ax1> axes;
-        std::size_t lost = 0;
+        std::vector<bool> found;
         if (data.sketch != 0) {
             const SketchState& state = sketchState(data.sketch);
             const gp_Dir drill = data.flip ? state.plane.Direction() : state.plane.Direction().Reversed();
             for (const sketch::Id id : data.sketchPoints) {
-                if (const sketch::Point* point = state.solved.point(id)) {
+                const sketch::Point* point = state.solved.point(id);
+                found.push_back(point != nullptr);
+                if (point != nullptr) {
                     axes.emplace_back(sketch::toWorld(state.plane, point->pos), drill);
-                } else {
-                    ++lost;
                 }
             }
+            numbersOf(feature.id, data.sketchPoints, found);
         } else {
             for (const TopoRef& ref : data.facePoints) {
-                if (const std::optional<gp_Ax1> axis = holeAxis(m_model.bodies, ref)) {
+                const std::optional<gp_Ax1> axis = holeAxis(m_model.bodies, ref);
+                found.push_back(axis.has_value());
+                if (axis) {
                     axes.push_back(*axis);
-                } else {
-                    ++lost;
                 }
             }
+            numbersOf(feature.id, data.facePoints, found);
         }
+        const auto lost = std::ranges::count(found, false);
         if (axes.empty()) {
             throw FeatureError(lost > 0 ? "The hole positions no longer exist" : "No hole positions selected");
         }
@@ -392,28 +395,32 @@ private:
         placement.SetTranslation(data.translation);
         placement.Multiply(rotation);
         const TopLoc_Location location(placement);
-        std::size_t lost = 0;
-        int part = 0;
-        for (std::size_t i = 0; i < data.bodies.size(); ++i) {
-            auto body = std::ranges::find(m_model.bodies, data.bodies[i], &Body::key);
-            if (body == m_model.bodies.end()) {
-                ++lost;
+        std::vector<bool> found;
+        for (const MovedBody& moved : data.bodies) {
+            found.push_back(m_model.body(moved.key) != nullptr);
+        }
+        const std::vector<int> numbers = numbersOf(feature.id, data.bodies, found);
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            if (!found[i]) {
                 continue;
             }
+            const MovedBody& moved = data.bodies.items()[i];
+            auto body = std::ranges::find(m_model.bodies, moved.key, &Body::key);
             if (!data.copy) {
                 body->shape = body->shape.Moved(location);
                 continue;
             }
             Body copy = *body;
             copy.id = feature.id;
-            copy.part = part++;
-            if (i < data.copyNames.size()) {
-                copy.name = data.copyNames[i];
+            copy.part = numbers[i];
+            if (!moved.copyName.empty()) {
+                copy.name = moved.copyName;
             }
             copy.shape = body->shape.Moved(location);
             m_model.bodies.push_back(std::move(copy));
         }
-        if (lost == data.bodies.size()) {
+        const auto lost = std::ranges::count(found, false);
+        if (lost == std::ssize(found)) {
             throw FeatureError("The bodies this move uses no longer exist");
         }
         if (lost > 0) {
@@ -506,23 +513,43 @@ private:
         return it->second;
     }
 
-    static std::vector<TopoDS_Face> pickedFaces(const SketchState& state, const ProfileRef& ref)
+    template <typename Pick>
+    std::vector<int> numbersOf(FeatureId id, const PickList<Pick>& list, const std::vector<bool>& hasPlace)
+    {
+        std::vector<int> numbers = list.numbersByPlace(hasPlace);
+        if (!list.numbered()) {
+            m_model.placeNumbers.insert_or_assign(id, numbers);
+        }
+        return numbers;
+    }
+
+    PickedProfiles pickedProfiles(FeatureId id, const SketchState& state, const ProfileRef& ref)
     {
         if (ref.seeds.empty()) {
             throw FeatureError("No profiles selected");
         }
-        std::vector<TopoDS_Face> faces;
-        std::vector<std::size_t> used;
-        for (const std::optional<std::size_t>& index : resolveProfiles(state, ref.seeds)) {
-            if (!index) {
-                throw FeatureError("A profile this feature uses no longer exists");
+        const std::vector<std::optional<std::size_t>> found = resolveProfiles(state, ref.seeds.items());
+        std::vector<bool> isFirst;
+        for (auto it = found.begin(); it != found.end(); ++it) {
+            isFirst.push_back(!*it || std::find(found.begin(), it, *it) == it);
+        }
+        const std::vector<int> numbers = numbersOf(id, ref.seeds, isFirst);
+        if (std::ranges::any_of(found, [](const auto& index) { return !index; })) {
+            throw FeatureError("A profile this feature uses no longer exists");
+        }
+        PickedProfiles picked;
+        std::map<std::size_t, std::size_t> placeOf;
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const auto [place, added] = placeOf.try_emplace(*found[i], picked.faces.size());
+            if (added) {
+                picked.faces.push_back(state.profiles[*found[i]]);
+                picked.numbers.emplace_back();
             }
-            if (std::ranges::find(used, *index) == used.end()) {
-                used.push_back(*index);
-                faces.push_back(state.profiles[*index]);
+            if (added || ref.seeds.numbered()) {
+                picked.numbers[place->second].push_back(numbers[i]);
             }
         }
-        return faces;
+        return picked;
     }
 
     gp_Ax1 resolveAxis(const AxisRef& axis) const

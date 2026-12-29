@@ -64,6 +64,7 @@ struct Model {
     std::map<FeatureId, gp_Ax1> axes;
     std::map<FeatureId, gp_Pnt> points;
     std::map<FeatureId, FeatureStatus> status;
+    std::map<FeatureId, std::vector<int>> placeNumbers;
     FeatureTool tool;
 
     const Body* body(BodyKey key) const;
