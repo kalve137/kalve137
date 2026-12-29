@@ -6,6 +6,7 @@
 #include "app/session/design_session.h"
 #include "app/shell/command_search.h"
 #include "app/shell/main_window.h"
+#include "app/sketch/sketch_editor.h"
 #include "core/document.h"
 #include "core/feature.h"
 #include "core/parameter_table.h"
@@ -29,6 +30,7 @@
 #include <gp_Pnt.hxx>
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -369,6 +371,79 @@ TEST_F(ValueNamesTest, AnEqualPlainNumberClearsTheExpressionOfAField)
     EXPECT_NEAR(extrudeData().distance, 20.0, kTolerance) << "Typed number stays after a parameter edit";
 }
 
+TEST_F(ValueNamesTest, PlainEnterKeepsTheFormulaAndItsNumber)
+{
+    setW("100 mm");
+    driveExtrude("w / 3");
+    ASSERT_NE(distanceField(), nullptr);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->key(Qt::Key_Return);
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, 100.0 / 3.0);
+    ASSERT_TRUE(ui->session().document().find(kExtrude)->expressions.contains("distance"));
+    EXPECT_EQ(ui->session().document().find(kExtrude)->expressions.at("distance"), "w / 3");
+
+    setW("60 mm");
+    EXPECT_NEAR(extrudeData().distance, 20.0, kTolerance);
+}
+
+TEST_F(ValueNamesTest, PlainEnterKeepsEveryDigit)
+{
+    constexpr double kDistance = 100.0 / 3.0;
+    constexpr double kTaper = 10.0 / 7.0;
+    ui->session().edit(QStringLiteral("Digits"), [](core::Document& document) {
+        auto& data = std::get<core::ExtrudeFeature>(document.find(kExtrude)->data);
+        data.distance = kDistance;
+        data.taperDegrees = kTaper;
+    });
+    ui->settle();
+    for (const char* field : {"Distance", "Taper"}) {
+        ASSERT_NE(distanceField(), nullptr);
+        ui->click(ui->field(field));
+        ui->key(Qt::Key_Return);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        EXPECT_EQ(extrudeData().distance, kDistance) << field;
+        EXPECT_EQ(extrudeData().taperDegrees, kTaper) << field;
+    }
+    ASSERT_NE(distanceField(), nullptr);
+    ui->click(ui->field("Distance"));
+    ui->key(Qt::Key_Up);
+    ui->key(Qt::Key_Return);
+    EXPECT_NEAR(extrudeData().distance, kDistance + 1.0, 1e-9) << "Step starts from the exact number";
+}
+
+TEST_F(ValueNamesTest, RetypingTheNumberAtTheArrowClearsTheFormula)
+{
+    setW("5 mm");
+    driveExtrude("w");
+    ASSERT_NE(distanceField(), nullptr);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->enterValue(QStringLiteral("5"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_TRUE(ui->session().document().find(kExtrude)->expressions.empty());
+    EXPECT_EQ(extrudeData().distance, 5.0);
+}
+
+TEST_F(ValueNamesTest, PlainEnterKeepsTheDimension)
+{
+    const sketch::Id id = dimensionOnTheBottom();
+    ASSERT_NE(id, 0);
+    editDimension(*ui, id, QStringLiteral("100/3"));
+    ASSERT_NE(constraint(id), nullptr);
+    ASSERT_EQ(constraint(id)->value, 100.0 / 3.0);
+    ui->session().markSaved(scratch() / "same.k137");
+    const std::optional<QPointF> label = dimensionLabel(*ui, id);
+    ASSERT_TRUE(label.has_value());
+    ui->doubleClick(*label);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "dimensionEditor");
+    ui->key(Qt::Key_Return);
+    EXPECT_EQ(constraint(id)->value, 100.0 / 3.0);
+    EXPECT_FALSE(ui->session().isDirty()) << "Same value is no edit";
+}
+
 TEST_F(ValueNamesTest, PatternCountTakesAName)
 {
     seed({{"n", "4"}});
@@ -464,6 +539,38 @@ TEST_F(ValueNamesTest, DimensionEditorTakesANameAndAPlainNumberClearsIt)
     EXPECT_NEAR(constraint(id)->value, 50.0, kTolerance);
     setW("5 mm");
     EXPECT_NEAR(constraint(id)->value, 50.0, kTolerance) << "Typed number stays after a parameter edit";
+}
+
+TEST_F(ValueNamesTest, AnOpenedSketchShowsTheShapeItsParametersGive)
+{
+    const sketch::Id id = dimensionOnTheBottom();
+    ASSERT_NE(id, 0);
+    editDimension(*ui, id, QStringLiteral("w*4"));
+    const auto* editor = ui->window().findChild<app::SketchEditor*>();
+    ASSERT_NE(editor, nullptr);
+    const auto expectWidth = [&](double width, const char* when) {
+        const sketch::Sketch& shown = editor->shownSketch();
+        const sketch::Curve& bottom = shown.curves().begin()->second;
+        const sketch::Vec2 span = shown.point(bottom.points[1])->pos - shown.point(bottom.points[0])->pos;
+        EXPECT_NEAR(std::hypot(span.x, span.y), width, kTolerance) << when;
+        EXPECT_NEAR(shown.constraint(id)->value, width, kTolerance) << when;
+    };
+    expectWidth(40.0, "typed");
+    setW("20 mm");
+    expectWidth(80.0, "edited while the sketch is open");
+    ui->trigger("Undo");
+    expectWidth(40.0, "undone while the sketch is open");
+    ui->trigger("Finish Sketch");
+    setW("20 mm");
+
+    ui->session().markSaved(scratch() / "sketch.k137");
+    const QString undo = ui->session().undoLabel();
+    ui->doubleClick(ui->timelineChip(kSketch));
+    ASSERT_EQ(ui->state()["sketch"], kSketch) << ui->state().dump(2);
+    expectWidth(80.0, "opened after the edit");
+    ui->trigger("Finish Sketch");
+    EXPECT_FALSE(ui->session().isDirty()) << "Opening a sketch changes nothing";
+    EXPECT_EQ(ui->session().undoLabel(), undo);
 }
 
 TEST_F(ValueNamesTest, TheCompleterOffersNamesAndInsertsTheChoice)

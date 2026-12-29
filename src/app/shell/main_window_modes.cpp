@@ -23,7 +23,7 @@
 
 #include <algorithm>
 #include <optional>
-#include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -87,10 +87,10 @@ void MainWindow::startCreateSketch()
     m_featurePanel->cancel();
     if (!m_sketchEditor->isActive()) {
         for (const Pick& pick : m_picks->selected()) {
-            if (const std::optional<gp_Ax3> plane =
-                    pick.kind == Pick::Kind::Face ? sketchPlaneOf(pick) : std::nullopt) {
+            if (std::optional<core::SketchFeature> sketch =
+                    pick.kind == Pick::Kind::Face ? sketchOn(pick) : std::nullopt) {
                 m_picks->clearSelection();
-                createSketchOn(*plane, "Face", 0);
+                createSketch(std::move(*sketch));
                 return;
             }
         }
@@ -141,18 +141,32 @@ void MainWindow::leaveModes()
     finishSketch();
 }
 
-void MainWindow::createSketchOn(const gp_Ax3& plane, const std::string& planeName, core::FeatureId planeFeature,
-                                std::optional<core::TopoRef> face)
+std::optional<core::SketchFeature> MainWindow::sketchOn(const Pick& pick) const
+{
+    const std::optional<gp_Ax3> plane = sketchPlaneOf(pick);
+    if (!plane) {
+        return std::nullopt;
+    }
+    core::SketchFeature sketch;
+    sketch.plane = *plane;
+    sketch.planeName = "Face";
+    if (pick.kind == Pick::Kind::OriginPlane) {
+        sketch.planeName = core::toString(pick.plane);
+    } else if (pick.kind == Pick::Kind::ConstructionPlane) {
+        const core::Feature* source = m_session->document().find(pick.feature);
+        sketch.planeName = source != nullptr ? source->name : "Plane";
+        sketch.planeFeature = pick.feature;
+    } else if (const core::Body* body = m_session->model().body(pick.body()); body != nullptr) {
+        const TopoDS_Face& picked = TopoDS::Face(pick.shape);
+        sketch.face = core::faceRef(*body, picked, pick.point.value_or(geometry::facePoint(picked)));
+    }
+    return sketch;
+}
+
+void MainWindow::createSketch(core::SketchFeature sketch)
 {
     core::FeatureId id = 0;
-    m_session->edit(tr("Create Sketch"), [&](core::Document& document) {
-        core::SketchFeature sketch;
-        sketch.plane = plane;
-        sketch.planeName = planeName;
-        sketch.planeFeature = planeFeature;
-        sketch.face = std::move(face);
-        id = document.add(std::move(sketch));
-    });
+    m_session->edit(tr("Create Sketch"), [&](core::Document& document) { id = document.add(std::move(sketch)); });
     beginSketch(id);
 }
 
@@ -279,26 +293,13 @@ void MainWindow::onViewSelection()
         return;
     }
     for (const Pick& pick : m_picks->takePicks()) {
-        const std::optional<gp_Ax3> plane = sketchPlaneOf(pick);
-        if (!plane) {
+        std::optional<core::SketchFeature> sketch = sketchOn(pick);
+        if (!sketch) {
             statusBar()->showMessage(tr("Sketches need a flat face"), kMessageTimeoutMs);
             continue;
         }
         stopPickingPlane();
-        std::string name = "Face";
-        core::FeatureId planeFeature = 0;
-        std::optional<core::TopoRef> face;
-        if (pick.kind == Pick::Kind::OriginPlane) {
-            name = core::toString(pick.plane);
-        } else if (pick.kind == Pick::Kind::ConstructionPlane) {
-            const core::Feature* source = m_session->document().find(pick.feature);
-            name = source != nullptr ? source->name : "Plane";
-            planeFeature = pick.feature;
-        } else if (const core::Body* body = m_session->model().body(pick.body()); body != nullptr) {
-            const TopoDS_Face& picked = TopoDS::Face(pick.shape);
-            face = core::faceRef(*body, picked, pick.point.value_or(geometry::facePoint(picked)));
-        }
-        createSketchOn(*plane, name, planeFeature, std::move(face));
+        createSketch(std::move(*sketch));
         return;
     }
 }

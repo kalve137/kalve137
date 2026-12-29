@@ -5,6 +5,7 @@
 #include "app/session/step_import.h"
 #include "app/shell/main_window.h"
 #include "app/view/camera_commands.h"
+#include "core/serialization.h"
 #include "geometry/exchange.h"
 #include "geometry/shapes.h"
 #include "scenario.h"
@@ -12,14 +13,20 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 
+#include <QAbstractItemView>
+#include <QComboBox>
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QStatusBar>
+#include <QTest>
 #include <QTextBrowser>
 
 #include <algorithm>
@@ -32,6 +39,7 @@ namespace kalve137::uitest {
 namespace {
 
 constexpr double kTolerance = 1e-3;
+constexpr int kPreviewWaitMs = 50;
 const gp_Pnt kTopFrontEdge(0, -kBlockDepth / 2, kBlockHeight);
 const gp_Pnt kTopFace(5, 3, kBlockHeight);
 
@@ -271,6 +279,281 @@ TEST_F(FeatureTest, ASurfaceOnASolidLeavesItsFacesAndEdgesPickable)
     pick("Hole", gp_Pnt(0, 0, kBlockHeight), "Depth", "8");
 }
 
+TEST_F(FeatureTest, PanelTellsWhichHiddenBodiesChange)
+{
+    ui->session().edit(QStringLiteral("Import"), [](core::Document& document) {
+        const auto post = [](double x) { return BRepPrimAPI_MakeBox(gp_Pnt(x, -5, 0), 4.0, 10.0, 15.0).Shape(); };
+        document.add(core::ImportFeature{"posts.step", {{"Rail", post(22)}, {"Clip", post(28)}, {"Cap", post(34)}}});
+    });
+    homeView(*ui);
+    sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(15, -3, 0), gp_Pnt(42, 3, 0));
+    ui->trigger("Extrude");
+    const auto told = [this] {
+        ui->settle(kPreviewWaitMs);
+        for (const QLabel* label : ui->window().findChildren<QLabel*>("panelHint")) {
+            if (label->isVisible()) {
+                return label->text().toStdString();
+            }
+        }
+        return std::string();
+    };
+    const std::vector<core::Body> bodies = ui->session().model().bodies;
+    ASSERT_EQ(bodies.size(), 4U);
+    ui->session().setBodyVisible(bodies[1].key(), false);
+    ui->choose("Operation", "New Body");
+    EXPECT_EQ(told(), "") << "New body leaves the others alone";
+    ui->choose("Operation", "Cut");
+    EXPECT_EQ(told(), "Also changes Rail, which is hidden");
+    ui->save("cut through a hidden body");
+    ui->choose("Operation", "Join");
+    EXPECT_EQ(told(), "Also changes Rail, which is hidden") << "Join takes the hidden body in";
+    ui->choose("Operation", "Cut");
+    ui->session().setBodyVisible(bodies[2].key(), false);
+    EXPECT_EQ(told(), "Also changes Rail and Clip, which are hidden");
+    ui->session().setBodyVisible(bodies[3].key(), false);
+    EXPECT_EQ(told(), "Also changes 3 hidden bodies");
+    ui->session().setBodiesVisible({bodies[1].key(), bodies[2].key(), bodies[3].key()}, true);
+    EXPECT_EQ(told(), "");
+}
+
+class OperationFeatureTest : public FeatureTest {
+protected:
+    void SetUp() override
+    {
+        FeatureTest::SetUp();
+        ui->session().edit(QStringLiteral("Import"), [](core::Document& document) {
+            const auto bar = [](double z) { return BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, z), 39.0, 10.0, 4.0).Shape(); };
+            document.add(core::ImportFeature{"bars.step", {{"Above", bar(30)}, {"Below", bar(-34)}}});
+        });
+        homeView(*ui);
+        sketchRectangle(*ui, core::OriginPlane::XY, gp_Pnt(24, -5, 0), gp_Pnt(34, 5, 0));
+    }
+
+    void expectOperation(const char* operation, const char* error = "")
+    {
+        ui->settle(kPreviewWaitMs);
+        EXPECT_EQ(qobject_cast<QComboBox*>(ui->field("Operation"))->currentText().toStdString(), operation);
+        const auto* told = ui->window().findChild<QLabel*>("panelError");
+        ASSERT_NE(told, nullptr);
+        EXPECT_EQ(told->text().toStdString(), error);
+    }
+
+    core::ExtrudeFeature extrudeData() const
+    {
+        return std::get<core::ExtrudeFeature>(ui->document().features().back().data);
+    }
+
+    static constexpr const char* kMissed = "This join touches no body, so it is a body of its own";
+};
+
+TEST_F(OperationFeatureTest, FollowsWhatTheExtrudeTouches)
+{
+    ui->trigger("Extrude");
+    expectOperation("New Body");
+    ui->save("apart");
+    ui->fill("Distance", "31", false);
+    expectOperation("Join");
+    ui->fill("Distance", "10", false);
+    expectOperation("New Body");
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(ui->session().model().bodies.size(), 4U);
+    expectHealthy();
+    const core::ExtrudeFeature byItself = extrudeData();
+    EXPECT_EQ(byItself.operation, core::Operation::NewBody);
+
+    ui->trigger("Undo");
+    ui->trigger("Extrude");
+    ui->choose("Operation", "Cut");
+    ui->choose("Operation", "New Body");
+    ui->fill("Distance", "10");
+    EXPECT_TRUE(core::savesTheSame(byItself, extrudeData())) << "Same feature as one chosen by hand";
+}
+
+TEST_F(OperationFeatureTest, FollowsAHiddenBodyToo)
+{
+    ui->session().setBodyVisible(ui->session().model().bodies[1].key(), false);
+    ui->trigger("Extrude");
+    ui->fill("Distance", "31", false);
+    expectOperation("Join");
+    const QList<QLabel*> hints = ui->window().findChildren<QLabel*>("panelHint");
+    EXPECT_TRUE(std::ranges::any_of(hints, [](const QLabel* hint) {
+        return hint->isVisible() && hint->text() == QStringLiteral("Also changes Above, which is hidden");
+    }));
+}
+
+TEST_F(OperationFeatureTest, EnterAtTheArrowTakesTheOperationOfTheTypedDistance)
+{
+    ui->trigger("Extrude");
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->enterValue(QStringLiteral("31"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().operation, core::Operation::Join);
+    EXPECT_EQ(ui->session().model().bodies.size(), 3U);
+}
+
+TEST_F(OperationFeatureTest, AChoiceMadeByHandStays)
+{
+    ui->trigger("Extrude");
+    ui->choose("Operation", "Join");
+    expectOperation("Join", kMissed);
+    ui->fill("Distance", "31", false);
+    expectOperation("Join");
+    ui->fill("Distance", "10", false);
+    expectOperation("Join", kMissed);
+    ui->choose("Operation", "New Body");
+    ui->fill("Distance", "31", false);
+    expectOperation("New Body");
+    ui->pressButton("Cancel");
+
+    ui->trigger("Extrude");
+    ui->fill("Distance", "31", false);
+    expectOperation("Join");
+    ui->pressButton("Flip");
+    ui->settle(kPreviewWaitMs);
+    ui->fill("Distance", "10", false);
+    EXPECT_EQ(qobject_cast<QComboBox*>(ui->field("Operation"))->currentText(), "Cut") << "Flip out of a join cuts";
+    ui->pressButton("Flip");
+    expectOperation("Join", kMissed);
+}
+
+TEST_F(OperationFeatureTest, AnArrowThroughTheFaceCuts)
+{
+    ui->session().setBodyVisible(ui->session().model().bodies[1].key(), false);
+    ui->trigger("Create Sketch");
+    ui->click(gp_Pnt(-16, 6, kBlockHeight));
+    ASSERT_NEAR(ui->session().sketchPlane(ui->document().features().back().id).Location().Z(), kBlockHeight,
+                kTolerance);
+    ui->trigger("Rectangle");
+    ui->click(gp_Pnt(-5, -5, kBlockHeight));
+    ui->click(gp_Pnt(5, 5, kBlockHeight));
+    ui->trigger("Finish Sketch");
+    ui->trigger("Extrude");
+    expectOperation("Join");
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->enterValue(QStringLiteral("-5"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().operation, core::Operation::Cut);
+    EXPECT_NEAR(volume(*ui), kBlockVolume - 500.0, kTolerance);
+}
+
+TEST_F(OperationFeatureTest, PickingTheShownOperationInTheListKeepsIt)
+{
+    ui->trigger("Extrude");
+    auto* list = qobject_cast<QComboBox*>(ui->field("Operation"));
+    ASSERT_NE(list, nullptr);
+    ui->click(list);
+    ASSERT_TRUE(list->view()->isVisible());
+    QTest::keyClick(list->view(), Qt::Key_Return);
+    ui->settle();
+    ui->fill("Distance", "31", false);
+    expectOperation("New Body");
+}
+
+TEST_F(OperationFeatureTest, AnEditStays)
+{
+    ui->trigger("Extrude");
+    ui->fill("Distance", "10");
+    const core::FeatureId pad = ui->document().features().back().id;
+    ui->doubleClick(ui->timelineChip(pad));
+    ui->fill("Distance", "31", false);
+    expectOperation("New Body");
+    ui->choose("Operation", "Join");
+    ui->pressButton("OK");
+    ui->doubleClick(ui->timelineChip(pad));
+    ui->fill("Distance", "10", false);
+    expectOperation("Join", kMissed);
+}
+
+TEST_F(OperationFeatureTest, FollowsWhatTheRevolveTouches)
+{
+    ui->trigger("Revolve");
+    ui->choose("Axis", "Y axis");
+    ui->fill("Angle", "45", false);
+    expectOperation("New Body");
+    ui->fill("Angle", "120", false);
+    expectOperation("Join");
+    ui->fill("Angle", "45", false);
+    expectOperation("New Body");
+}
+
+TEST_F(FeatureTest, AnAppearanceOpensOnWhatItColors)
+{
+    const core::FeatureId onFaces = 3;
+    const core::FeatureId onBody = 4;
+    ui->session().edit(QStringLiteral("Color"), [&](core::Document& document) {
+        const geometry::Color red{0.8F, 0.1F, 0.1F};
+        const gp_Pnt back(0, kBlockDepth / 2, kBlockHeight / 2);
+        EXPECT_EQ(document.add(core::AppearanceFeature{{}, {kTopFace, back}, red}), onFaces);
+        EXPECT_EQ(document.add(core::AppearanceFeature{{{2, 0}}, {}, red}), onBody);
+    });
+    ui->settle();
+    const auto colored = [this](core::FeatureId id) {
+        return std::get<core::AppearanceFeature>(ui->document().find(id)->data);
+    };
+    const auto appliesTo = [this] { return qobject_cast<QComboBox*>(ui->field("Apply to"))->currentText(); };
+
+    ui->doubleClick(ui->timelineChip(onFaces));
+    EXPECT_EQ(appliesTo(), QStringLiteral("Faces"));
+    ui->click(gp_Pnt(0, -kBlockDepth / 2, kBlockHeight / 2));
+    ui->save("third face picked");
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(colored(onFaces).faces.size(), 3U);
+    EXPECT_TRUE(colored(onFaces).bodies.empty());
+
+    ui->doubleClick(ui->timelineChip(onBody));
+    EXPECT_EQ(appliesTo(), QStringLiteral("Bodies"));
+    ui->pressButton("OK");
+    EXPECT_EQ(colored(onBody).bodies.size(), 1U);
+    EXPECT_TRUE(colored(onBody).faces.empty());
+}
+
+TEST_F(FeatureTest, OkWithoutAChangeIsNoEdit)
+{
+    core::PlaneFeature plane;
+    plane.baseName = "XY";
+    core::FeatureId pulled = 0;
+    ui->session().edit(QStringLiteral("Build"), [&](core::Document& document) {
+        const gp_Pnt side(kBlockWidth / 2, 0, kBlockHeight / 2);
+        core::MoveFeature move;
+        move.bodies = {{2, 0}};
+        move.translation = gp_Vec(1.0 / 3.0, 0, 0);
+        document.add(core::FilletFeature{{{{kTopFrontEdge}, 5.0 / 3.0}}});
+        document.add(core::ChamferFeature{{gp_Pnt(0, kBlockDepth / 2, kBlockHeight)}, 1.0});
+        pulled = document.add(core::OffsetFaceFeature{{side}, 2.0 / 3.0});
+        document.add(core::HoleFeature{.facePoints = {kTopFace}});
+        document.add(core::ShellFeature{{gp_Pnt(0, 0, 0)}, 0.5, true});
+        document.add(move);
+        document.add(core::PatternFeature{.body = {2, 0}, .spacing = 60.0});
+        document.add(core::AppearanceFeature{{{2, 0}}, {}, geometry::Color{0.8F, 0.1F, 0.1F}});
+        document.add(plane);
+    });
+    ui->settle();
+    ui->session().edit(QStringLiteral("Last"), [&](core::Document& document) { document.add(plane); });
+    ui->trigger("Undo");
+    ui->session().markSaved(scratch() / "same.k137");
+    const std::vector<core::Feature> features = ui->document().features();
+    for (std::size_t i = 1; i < features.size(); ++i) {
+        SCOPED_TRACE(features[i].name);
+        ui->doubleClick(ui->timelineChip(features[i].id));
+        ASSERT_TRUE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        ui->pressButton("OK");
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        EXPECT_FALSE(ui->session().isDirty());
+        EXPECT_EQ(ui->session().undoLabel(), QStringLiteral("Build"));
+        EXPECT_EQ(ui->session().redoLabel(), QStringLiteral("Last"));
+    }
+    ui->doubleClick(ui->timelineChip(pulled));
+    ui->fill("Distance", "1");
+    EXPECT_TRUE(ui->session().isDirty());
+    EXPECT_FALSE(ui->session().canRedo());
+    ui->trigger("Undo");
+    EXPECT_FALSE(ui->session().isDirty());
+    EXPECT_FALSE(ui->window().windowTitle().contains('*')) << ui->window().windowTitle().toStdString();
+}
+
 TEST_F(FeatureTest, UndoesToEmptyAndRedoesToTheEnd)
 {
     ui->trigger("Fillet");
@@ -291,6 +574,32 @@ TEST_F(FeatureTest, UndoesToEmptyAndRedoesToTheEnd)
     EXPECT_EQ(ui->document().features().size(), features);
     EXPECT_NEAR(volume(*ui), filleted, kTolerance);
     expectHealthy();
+}
+
+TEST_F(FeatureTest, UndoAndRedoNameTheStepInsideASketch)
+{
+    ui->trigger("Fillet");
+    ui->click(kTopFrontEdge);
+    ui->fill("Radius", "2");
+    ui->doubleClick(ui->timelineChip(1));
+    ASSERT_EQ(ui->state()["sketch"], 1) << ui->state().dump(2);
+    ui->trigger("Line");
+    ui->click(gp_Pnt(-5, 0, 0));
+    ui->click(gp_Pnt(5, 3, 0));
+    ui->key(Qt::Key_Escape);
+    for (const char* step : {"Undo", "Undo", "Redo", "Redo"}) {
+        const QString menu = ui->action(step)->text().remove('&');
+        ui->trigger(step);
+        const QString told = ui->statusText();
+        EXPECT_EQ(told.section(' ', 1), menu.section(' ', 1)) << told.toStdString();
+        EXPECT_EQ(told.section(' ', 0, 0), step == std::string("Undo") ? "Undid" : "Redid") << told.toStdString();
+    }
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Redid Line"));
+    ui->trigger("Undo");
+    ui->trigger("Undo");
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Undid Fillet"));
+    EXPECT_EQ(ui->state()["sketch"], 1) << "Sketch stays open";
+    ui->save("undid a later step");
 }
 
 TEST_F(FeatureTest, EscapeCancelsAFeatureWithoutChanges)

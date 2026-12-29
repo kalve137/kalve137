@@ -610,13 +610,22 @@ private:
             return;
         case Operation::Join: {
             std::vector<std::size_t> targets;
+            bool missed = false;
             for (std::size_t i = 0; i < bodies.size(); ++i) {
-                if (geometry::holdsSolid(bodies[i].shape) && touches(bodies[i].shape, tool)) {
+                if (!geometry::holdsSolid(bodies[i].shape)) {
+                    continue;
+                }
+                if (touches(bodies[i].shape, tool)) {
                     targets.push_back(i);
+                } else {
+                    missed = true;
                 }
             }
             if (targets.empty()) {
                 addBody();
+                if (missed) {
+                    warn(id, "This join touches no body, so it is a body of its own");
+                }
                 return;
             }
             Body& first = bodies[targets.front()];

@@ -124,22 +124,25 @@ snapshot::Color snapshotColor(const QColor& color)
 
 void MainWindow::createActions()
 {
+    const auto historyStep = [this](QString (DesignSession::*labelOf)() const, void (DesignSession::*step)(),
+                                    const QString& done) {
+        return [this, labelOf, step, done] {
+            stopPickingPlane();
+            m_measurePanel->stop();
+            m_featurePanel->cancel();
+            const QString label = (m_session->*labelOf)();
+            (m_session->*step)();
+            statusBar()->showMessage(done.arg(label), kMessageTimeoutMs);
+        };
+    };
     m_undo = new QAction(icons::tinted("undo"), tr("&Undo"), this);
     m_undo->setShortcut(QKeySequence::Undo);
-    connect(m_undo, &QAction::triggered, this, [this] {
-        stopPickingPlane();
-        m_measurePanel->stop();
-        m_featurePanel->cancel();
-        m_session->undo();
-    });
+    connect(m_undo, &QAction::triggered, this,
+            historyStep(&DesignSession::undoLabel, &DesignSession::undo, tr("Undid %1")));
     m_redo = new QAction(icons::tinted("redo"), tr("&Redo"), this);
     m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
-    connect(m_redo, &QAction::triggered, this, [this] {
-        stopPickingPlane();
-        m_measurePanel->stop();
-        m_featurePanel->cancel();
-        m_session->redo();
-    });
+    connect(m_redo, &QAction::triggered, this,
+            historyStep(&DesignSession::redoLabel, &DesignSession::redo, tr("Redid %1")));
 
     m_createSketch = new QAction(icons::tinted("create_sketch"), tr("Create Sketch"), this);
     m_createSketch->setToolTip(tr("Create Sketch: pick origin plane or flat face"));

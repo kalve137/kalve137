@@ -62,6 +62,7 @@ DesignSession::tryEdit(const QString& label,
 {
     core::Document candidate = m_document;
     core::keyProfiles(candidate, m_model);
+    core::keepSketchPlanes(candidate, m_model);
     std::optional<core::ExpressionError> error = change(candidate);
     if (!error) {
         core::reconcileExpressions(m_document, candidate);
@@ -78,7 +79,6 @@ DesignSession::tryEdit(const QString& label,
     std::erase_if(visibility.hiddenBodies, [&](const core::BodyKey& key) { return isUndone(key.feature); });
     K137_INFO(App, "Edit: {}", label.toStdString());
     m_undo.push(label.toStdString(), before);
-    m_dirty = true;
     if (movesTimeline(before, m_document)) {
         jump();
     }
@@ -104,7 +104,6 @@ void DesignSession::undo()
     }
     K137_INFO(App, "Undo: {}", m_undo.undoLabel().value_or(std::string{}));
     m_undo.undo(m_document);
-    m_dirty = true;
     jump();
     rebuild();
     emit fileStateChanged();
@@ -117,7 +116,6 @@ void DesignSession::redo()
     }
     K137_INFO(App, "Redo: {}", m_undo.redoLabel().value_or(std::string{}));
     m_undo.redo(m_document);
-    m_dirty = true;
     jump();
     rebuild();
     emit fileStateChanged();
@@ -130,7 +128,8 @@ void DesignSession::reset(core::Document document, std::filesystem::path path)
     K137_INFO(App, "Design reset to {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
     m_undo.clear();
-    m_dirty = false;
+    m_undo.markSaved();
+    m_visibilityUnsaved = false;
     jump();
     rebuild();
     emit fileStateChanged();
@@ -144,7 +143,10 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
     K137_INFO(App, "Design replaced by {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
     m_undo.clear();
-    m_dirty = dirty;
+    if (!dirty) {
+        m_undo.markSaved();
+    }
+    m_visibilityUnsaved = false;
     jump();
     m_faces = std::move(design.faces);
     m_snapshots = std::move(design.snapshots);
@@ -158,7 +160,8 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
 void DesignSession::markSaved(std::filesystem::path path)
 {
     m_path = std::move(path);
-    m_dirty = false;
+    m_undo.markSaved();
+    m_visibilityUnsaved = false;
     emit fileStateChanged();
 }
 
@@ -187,7 +190,7 @@ void DesignSession::setVisible(core::FeatureId id, bool visible)
     }
     m_document.visibility().features[id] = visible;
     emit visibilityChanged();
-    markUnsaved();
+    markVisibilityUnsaved();
 }
 
 void DesignSession::setBodyVisible(core::BodyKey key, bool visible)
@@ -212,7 +215,7 @@ void DesignSession::setBodiesVisible(const std::vector<core::BodyKey>& keys, boo
     }
     if (!changed.empty()) {
         emit bodiesVisibilityChanged(changed, visible);
-        markUnsaved();
+        markVisibilityUnsaved();
     }
 }
 
@@ -223,12 +226,12 @@ void DesignSession::setOriginVisible(bool visible)
     }
     m_document.visibility().origin = visible;
     emit visibilityChanged();
-    markUnsaved();
+    markVisibilityUnsaved();
 }
 
-void DesignSession::markUnsaved()
+void DesignSession::markVisibilityUnsaved()
 {
-    m_dirty = true;
+    m_visibilityUnsaved = true;
     emit fileStateChanged();
 }
 

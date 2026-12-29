@@ -146,6 +146,7 @@ DistanceHandle::DistanceHandle(const ViewProjection& projection, QObject* parent
     m_recentValues = new RecentValuesMenu(
         m_box, [this] { return m_box->quantity(); }, [this](double value) { m_box->chooseValue(value); });
     connect(m_box, &ValueEdit::valueChanged, this, &DistanceHandle::edited);
+    connect(m_box, &ValueEdit::textCommitted, this, &DistanceHandle::edited);
     connect(m_box, &ValueEdit::accepted, this, [this] {
         m_recentValues->commit(m_box->value());
         emit accepted();

@@ -269,6 +269,29 @@ TEST(Recompute, JoinFusesTouchingBodies)
     EXPECT_NEAR(totalVolume(model), 8000.0 + std::numbers::pi * 25.0 * 5.0, 1e-3);
 }
 
+TEST(Recompute, JoinThatTouchesNoBodyWarns)
+{
+    Document doc;
+    const FeatureId base = addBaseSketch(doc);
+    const FeatureId plate = addExtrude(doc, base, {5, 5}, 10.0, Operation::Join);
+    const FeatureId boss = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, Operation::Join);
+    Model model = recompute(doc);
+    ASSERT_EQ(model.bodies.size(), 1U);
+    EXPECT_EQ(model.status.at(plate).health, FeatureHealth::Ok) << "First body has nothing to join";
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Ok) << model.status.at(boss).message;
+
+    sketch::Sketch& s = std::get<SketchFeature>(doc.find(base)->data).sketch;
+    for (const auto& [id, curve] : s.curves()) {
+        const sketch::Id corner = curve.points[0];
+        s.point(corner)->pos.x = std::min(s.point(corner)->pos.x, 10.0);
+    }
+    model = recompute(doc);
+    EXPECT_EQ(model.bodies.size(), 2U);
+    EXPECT_EQ(model.status.at(plate).health, FeatureHealth::Ok) << model.status.at(plate).message;
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Warning);
+    EXPECT_EQ(model.status.at(boss).message, "This join touches no body, so it is a body of its own");
+}
+
 TEST(Recompute, ToolsKeepSurfaceBodies)
 {
     const std::vector<geometry::StepPart> parts{
@@ -1231,6 +1254,27 @@ TEST(UndoStack, UndoAndRedoRestoreSnapshots)
     undo.undo(doc);
     EXPECT_TRUE(doc.features().empty());
     EXPECT_FALSE(undo.canUndo());
+}
+
+TEST(UndoStack, ForgetsASaveThatFellOffTheEnd)
+{
+    Document doc;
+    UndoStack undo(2);
+    undo.push("One", doc);
+    undo.markSaved();
+    undo.push("Two", doc);
+    undo.push("Three", doc);
+    undo.undo(doc);
+    EXPECT_FALSE(undo.isSaved());
+    undo.undo(doc);
+    EXPECT_TRUE(undo.isSaved()) << "Save is still the oldest state";
+    undo.redo(doc);
+    undo.redo(doc);
+    undo.push("Four", doc);
+    undo.undo(doc);
+    undo.undo(doc);
+    EXPECT_FALSE(undo.canUndo());
+    EXPECT_FALSE(undo.isSaved());
 }
 
 TEST(Project, CreateSaveAndList)

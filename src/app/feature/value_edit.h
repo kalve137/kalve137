@@ -26,6 +26,7 @@ public:
     double value() const { return m_value; }
     core::Quantity quantity() const { return m_quantity; }
     void setValue(double value);
+    void replaceValue(double value);
     void chooseValue(double value);
     void setRange(double minimum, double maximum);
     void setDecimals(int decimals);
@@ -42,6 +43,7 @@ public:
 signals:
     void valueChanged(double value);
     void expressionChanged(const QString& canonical);
+    void textCommitted(double value);
     void accepted();
 
 protected:
@@ -52,6 +54,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    TypedValue entered() const;
     bool commit();
     void showValue();
     void showText();

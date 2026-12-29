@@ -760,6 +760,12 @@ json parseDesign(const std::string& text)
 
 } // namespace
 
+bool savesTheSame(const FeatureData& a, const FeatureData& b)
+{
+    ShapeStore shapes;
+    return a.index() == b.index() && dataToJson(a, shapes) == dataToJson(b, shapes);
+}
+
 std::string toJson(const Document& document, ShapeStore& shapes)
 {
     json features = json::array();

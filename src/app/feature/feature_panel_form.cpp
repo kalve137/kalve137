@@ -57,18 +57,20 @@ namespace {
 
 constexpr double kMaxTaper = 89.0;
 
-QComboBox* makeOperationBox(core::Operation op, QWidget* parent)
-{
-    auto* box = new QComboBox(parent);
-    box->addItems({FeaturePanel::tr("New Body"), FeaturePanel::tr("Join"), FeaturePanel::tr("Cut"),
-                   FeaturePanel::tr("Intersect")});
-    box->setCurrentIndex(static_cast<int>(op));
-    return box;
-}
-
 } // namespace
 
 using feature_panel_detail::titleOf;
+
+QComboBox* FeaturePanel::makeOperationBox(core::Operation op)
+{
+    m_operation = new QComboBox(m_form);
+    m_operation->addItems({tr("New Body"), tr("Join"), tr("Cut"), tr("Intersect")});
+    m_operation->setCurrentIndex(static_cast<int>(op));
+    const auto choose = [this] { m_operationChosen = true; };
+    connect(m_operation, &QComboBox::activated, this, choose);
+    connect(m_operation, &QComboBox::currentIndexChanged, this, choose);
+    return m_operation;
+}
 
 void FeaturePanel::buildForm()
 {
@@ -122,7 +124,7 @@ void FeaturePanel::buildForm()
                 auto* flip = new QPushButton(tr("Flip"), m_form);
                 flip->setCheckable(true);
                 flip->setChecked(f.distance < 0.0);
-                auto* operation = makeOperationBox(f.operation, m_form);
+                auto* operation = makeOperationBox(f.operation);
                 auto* end = new QComboBox(m_form);
                 end->addItems({tr("Distance"), tr("To object"), tr("All")});
                 end->setCurrentIndex(static_cast<int>(f.end));
@@ -212,7 +214,7 @@ void FeaturePanel::buildForm()
                 angle->setDecimals(2);
                 angle->setStep(15.0);
                 bindField(angle, "angle");
-                auto* operation = makeOperationBox(f.operation, m_form);
+                auto* operation = makeOperationBox(f.operation);
                 fields->addRow(tr("Axis"), m_axis);
                 fields->addRow(tr("Angle"), angle);
                 fields->addRow(tr("Operation"), operation);
@@ -401,6 +403,12 @@ void FeaturePanel::buildForm()
             [&](core::AppearanceFeature& f) { buildAppearanceForm(f, fields); },
         },
         *m_data);
+
+    m_hidden = new QLabel(m_form);
+    m_hidden->setObjectName("panelHint");
+    m_hidden->setWordWrap(true);
+    m_hidden->hide();
+    layout->addWidget(m_hidden);
 
     m_error = new QLabel(m_form);
     m_error->setObjectName("panelError");

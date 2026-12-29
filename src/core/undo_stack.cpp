@@ -11,9 +11,13 @@ UndoStack::UndoStack(std::size_t limit) : m_limit(limit) {}
 
 void UndoStack::push(std::string label, const Document& before)
 {
+    if (m_saved > m_undo.size()) {
+        m_saved.reset();
+    }
     m_undo.push_back({std::move(label), before});
     if (m_undo.size() > m_limit) {
         m_undo.erase(m_undo.begin());
+        m_saved = m_saved && *m_saved > 0 ? std::optional(*m_saved - 1) : std::nullopt;
     }
     m_redo.clear();
 }
@@ -56,6 +60,7 @@ void UndoStack::clear()
 {
     m_undo.clear();
     m_redo.clear();
+    m_saved.reset();
 }
 
 } // namespace kalve137::core

@@ -95,12 +95,14 @@ private:
     void startFresh(core::FeatureData featureData);
     void finish();
     void buildForm();
+    QComboBox* makeOperationBox(core::Operation op);
     void bindField(ValueEdit* box, const std::string& key);
     void buildOffsetFaceForm(core::OffsetFaceFeature& f, QFormLayout* fields);
     void buildHoleForm(core::HoleFeature& f, QFormLayout* fields);
     void buildMoveForm(core::MoveFeature& f, QFormLayout* fields);
     void buildAppearanceForm(core::AppearanceFeature& f, QFormLayout* fields);
     void buildPlaneForm(core::PlaneFeature& f, QFormLayout* fields);
+    core::Operation* openOperation();
     void updatePreview();
     void schedulePreview();
     Resolved resolve() const;
@@ -139,6 +141,7 @@ private:
     void showMovedFaces(const Resolved& resolved, const core::Model& model);
     void endPreview();
     std::set<core::BodyKey> previewBodies(const core::Model& model) const;
+    QString hiddenChanges(const core::Model& model) const;
     core::FilletSet& activeSet(core::FilletFeature& fillet);
     const core::FilletSet& activeSet(const core::FilletFeature& fillet) const;
     std::optional<std::pair<std::size_t, TopoDS_Edge>> blendSourceOf(const std::vector<core::TopoRef>& refs,
@@ -170,9 +173,12 @@ private:
     QScrollArea* m_itemsArea = nullptr;
     QWidget* m_items = nullptr;
     QVBoxLayout* m_itemsLayout = nullptr;
+    QLabel* m_hidden = nullptr;
     QLabel* m_error = nullptr;
     QPushButton* m_ok = nullptr;
     QComboBox* m_axis = nullptr;
+    QComboBox* m_operation = nullptr;
+    bool m_operationChosen = false;
 
     ValueEdit* m_distance = nullptr;
     ValueEdit* m_secondDistance = nullptr;

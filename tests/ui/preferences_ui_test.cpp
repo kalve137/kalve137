@@ -66,16 +66,6 @@ TEST_F(PreferencesTest, TwoInstancesKeepEachOthersChanges)
     EXPECT_EQ(merged.showGrid, second.showGrid);
 }
 
-QWidget* openMarkingMenu()
-{
-    for (QWidget* widget : QApplication::topLevelWidgets()) {
-        if (widget->isVisible() && widget->inherits("kalve137::app::MarkingMenu")) {
-            return widget;
-        }
-    }
-    return nullptr;
-}
-
 std::array<QPointF, 3> viewMarks(const UiDriver& ui)
 {
     return {ui.at(gp_Pnt(0, 0, 0)), ui.at(gp_Pnt(10, 0, 0)), ui.at(gp_Pnt(0, 0, 10))};

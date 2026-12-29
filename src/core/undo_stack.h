@@ -27,6 +27,9 @@ public:
     void redo(Document& current);
     void clear();
 
+    void markSaved() { m_saved = m_undo.size(); }
+    bool isSaved() const { return m_saved == m_undo.size(); }
+
 private:
     struct Entry {
         std::string label;
@@ -36,6 +39,7 @@ private:
     std::vector<Entry> m_undo;
     std::vector<Entry> m_redo;
     std::size_t m_limit;
+    std::optional<std::size_t> m_saved = 0;
 };
 
 } // namespace kalve137::core
