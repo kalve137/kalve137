@@ -194,6 +194,9 @@ TEST_F(ViewportTest, ASoftwareRendererDrawsABodyAndSaysSoUntilDismissed)
     EXPECT_EQ(softwareNotice(ui->window()), QString()) << "Both notices don't fit a narrow window";
     ui->click(bar.findChild<QToolButton*>("surfaceDismiss"));
     EXPECT_EQ(softwareNotice(ui->window()), kSoftwareText) << "The notice outlasts the one about the import";
+    ui->settle(kSettleMs);
+    EXPECT_EQ(bar.currentMessage(), QStringLiteral("Imported mixed.step"));
+    EXPECT_FALSE(bar.findChild<QLabel*>("statusHint")->isVisible()) << "The navigation hint shows under the message";
 
     ui->click(bar.findChild<QToolButton*>("softwareDismiss"));
     EXPECT_EQ(softwareNotice(ui->window()), QString());

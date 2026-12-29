@@ -140,6 +140,8 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_hint->setObjectName(QStringLiteral("statusHint"));
     m_hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusBar()->addWidget(m_hint, 1);
+    connect(statusBar(), &QStatusBar::messageChanged, m_hint,
+            [this](const QString& text) { m_hint->setVisible(text.isEmpty()); });
     m_openProgress = new QProgressBar(this);
     m_openProgress->setTextVisible(false);
     m_openProgress->setFixedWidth(theme::kWidthStatusProgress);
