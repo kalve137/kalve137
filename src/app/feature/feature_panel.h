@@ -86,6 +86,11 @@ private:
         bool complete = false;
     };
 
+    struct BodyPick {
+        std::size_t body = 0;
+        TopoDS_Shape shape;
+    };
+
     struct PlaneSource {
         gp_Ax3 frame;
         std::string name;
@@ -115,6 +120,7 @@ private:
     void publishHandles();
     void onSelectionChanged();
     bool changesSolids() const;
+    std::optional<BodyPick> pickedInBase(const Pick& pick, const gp_Pnt& point) const;
     void togglePick(const Pick& pick);
     bool handOffPressPull(const Pick& pick);
     void toggleProfile(core::ProfileRef& ref, const Pick& pick);

@@ -20,7 +20,7 @@ namespace kalve137::app {
 
 namespace {
 
-constexpr int kWholeCheckDecimals = 3;
+constexpr int kRefusedDecimals = 6;
 
 } // namespace
 
@@ -72,12 +72,10 @@ ValueEdit::ValueEdit(core::Quantity quantity, double value, QWidget* parent)
         }
         const TypedValue typed = entered();
         setInvalid(typed.error.has_value());
-        if (typed.error || !whole(typed.value) || typed.value < m_minimum || typed.value > m_maximum ||
-            typed.value == m_value) {
-            return;
+        const double value = valueOf(typed);
+        if (!typed.error && whole(value) && allows(value)) {
+            preview(value, turnsAround(typed));
         }
-        m_value = typed.value;
-        emit valueChanged(m_value);
     });
 }
 
@@ -97,11 +95,12 @@ void ValueEdit::setExpression(const QString& canonical)
 
 void ValueEdit::setValue(double value)
 {
-    const double clamped = std::clamp(value, m_minimum, m_maximum);
+    const double clamped = std::clamp(value, m_range.minimum, m_range.maximum);
     if (const TypedValue typed = entered(); hasFocus() && !typed.error && typed.value == clamped) {
         m_value = clamped;
         return;
     }
+    m_turned = false;
     const bool unchanged = clamped == m_value && clamped == m_committed;
     if (clamped != m_value) {
         dropExpression();
@@ -125,8 +124,14 @@ void ValueEdit::replaceValue(double value)
 
 void ValueEdit::chooseValue(double value)
 {
-    m_value = std::clamp(value, m_minimum, m_maximum);
-    m_committed = m_value;
+    if (!allows(value)) {
+        setText(formatValue(value, m_quantity, kRefusedDecimals));
+        setModified(true);
+        commit();
+        return;
+    }
+    m_value = value;
+    m_committed = value;
     dropExpression();
     showValue();
     selectAll();
@@ -142,10 +147,12 @@ void ValueEdit::dropExpression()
     emit expressionChanged(m_expression);
 }
 
-void ValueEdit::setRange(double minimum, double maximum)
+void ValueEdit::setRange(const ValueRange& range)
 {
-    m_minimum = minimum;
-    m_maximum = maximum;
+    if (range == m_range) {
+        return;
+    }
+    m_range = range;
     setValue(m_value);
 }
 
@@ -226,6 +233,33 @@ TypedValue ValueEdit::entered() const
     return readTyped(text(), m_quantity, m_source);
 }
 
+bool ValueEdit::turnsAround(const TypedValue& typed) const
+{
+    return m_minusTurnsAround && typed.canonical.empty() && typed.value < 0.0;
+}
+
+double ValueEdit::valueOf(const TypedValue& typed) const
+{
+    return turnsAround(typed) ? -typed.value : typed.value;
+}
+
+bool ValueEdit::allows(double value) const
+{
+    return value >= m_range.minimum && value <= m_range.maximum && std::abs(value) >= m_range.smallest;
+}
+
+void ValueEdit::preview(double value, bool turned)
+{
+    const bool changed = value != m_value;
+    m_value = value;
+    if (std::exchange(m_turned, turned) != turned) {
+        emit turnedAround();
+    }
+    if (changed) {
+        emit valueChanged(m_value);
+    }
+}
+
 bool ValueEdit::commit()
 {
     if (m_completer != nullptr) {
@@ -240,43 +274,37 @@ bool ValueEdit::commit()
     if (!error && !whole(typed.value)) {
         error = core::ExpressionError{
             "range",
-            tr("%1 is not a whole number").arg(formatValue(typed.value, m_quantity, kWholeCheckDecimals)).toStdString(),
+            tr("%1 is not a whole number").arg(formatValue(typed.value, m_quantity, kRefusedDecimals)).toStdString(),
             tr("Use a whole number from %1 to %2")
-                .arg(formatValue(m_minimum, m_quantity, 0), formatValue(m_maximum, m_quantity, 0))
+                .arg(formatValue(m_range.minimum, m_quantity, 0), formatValue(m_range.maximum, m_quantity, 0))
                 .toStdString()};
     }
-    if (!error && !typed.canonical.empty() && (typed.value < m_minimum || typed.value > m_maximum)) {
+    const double value = valueOf(typed);
+    if (!error && !allows(value)) {
+        const QString hint =
+            m_range.smallest > 0.0 ? tr("Use a value from %1 to %2 other than 0") : tr("Use a value from %1 to %2");
         error = core::ExpressionError{
-            "range", tr("%1 is out of range").arg(formatValue(typed.value, m_quantity, m_decimals)).toStdString(),
-            tr("Use a value from %1 to %2")
-                .arg(formatValue(m_minimum, m_quantity, m_decimals), formatValue(m_maximum, m_quantity, m_decimals))
+            "range", tr("%1 is out of range").arg(formatValue(typed.value, m_quantity, kRefusedDecimals)).toStdString(),
+            hint.arg(formatValue(m_range.minimum, m_quantity, m_decimals),
+                     formatValue(m_range.maximum, m_quantity, m_decimals))
                 .toStdString()};
     }
     if (error) {
         setInvalid(true);
-        if (m_source) {
-            if (m_error == nullptr) {
-                m_error = new FieldError(this);
-            }
-            m_error->showError(*error);
+        if (m_error == nullptr) {
+            m_error = new FieldError(this);
         }
-        if (m_value != m_committed) {
-            m_value = m_committed;
-            emit valueChanged(m_value);
-        }
+        m_error->showError(*error);
+        preview(m_committed, false);
         return false;
     }
-    const double value = std::clamp(typed.value, m_minimum, m_maximum);
-    const bool changed = value != m_value;
+    preview(value, turnsAround(typed));
+    m_turned = false;
     const QString expression = QString::fromStdString(typed.canonical);
     const bool rewritten = expression != m_expression;
-    m_value = value;
     m_committed = value;
     m_expression = expression;
     showValue();
-    if (changed) {
-        emit valueChanged(m_value);
-    }
     if (rewritten) {
         emit expressionChanged(m_expression);
     }
@@ -336,15 +364,25 @@ void ValueEdit::setInvalid(bool invalid)
 void ValueEdit::step(int steps)
 {
     if (const TypedValue typed = entered(); !typed.error) {
-        m_value = typed.value;
+        m_value = valueOf(typed);
     }
-    const double value = std::clamp(m_value + steps * m_step, m_minimum, m_maximum);
-    m_value = value;
-    m_committed = value;
+    double value = m_value + steps * m_step;
+    if (std::abs(value) < m_range.smallest) {
+        value += std::copysign(m_step, steps);
+    }
+    m_value = std::clamp(value, m_range.minimum, m_range.maximum);
+    m_committed = m_value;
+    m_turned = false;
     dropExpression();
     showValue();
     selectAll();
     emit valueChanged(m_value);
+}
+
+bool commitFocusedValue(const QWidget& window)
+{
+    auto* focused = qobject_cast<ValueEdit*>(window.focusWidget());
+    return focused == nullptr || focused->commit();
 }
 
 } // namespace kalve137::app

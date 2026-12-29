@@ -28,6 +28,9 @@ constexpr std::string_view kPiecesHint = "Use a plain number here, like 4";
 constexpr std::string_view kUnreadableMessage = "Can't read this as a value";
 constexpr std::string_view kUnreadableHint = "Type a number or an expression, such as 30/2 or 1in";
 
+constexpr std::string_view kDeepMessage = "This value has too many steps";
+constexpr std::string_view kDeepHint = "Put part of it in its own parameter";
+
 constexpr double kDegreesPerRadian = 180.0 / std::numbers::pi;
 
 struct UnitInfo {
@@ -226,6 +229,7 @@ struct Expr {
     std::vector<std::string> path;
     char op = 0;
     std::vector<ExprPtr> args;
+    int depth = 0;
 };
 
 struct Token {
@@ -339,6 +343,31 @@ private:
         throw SyntaxError("syntax", "Expected " + expected + " but found " + describe(peek()));
     }
 
+    [[noreturn]] static void failTooDeep()
+    {
+        throw SyntaxError("syntax", std::string(kDeepMessage), std::string(kDeepHint));
+    }
+
+    ExprPtr deeper(ExprPtr (Parser::*part)())
+    {
+        if (m_depth == kMaxExpressionDepth) {
+            failTooDeep();
+        }
+        ++m_depth;
+        ExprPtr result = (this->*part)();
+        --m_depth;
+        return result;
+    }
+
+    static void hold(Expr& expr, ExprPtr arg)
+    {
+        expr.depth = std::max(expr.depth, arg->depth + 1);
+        if (expr.depth > kMaxExpressionDepth) {
+            failTooDeep();
+        }
+        expr.args.push_back(std::move(arg));
+    }
+
     void expectPunct(std::string_view text)
     {
         if (!isPunct(text)) {
@@ -372,7 +401,8 @@ private:
         auto result = std::make_shared<Expr>();
         result->kind = Expr::Kind::Binary;
         result->op = op.text[0];
-        result->args = {std::move(left), std::move(right)};
+        hold(*result, std::move(left));
+        hold(*result, std::move(right));
         return result;
     }
 
@@ -383,7 +413,7 @@ private:
             auto result = std::make_shared<Expr>();
             result->kind = Expr::Kind::Unary;
             result->op = '-';
-            result->args = {unary()};
+            hold(*result, deeper(&Parser::unary));
             return result;
         }
         return primary();
@@ -412,7 +442,7 @@ private:
         }
         if (isPunct("(")) {
             next();
-            ExprPtr inner = expression();
+            ExprPtr inner = deeper(&Parser::expression);
             expectPunct(")");
             return inner;
         }
@@ -431,10 +461,10 @@ private:
             result->kind = Expr::Kind::Call;
             result->text = token.text;
             if (!isPunct(")")) {
-                result->args.push_back(expression());
+                hold(*result, deeper(&Parser::expression));
                 while (isPunct(",")) {
                     next();
-                    result->args.push_back(expression());
+                    hold(*result, deeper(&Parser::expression));
                 }
             }
             expectPunct(")");
@@ -459,6 +489,7 @@ private:
 
     std::vector<Token> m_tokens;
     std::size_t m_index = 0;
+    int m_depth = 0;
 };
 
 int precedence(const Expr& expr)

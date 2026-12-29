@@ -605,6 +605,54 @@ TEST(Parameters, InvalidStampsAreRefusedWithTheFieldAndValue)
     EXPECT_EQ(steep->message, "Extrude1 taper can't be 120 deg");
 }
 
+std::string repeated(int times, std::string_view open, std::string_view inner, std::string_view close = {})
+{
+    std::string text;
+    for (int i = 0; i < times; ++i) {
+        text += open;
+    }
+    text += inner;
+    for (int i = 0; i < times; ++i) {
+        text += close;
+    }
+    return text;
+}
+
+TEST(Parameters, EndlessNestingIsRefused)
+{
+    constexpr int kEndless = 100000;
+    const ParameterValues values{{"w", {2.0, kLengthDim}}};
+    const ExpressionScope scope{&values, {}};
+    struct Way {
+        std::string_view open;
+        std::string_view inner;
+        std::string_view close;
+    };
+    for (const auto& [open, inner, close] :
+         {Way{"(", "w", ")"}, Way{"-", "w", ""}, Way{"w + ", "w", ""}, Way{"w / w * ", "w", ""}, Way{"w - (", "w", ")"},
+          Way{"-(w + ", "w", ")"}}) {
+        SCOPED_TRACE(open);
+        const bool twoSteps = open == "w / w * " || open == "-(w + ";
+        const int most = twoSteps ? kMaxExpressionDepth / 2 : kMaxExpressionDepth;
+        const ExpressionResult deepest = evaluateParameter(repeated(most, open, inner, close), scope);
+        ASSERT_TRUE(deepest.ok()) << deepest.error->message;
+        const ExpressionResult again = evaluateParameter(deepest.canonical, scope);
+        ASSERT_TRUE(again.ok()) << "Stored text reads back: " << again.error->message;
+        EXPECT_EQ(again.canonical, deepest.canonical);
+        EXPECT_EQ(again.value, deepest.value);
+        for (const int times : {most + 1, kEndless}) {
+            const std::string text = repeated(times, open, inner, close);
+            const ExpressionResult result = evaluateField(text, Quantity::Length, scope);
+            ASSERT_FALSE(result.ok()) << times;
+            EXPECT_EQ(result.error->message, "This value has too many steps") << times;
+            EXPECT_EQ(renameInExpression(text, "w", "v"), text) << times;
+        }
+    }
+    EXPECT_EQ(evaluateParameter(repeated(kEndless, "f(", "w", ")"), scope).error->message,
+              "This value has too many steps");
+    EXPECT_FALSE(evaluateField(repeated(kEndless, "(", "1", ")"), Quantity::Length, scope).ok());
+}
+
 TEST(ParameterFiles, RoundTripWritesOnlyWhatIsSet)
 {
     Rectangle block;
@@ -707,6 +755,11 @@ TEST(ParameterFiles, RejectsDamagedTables)
         d["parameters"] = nlohmann::json::array({parameter("h", "w / 2"), parameter("w", "40 mm")});
     });
     rejects("expression does not parse", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = "40 +"; });
+    rejects("endless parameter",
+            [&](nlohmann::json& d) { d["parameters"][0]["expression"] = repeated(100000, "(", "40 mm", ")"); });
+    rejects("endless field expression", [&](nlohmann::json& d) {
+        d["features"][1]["data"]["expressions"]["distance"] = repeated(100000, "-", "w");
+    });
     rejects("empty expression", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = ""; });
     rejects("expression not text", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = 40; });
     rejects("table not a list", [&](nlohmann::json& d) { d["parameters"] = parameter("w", "40 mm"); });

@@ -8,6 +8,7 @@
 
 #include <QAbstractItemView>
 #include <QCompleter>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QStringListModel>
@@ -119,6 +120,7 @@ FieldError::FieldError(QWidget* field) : QLabel(field->parentWidget()), m_field(
     setObjectName("fieldError");
     setWordWrap(true);
     hide();
+    field->installEventFilter(this);
 }
 
 void FieldError::showError(const core::ExpressionError& error)
@@ -137,11 +139,20 @@ void FieldError::showError(const core::ExpressionError& error)
         }
     }
     if (m_form != nullptr) {
+        ensurePolished();
+        setMinimumHeight(heightForWidth(m_field->width()));
         m_form->setRowVisible(this, true);
         return;
     }
     setProperty("floating", true);
     ensurePolished();
+    placeByField();
+    raise();
+    show();
+}
+
+void FieldError::placeByField()
+{
     const QRect field = m_field->geometry();
     const int room = parentWidget() != nullptr ? parentWidget()->width() - field.left() : field.width();
     const int width = std::max(1, std::min(std::max(field.width(), kErrorMinWidth), room));
@@ -150,8 +161,6 @@ void FieldError::showError(const core::ExpressionError& error)
     const int below = field.bottom() + 1;
     const int fits = parentWidget() != nullptr ? parentWidget()->height() - height() : below;
     move(field.left(), below <= fits ? below : std::max(0, field.top() - height()));
-    raise();
-    show();
 }
 
 void FieldError::dismiss()
@@ -161,6 +170,16 @@ void FieldError::dismiss()
     } else {
         hide();
     }
+}
+
+bool FieldError::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Hide && !event->spontaneous()) {
+        dismiss();
+    } else if (event->type() == QEvent::Move && m_form == nullptr && isVisible()) {
+        placeByField();
+    }
+    return QLabel::eventFilter(watched, event);
 }
 
 } // namespace kalve137::app

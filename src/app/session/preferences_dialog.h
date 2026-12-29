@@ -27,6 +27,8 @@ class PreferencesDialog : public QDialog {
 public:
     explicit PreferencesDialog(const Preferences& preferences, QWidget* parent = nullptr);
 
+    void accept() override;
+
     Preferences preferences() const;
 
 private:

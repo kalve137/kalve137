@@ -240,6 +240,11 @@ void DistanceHandle::showBoxValue()
     }
 }
 
+void DistanceHandle::setRange(const ValueRange& range)
+{
+    m_box->setRange(range);
+}
+
 void DistanceHandle::setActive(bool active)
 {
     if (m_active == active) {
@@ -537,7 +542,7 @@ bool DistanceHandle::eventFilter(QObject* watched, QEvent* event)
         const double increment = m_arcAxis ? m_arcIncrement : m_increment;
         const double step = increment > 0.0 ? increment : m_arcAxis ? arcSnapStep(pixels) : snapStep(pixels);
         double value = viewer::roundToIncrement(valueAt(mouse->position()) - *m_dragOffset, step);
-        if (!m_allowNegative) {
+        if (m_box->range().minimum >= 0.0) {
             value = std::max(value, step);
         }
         if (value != m_value && std::abs(value) >= step) {

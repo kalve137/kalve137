@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <variant>
 
 namespace kalve137::app {
@@ -182,6 +183,31 @@ bool FeaturePanel::changesSolids() const
            std::holds_alternative<core::PatternFeature>(*m_data) ||
            std::holds_alternative<core::OffsetFaceFeature>(*m_data) ||
            std::holds_alternative<core::HoleFeature>(*m_data);
+}
+
+std::optional<FeaturePanel::BodyPick> FeaturePanel::pickedInBase(const Pick& pick, const gp_Pnt& point) const
+{
+    const std::vector<core::Body>& bodies = m_baseModel.bodies;
+    std::vector<std::size_t> order(bodies.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::ranges::stable_sort(order, {}, [&](std::size_t i) {
+        const core::BodyKey key = bodies[i].key();
+        return key == pick.body() ? 0 : (m_session.isBodyVisible(key) ? 1 : 2);
+    });
+    for (const std::size_t i : order) {
+        const TopoDS_Shape& shape = bodies[i].shape;
+        if (changesSolids() && !geometry::holdsSolid(shape)) {
+            continue;
+        }
+        if (pick.kind == Pick::Kind::Edge) {
+            if (const std::optional<TopoDS_Edge> edge = geometry::findEdge(shape, point, kMatchTolerance)) {
+                return BodyPick{i, *edge};
+            }
+        } else if (const std::optional<TopoDS_Face> face = geometry::findFace(shape, point, kMatchTolerance)) {
+            return BodyPick{i, *face};
+        }
+    }
+    return std::nullopt;
 }
 
 void FeaturePanel::togglePick(const Pick& pick)
@@ -347,15 +373,12 @@ void FeaturePanel::pickExtrudeTarget(core::ExtrudeFeature& extrude, const Pick& 
             return;
         }
         const gp_Pnt picked = geometry::facePoint(face);
-        const auto owner = std::ranges::find_if(m_baseModel.bodies, [&](const core::Body& body) {
-            return geometry::findFace(body.shape, picked, kMatchTolerance).has_value();
-        });
-        if (owner == m_baseModel.bodies.end()) {
+        const std::optional<BodyPick> base = pickedInBase(pick, picked);
+        if (!base) {
             emit message(tr("Pick a face of a body made before this extrude"));
             return;
         }
-        const TopoDS_Face base = *geometry::findFace(owner->shape, picked, kMatchTolerance);
-        extrude.toFace = core::faceRef(*owner, base, picked);
+        extrude.toFace = core::faceRef(m_baseModel.bodies[base->body], TopoDS::Face(base->shape), picked);
         extrude.toPlane = 0;
     } else {
         emit message(tr("Pick a flat face or a construction plane"));
@@ -410,15 +433,9 @@ void FeaturePanel::toggleEdge(std::vector<core::TopoRef>& refs, const Pick& pick
     if (pick.kind != Pick::Kind::Edge || pick.shape.IsNull() || pick.shape.ShapeType() != TopAbs_EDGE) {
         return;
     }
-    const gp_Pnt picked = geometry::edgeMidpoint(TopoDS::Edge(pick.shape));
-    for (std::size_t i = 0; i < m_baseModel.bodies.size(); ++i) {
-        if (!geometry::holdsSolid(m_baseModel.bodies[i].shape)) {
-            continue;
-        }
-        if (const auto base = geometry::findEdge(m_baseModel.bodies[i].shape, picked, kMatchTolerance)) {
-            toggleEdgeRun(refs, i, *base);
-            return;
-        }
+    if (const auto base = pickedInBase(pick, geometry::edgeMidpoint(TopoDS::Edge(pick.shape)))) {
+        toggleEdgeRun(refs, base->body, TopoDS::Edge(base->shape));
+        return;
     }
     if (m_addOnly) {
         return;
@@ -490,29 +507,22 @@ void FeaturePanel::toggleFace(std::vector<core::TopoRef>& refs, const Pick& pick
     if (pick.kind != Pick::Kind::Face || pick.shape.IsNull() || pick.shape.ShapeType() != TopAbs_FACE) {
         return;
     }
-    const gp_Pnt picked = geometry::facePoint(TopoDS::Face(pick.shape));
-    for (std::size_t i = 0; i < m_baseModel.bodies.size(); ++i) {
-        const core::Body& body = m_baseModel.bodies[i];
-        if (changesSolids() && !geometry::holdsSolid(body.shape)) {
-            continue;
-        }
-        const std::optional<TopoDS_Face> base = geometry::findFace(body.shape, picked, kMatchTolerance);
-        if (!base) {
-            continue;
-        }
-        auto existing = std::ranges::find_if(refs, [&](const core::TopoRef& ref) {
-            const std::optional<core::FaceHit> hit = core::resolveFace(m_baseModel.bodies, ref);
-            return hit && hit->body == i && hit->face.IsSame(*base);
-        });
-        if (existing == refs.end()) {
-            refs.push_back(core::faceRef(body, *base, geometry::facePoint(*base)));
-        } else if (!m_addOnly) {
-            refs.erase(existing);
+    const std::optional<BodyPick> base = pickedInBase(pick, geometry::facePoint(TopoDS::Face(pick.shape)));
+    if (!base) {
+        if (!m_addOnly) {
+            emit message(tr("Pick a face of the original body, not one this feature creates"));
         }
         return;
     }
-    if (!m_addOnly) {
-        emit message(tr("Pick a face of the original body, not one this feature creates"));
+    const TopoDS_Face& face = TopoDS::Face(base->shape);
+    const auto existing = std::ranges::find_if(refs, [&](const core::TopoRef& ref) {
+        const std::optional<core::FaceHit> hit = core::resolveFace(m_baseModel.bodies, ref);
+        return hit && hit->body == base->body && hit->face.IsSame(face);
+    });
+    if (existing == refs.end()) {
+        refs.push_back(core::faceRef(m_baseModel.bodies[base->body], face, geometry::facePoint(face)));
+    } else if (!m_addOnly) {
+        refs.erase(existing);
     }
 }
 
