@@ -4,6 +4,7 @@
 #include "pair_shots.h"
 #include "scenario.h"
 #include "ui_test.h"
+#include "viewport_ui_support.h"
 
 #include "app/shell/main_window.h"
 #include "app/theme/theme.h"
@@ -49,14 +50,6 @@ constexpr QPointF kAway{6.0, 6.0};
 
 const gp_Pnt kTopFace(5, 3, kBlockHeight);
 const gp_Pnt kFloor(-8, -3, kThickness);
-
-class SchemeReset {
-public:
-    SchemeReset() = default;
-    ~SchemeReset() { app::theme::setScheme(app::theme::Scheme::Dark); }
-    SchemeReset(const SchemeReset&) = delete;
-    SchemeReset& operator=(const SchemeReset&) = delete;
-};
 
 camera::Camera fromAbove(camera::Camera camera)
 {

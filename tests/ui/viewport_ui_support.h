@@ -5,6 +5,7 @@
 
 #include "ui_test.h"
 
+#include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
 #include "camera/camera.h"
 #include "render/cpu_backend.h"
@@ -71,6 +72,14 @@ public:
 private:
     render::Viewport& m_canvas;
     std::optional<render::ViewCubeStyle> m_original;
+};
+
+class SchemeReset {
+public:
+    SchemeReset() = default;
+    ~SchemeReset() { app::theme::setScheme(app::theme::Scheme::Dark); }
+    SchemeReset(const SchemeReset&) = delete;
+    SchemeReset& operator=(const SchemeReset&) = delete;
 };
 
 QPointF onCube(UiDriver& ui, const camera::Vec3& normal);
