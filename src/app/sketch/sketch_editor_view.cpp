@@ -291,6 +291,7 @@ void SketchEditor::publish()
     render::ActiveSketch active;
     active.profiles = m_viewItems.profiles;
     active.profileColor = colorOf(theme::palette().viewport.plane, kProfileTransparency);
+    active.strokes.reserve(2 * (m_viewItems.lines.size() + m_viewConstraints.lines.size()));
     for (const std::vector<render::SketchStroke>* strokes :
          {&m_viewItems.halos, &m_viewConstraints.halos, &m_viewItems.lines, &m_viewConstraints.lines}) {
         active.strokes.insert(active.strokes.end(), strokes->begin(), strokes->end());

@@ -147,6 +147,17 @@ SketchGeometry buildSketches(std::span<const snapshot::Sketch> sketches, const S
                              const SketchMarks& marks, const snapshot::Point& origin)
 {
     SketchGeometry geometry;
+    std::size_t points = 0;
+    std::size_t corners = 0;
+    for (const snapshot::Sketch& sketch : sketches) {
+        for (const snapshot::SketchCurve& curve : sketch.curves) {
+            points += curve.points.size();
+        }
+        corners += look.profiles ? sketch.profiles.triangles.size() * 3 : 0;
+    }
+    geometry.curves.reserve(points);
+    geometry.profiles.reserve(corners);
+    geometry.idProfiles.reserve(corners);
     Builder builder(look, marks, origin, geometry);
     for (const snapshot::Sketch& sketch : sketches) {
         if (look.editing == 0 || sketch.feature != look.editing) {
@@ -162,6 +173,7 @@ ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Poi
     const snapshot::SketchProfiles& profiles = sketch.profiles;
     const VertexColor profileColor = vertexColor(sketch.profileColor);
     const std::size_t count = std::min(profiles.triangles.size(), profiles.profiles.size());
+    geometry.profiles.reserve(count * 3);
     for (std::size_t t = 0; t < count; ++t) {
         const snapshot::Triangle& triangle = profiles.triangles[t];
         if (profiles.profiles[t] >= profiles.count ||
@@ -185,7 +197,12 @@ ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Poi
 
 std::vector<DatumLine> placeStrokes(std::span<const SketchStroke> strokes, const snapshot::Point& origin)
 {
+    std::size_t points = 0;
+    for (const SketchStroke& stroke : strokes) {
+        points += stroke.points.size();
+    }
     std::vector<DatumLine> lines;
+    lines.reserve(points);
     for (const SketchStroke& stroke : strokes) {
         const VertexColor color = vertexColor(stroke.color);
         for (std::size_t i = 1; i < stroke.points.size(); ++i) {

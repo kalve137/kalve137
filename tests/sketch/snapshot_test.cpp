@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -40,6 +41,9 @@ constexpr double kWidth = 80.0;
 constexpr double kHeight = 50.0;
 constexpr double kHoleRadius = 10.0;
 constexpr double kArcRadius = 30.0;
+constexpr std::size_t kCirclePoints = 181;
+constexpr double kFullCircle = 2.0 * std::numbers::pi;
+constexpr double kTwoDegrees = kFullCircle / 180.0;
 
 const gp_Ax3 kTilted(gp_Pnt(5.0, -3.0, 12.0), gp_Dir(1.0, 1.0, 1.0), gp_Dir(1.0, -1.0, 0.0));
 
@@ -85,7 +89,7 @@ const snapshot::SketchCurve& curveOf(const snapshot::Sketch& shown, Id id)
     throw std::out_of_range("no curve");
 }
 
-int occtNodes(const Sketch& sketch, Id curve, double deflection)
+std::size_t splitNodes(const Sketch& sketch, Id curve, double sweep, double deflection)
 {
     const std::optional<TopoDS_Edge> edge = makeEdge(sketch, curve, kTilted);
     if (!edge) {
@@ -94,7 +98,12 @@ int occtNodes(const Sketch& sketch, Id curve, double deflection)
     const BRepMesh_IncrementalMesh mesher(*edge, deflection, false, snapshot::kDeviationAngle, false);
     TopLoc_Location location;
     const Handle(Poly_Polygon3D) polygon = BRep_Tool::Polygon3D(*edge, location);
-    return polygon.IsNull() ? 0 : polygon->NbNodes();
+    if (polygon.IsNull()) {
+        return 0;
+    }
+    const int steps = polygon->NbNodes() - 1;
+    const auto pieces = static_cast<int>(std::ceil((sweep / steps / kTwoDegrees) - kTolerance));
+    return static_cast<std::size_t>(steps * pieces) + 1;
 }
 
 double area(const snapshot::SketchProfiles& profiles, std::uint32_t profile)
@@ -154,24 +163,22 @@ TEST(SketchSnapshot, CurvesBecomeWorldPolylinesWithKindIdAndConstructionFlag)
     }
 }
 
-TEST(SketchSnapshot, CurvesTessellateLikeBodyEdges)
+TEST(SketchSnapshot, CurvesSplitTheBodyEdgeStepsToTwoDegrees)
 {
     const Drawn d = drawn();
     const double side = 200.0 + kArcRadius;
     const double deflection = curveDeflection(d.sketch);
     EXPECT_NEAR(deflection, snapshot::chordDeflection(side), kTolerance) << "deflection follows the sketch's box";
     const snapshot::Sketch shown = snapshotOf(d.sketch, placementOf(kTilted));
-    for (const Id id : {d.hole, d.arc}) {
-        const snapshot::SketchCurve& curve = curveOf(shown, id);
-        EXPECT_EQ(static_cast<int>(curve.points.size()), occtNodes(d.sketch, id, deflection)) << "curve " << id;
-    }
+    EXPECT_EQ(curveOf(shown, d.hole).points.size(), splitNodes(d.sketch, d.hole, kFullCircle, deflection));
+    EXPECT_EQ(curveOf(shown, d.arc).points.size(), splitNodes(d.sketch, d.arc, kFullCircle / 4.0, deflection));
 
     Sketch small;
     const Id lone = small.addCircle(small.addPoint({0.0, 0.0}), 2.0);
     const snapshot::Sketch alone = snapshotOf(small, placementOf(kTilted));
     ASSERT_EQ(alone.curves.size(), 1U);
-    EXPECT_EQ(static_cast<int>(alone.curves[0].points.size()), occtNodes(small, lone, curveDeflection(small)));
-    EXPECT_GE(alone.curves[0].points.size(), 37U) << "angle limit keeps a lone circle round";
+    EXPECT_EQ(alone.curves[0].points.size(), splitNodes(small, lone, kFullCircle, curveDeflection(small)));
+    EXPECT_EQ(alone.curves[0].points.size(), kCirclePoints) << "angle limit keeps a lone circle round";
 
     Sketch flat;
     const double angle = 6.0 * std::numbers::pi / 180.0;
@@ -181,15 +188,15 @@ TEST(SketchSnapshot, CurvesTessellateLikeBodyEdges)
     const snapshot::Sketch shallow = snapshotOf(flat, placementOf(kTilted));
     ASSERT_EQ(shallow.curves.size(), 1U);
     EXPECT_LT(shallow.curves[0].points.size(), 6U) << "deflection limit rules a shallow arc";
-    EXPECT_EQ(static_cast<int>(shallow.curves[0].points.size()), occtNodes(flat, wide, curveDeflection(flat)));
+    EXPECT_EQ(shallow.curves[0].points.size(), splitNodes(flat, wide, angle, curveDeflection(flat)));
 
     Sketch crowded;
     crowded.addLine(crowded.addPoint({0.0, 0.0}), crowded.addPoint({1000.0, 0.0}));
     const Id tiny = crowded.addCircle(crowded.addPoint({500.0, 20.0}), 1.0);
     const snapshot::Sketch dense = snapshotOf(crowded, placementOf(kTilted));
     const snapshot::SketchCurve& dot = curveOf(dense, tiny);
-    EXPECT_LT(dot.points.size(), 37U) << "minimum size rules a tiny circle in a large sketch";
-    EXPECT_EQ(static_cast<int>(dot.points.size()), occtNodes(crowded, tiny, curveDeflection(crowded)));
+    EXPECT_GE(dot.points.size(), kCirclePoints) << "tiny circle in a large sketch is as round";
+    EXPECT_EQ(dot.points.size(), splitNodes(crowded, tiny, kFullCircle, curveDeflection(crowded)));
 }
 
 TEST(SketchSnapshot, PointsCarryTheirIdsAndFlags)
@@ -224,9 +231,23 @@ TEST(SketchSnapshot, ProfilesBecomeTrianglesWithTheirIndex)
     const double second = area(profiles, 1);
     EXPECT_NEAR(std::min(first, second), disk, rim) << "hole fills as its own profile";
     EXPECT_NEAR(std::max(first, second), (kWidth * kHeight) - disk, rim) << "plate keeps the hole open";
-    EXPECT_NEAR(first + second, kWidth * kHeight, rim);
+    EXPECT_NEAR(first + second, kWidth * kHeight, kTolerance * rim) << "fills meet along the hole";
     const std::uint32_t hole = first < second ? 0 : 1;
     EXPECT_EQ(profiles.disks, std::vector<std::uint32_t>{hole}) << "only the hole is bounded by one full circle";
+    std::set<std::uint32_t> filled;
+    for (std::size_t i = 0; i < profiles.triangles.size(); ++i) {
+        if (profiles.profiles[i] == hole) {
+            filled.insert(profiles.triangles[i].begin(), profiles.triangles[i].end());
+        }
+    }
+    const snapshot::Polyline& outline = curveOf(shown, d.hole).points;
+    EXPECT_EQ(filled.size(), outline.size() - 1) << "fill has the points of the outline and no more";
+    for (const snapshot::Point& point : outline) {
+        const gp_Pnt at(point[0], point[1], point[2]);
+        EXPECT_TRUE(std::ranges::any_of(filled, [&](std::uint32_t vertex) {
+            return distance3(profiles.vertices[vertex], at) < kTolerance;
+        })) << "outline and fill part at a point";
+    }
     for (const snapshot::Point& vertex : profiles.vertices) {
         const Vec2 local = toSketch(kTilted, gp_Pnt(vertex[0], vertex[1], vertex[2]));
         EXPECT_LT(distance3(vertex, toWorld(kTilted, local)), 1e-6) << "every vertex lies in the sketch plane";
