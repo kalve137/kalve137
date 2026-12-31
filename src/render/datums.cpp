@@ -68,7 +68,9 @@ public:
                     std::vector<DatumLine>& lines, std::vector<OverlayVertex>& idFills, std::vector<DatumLine>& idLines)
     {
         for (const Square& square : squares) {
-            const VertexColor fill = colorOf(m_planeColor, square.key, kDatumPlaneAlpha);
+            const PlaneTarget* target = targetOf(square);
+            const VertexColor fill = target != nullptr ? withAlpha(target->fill, kDatumTargetAlpha)
+                                                       : colorOf(m_planeColor, square.key, kDatumPlaneAlpha);
             for (const std::size_t i : {0U, 1U, 2U, 0U, 2U, 3U}) {
                 fills.push_back({.position = place(square.corners.at(i)), .color = fill});
                 if (pickable(square.entry)) {
@@ -87,6 +89,17 @@ public:
                     addLine(idLines, start, end, idColor(square.entry, PickKind::Point),
                             std::max(kDatumOutlineWidth, kPickEdgeWidth), kSolidPattern);
                 }
+            }
+        }
+    }
+
+    void addTargetOutline(const std::vector<Square>& squares, std::vector<DatumLine>& lines) const
+    {
+        for (const Square& square : squares) {
+            const PlaneTarget* target = targetOf(square);
+            for (std::size_t i = 0; target != nullptr && i < square.corners.size(); ++i) {
+                addLine(lines, lifted(square.corners.at(i)), lifted(square.corners.at((i + 1) % square.corners.size())),
+                        withAlpha(target->outline, 1.0F), kDatumTargetOutlineWidth, kSolidPattern);
             }
         }
     }
@@ -141,6 +154,18 @@ public:
     }
 
 private:
+    const PlaneTarget* targetOf(const Square& square) const
+    {
+        return m_marks.target && m_marks.hovered == square.key ? &*m_marks.target : nullptr;
+    }
+
+    camera::Vec3 lifted(const camera::Vec3& point) const
+    {
+        const camera::Vec3 toEye =
+            m_camera.isOrthographic() ? m_camera.direction() * -1.0 : camera::normalized(m_camera.eye() - point);
+        return point + (toEye * (kDatumTargetLift * anchorScale(m_camera, m_viewport, point)));
+    }
+
     bool pickable(std::uint32_t entry)
     {
         if (entry < kDatumEntries) {
@@ -155,7 +180,12 @@ private:
     VertexColor colorOf(const snapshot::Color& base, const DatumKey& key, float alpha) const
     {
         const Encoded shown = highlighted(encodedOf(base), m_marks.hovered == key, m_marks.selected.contains(key));
-        VertexColor color = vertexColor({.red = shown[0], .green = shown[1], .blue = shown[2], .alpha = 1.0F});
+        return withAlpha({.red = shown[0], .green = shown[1], .blue = shown[2], .alpha = 1.0F}, alpha);
+    }
+
+    static VertexColor withAlpha(const snapshot::Color& base, float alpha)
+    {
+        VertexColor color = vertexColor(base);
         color[3] = static_cast<std::uint8_t>(std::lround(alpha * kByte));
         return color;
     }
@@ -211,18 +241,21 @@ DatumGeometry buildDatums(const Datums& datums, const camera::Camera& camera, co
     const auto planesAt = originAxesAt + static_cast<std::uint32_t>(datums.originAxes.size());
     const auto axesAt = planesAt + static_cast<std::uint32_t>(datums.planes.size());
     const double half = kConstructionPlanePixels * 0.5;
-    builder.addSquares(builder.squares(datums.planes, DatumKind::Plane, planesAt,
-                                       {{{-half, -half}, {half, -half}, {half, half}, {-half, half}}}),
-                       geometry.fills, geometry.lines, geometry.idFills, geometry.idOutlines);
+    const std::vector<Square> planes = builder.squares(datums.planes, DatumKind::Plane, planesAt,
+                                                       {{{-half, -half}, {half, -half}, {half, half}, {-half, half}}});
+    builder.addSquares(planes, geometry.fills, geometry.lines, geometry.idFills, geometry.idOutlines);
     const double reach = kConstructionAxisPixels * 0.5;
     builder.addAxes(datums.axes, DatumKind::Axis, axesAt, -reach, reach, kDashPattern, geometry.lines,
                     geometry.idLines);
+    builder.addTargetOutline(planes, geometry.lines);
     const double size = kOriginPlanePixels;
-    builder.addSquares(builder.squares(datums.originPlanes, DatumKind::OriginPlane, 0,
-                                       {{{0.0, 0.0}, {size, 0.0}, {size, size}, {0.0, size}}}),
-                       geometry.originFills, geometry.originLines, geometry.idOriginFills, geometry.idOriginOutlines);
+    const std::vector<Square> originPlanes = builder.squares(datums.originPlanes, DatumKind::OriginPlane, 0,
+                                                             {{{0.0, 0.0}, {size, 0.0}, {size, size}, {0.0, size}}});
+    builder.addSquares(originPlanes, geometry.originFills, geometry.originLines, geometry.idOriginFills,
+                       geometry.idOriginOutlines);
     builder.addAxes(datums.originAxes, DatumKind::OriginAxis, originAxesAt, 0.0, kOriginAxisPixels, kDotDashPattern,
                     geometry.originLines, geometry.idOriginLines);
+    builder.addTargetOutline(originPlanes, geometry.originLines);
     builder.addPoints(datums);
     return geometry;
 }

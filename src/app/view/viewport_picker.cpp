@@ -81,7 +81,7 @@ ViewportPicker::ViewportPicker(render::Viewport& view, const DesignSession& sess
             [this](QPointF position, Qt::MouseButtons buttons, Qt::KeyboardModifiers) { move(position, buttons); });
     connect(m_view, &render::Viewport::mouseLeft, this, [this] { setHovered(std::nullopt); });
     connect(m_view, &render::Viewport::sceneChanged, this, &ViewportPicker::dropStale);
-    connect(theme::notifier(), &theme::Notifier::changed, this, &ViewportPicker::showOpenings);
+    connect(theme::notifier(), &theme::Notifier::changed, this, &ViewportPicker::showMarks);
     connect(m_scene, &Scene::pickModeChanged, this, [this] {
         m_selected.clear();
         m_hovered.reset();
@@ -581,6 +581,12 @@ void ViewportPicker::setPanelPicks(PanelPicks picks)
     }
 }
 
+void ViewportPicker::setPickingSketchPlane(bool picking)
+{
+    m_pickingSketchPlane = picking;
+    showMarks();
+}
+
 void ViewportPicker::setDrawnPicks(std::set<render::PickedItem> items)
 {
     if (items == m_drawnPicks) {
@@ -637,6 +643,10 @@ void ViewportPicker::showMarks()
 {
     render::DatumMarks datums;
     render::SketchMarks sketches;
+    if (m_pickingSketchPlane) {
+        const theme::Palette& palette = theme::palette();
+        datums.target = {.fill = colorOf(palette.chrome.accentFill), .outline = colorOf(palette.chrome.accent)};
+    }
     if (m_hovered) {
         datums.hovered = m_hovered->datum;
         sketches.hovered = m_hovered->sketch;

@@ -8,6 +8,7 @@
 #include "app/session/design_session.h"
 #include "app/view/camera_commands.h"
 #include "app/view/scene.h"
+#include "app/view/viewport_picker.h"
 #include "core/references.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
@@ -95,8 +96,7 @@ void MainWindow::startCreateSketch()
             }
         }
     }
-    m_pickingPlane = true;
-    updatePickMode();
+    setPickingPlane(true);
     render::GridSettings grid = m_grid;
     grid.extent = previewGridExtent(m_session->model());
     grid.labels = m_preferences.sketchGridLabels;
@@ -109,14 +109,22 @@ void MainWindow::stopPickingPlane()
     if (!m_pickingPlane) {
         return;
     }
-    m_pickingPlane = false;
-    updatePickMode();
+    setPickingPlane(false);
     render::GridSettings grid = m_grid;
     grid.extent = std::nullopt;
     grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
     grid.labels = false;
     showGrid(grid);
     updateStatus();
+}
+
+void MainWindow::setPickingPlane(bool picking)
+{
+    m_pickingPlane = picking;
+    if (m_viewportPicker != nullptr) {
+        m_viewportPicker->setPickingSketchPlane(picking);
+    }
+    updatePickMode();
 }
 
 void MainWindow::updatePickMode()
@@ -161,6 +169,26 @@ std::optional<core::SketchFeature> MainWindow::sketchOn(const Pick& pick) const
         sketch.face = core::faceRef(*body, picked, pick.point.value_or(geometry::facePoint(picked)));
     }
     return sketch;
+}
+
+QString MainWindow::pickPlaneHint() const
+{
+    const std::optional<Pick> hovered = m_picks->hovered();
+    if (!hovered || !sketchPlaneOf(*hovered)) {
+        return tr("Click a plane or a flat face to sketch on, Esc to cancel");
+    }
+    QString target;
+    if (hovered->kind == Pick::Kind::OriginPlane) {
+        target = tr("%1 plane").arg(QString::fromStdString(std::string(core::toString(hovered->plane))));
+    } else if (hovered->kind == Pick::Kind::ConstructionPlane) {
+        const core::Feature* source = m_session->document().find(hovered->feature);
+        target = source != nullptr ? QString::fromStdString(source->name) : tr("plane");
+    } else {
+        const core::Body* body = m_session->model().body(hovered->body());
+        const bool named = body != nullptr && !body->name.empty();
+        target = tr("face of %1").arg(named ? QString::fromStdString(body->name) : tr("Body"));
+    }
+    return tr("Click to sketch on %1, Esc to cancel").arg(target);
 }
 
 void MainWindow::createSketch(core::SketchFeature sketch)
@@ -279,6 +307,7 @@ void MainWindow::onViewHover()
         grid.plane = viewer::gridPlaneOf(*plane);
         showGrid(grid);
     }
+    updateStatus();
 }
 
 void MainWindow::onViewSelection()
