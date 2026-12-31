@@ -25,6 +25,8 @@
 #include <QPointF>
 #include <QString>
 
+#include <gp.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 
 #include <gtest/gtest.h>
@@ -79,6 +81,7 @@ struct Case {
     const char* row;
     const char* value;
     double lineLength;
+    const char* difference = nullptr;
 };
 
 void expectMainNumbers(UiDriver& ui, const std::vector<Case>& cases)
@@ -99,6 +102,19 @@ void expectMainNumbers(UiDriver& ui, const std::vector<Case>& cases)
             ui.save(std::string("measure ") + typical.name + " " + theme);
             EXPECT_EQ(labelText(*panel, "measureName").toStdString(), typical.row) << typical.name;
             EXPECT_EQ(labelText(*panel, "measureValue").toStdString(), typical.value) << typical.name;
+            const QString rows = labelText(*panel, "measureRows");
+            EXPECT_EQ(rows.contains(QStringLiteral("Diameter difference")), typical.difference != nullptr)
+                << typical.name;
+            if (typical.difference != nullptr) {
+                EXPECT_TRUE(
+                    rows.contains(QStringLiteral(">Diameter difference</td><td>%1</td>").arg(typical.difference)))
+                    << typical.name << " " << rows.toStdString();
+            }
+            for (const char* name : {"measureName", "measureValue", "measureRows"}) {
+                const auto* label = panel->findChild<QLabel*>(name);
+                ASSERT_NE(label, nullptr);
+                EXPECT_LE(label->sizeHint().width(), label->contentsRect().width()) << typical.name << " " << name;
+            }
             if (const render::Viewport* canvas = ui.viewport()) {
                 const std::optional<render::MeasureLine>& line = canvas->measure().line;
                 ASSERT_EQ(line.has_value(), typical.lineLength > 0.0) << typical.name;
@@ -323,7 +339,10 @@ TEST_F(MeasureTest, HolesPinsAndPocketsShowWhatTheyMean)
                                    .throughAll = true,
                                    .headDiameter = 11.0,
                                    .headDepth = 3.0});
-    document.add(core::HoleFeature{.facePoints = {gp_Pnt(10, 0, kBlockHeight)}, .diameter = 8.0, .throughAll = true});
+    document.add(core::HoleFeature{
+        .facePoints = {gp_Pnt(0, 0, kBlockHeight), gp_Pnt(8, 0, kBlockHeight), gp_Pnt(16, 0, kBlockHeight)},
+        .diameter = 5.0,
+        .throughAll = true});
     const auto extrude = [&](core::SketchFeature base, sketch::Vec2 inside, double distance,
                              core::Operation operation) {
         core::ExtrudeFeature feature;
@@ -347,21 +366,39 @@ TEST_F(MeasureTest, HolesPinsAndPocketsShowWhatTheyMean)
         base.sketch.addLine(d, a);
         return base;
     };
-    core::SketchFeature pin;
-    pin.sketch.addCircle(pin.sketch.addPoint({10, 0}), 3.9);
-    extrude(std::move(pin), {10, 0}, 20.0, core::Operation::NewBody);
+    const auto pin = [&](double x, double radius, double bottom, double length) {
+        core::SketchFeature base;
+        base.plane = gp_Ax3(gp_Pnt(0, 0, bottom), gp::DZ(), gp::DX());
+        base.sketch.addCircle(base.sketch.addPoint({x, 0}), radius);
+        extrude(std::move(base), {x, 0}, length, core::Operation::NewBody);
+    };
+    pin(0, 2.4, 0, 20);
+    pin(8.05, 2.4, 0, 20);
+    pin(16, 2.6, 25, 5);
     extrude(rectangle(30, 70, 20), {50, 0}, 10.0, core::Operation::NewBody);
     extrude(rectangle(40, 60, 10), {50, 0}, 10.0, core::Operation::Cut);
     document.add(core::ChamferFeature{{gp_Pnt(50, 10, 10)}, 3.0});
     ui->session().reset(std::move(document), {});
     ui->settle();
-    ASSERT_EQ(ui->session().model().bodies.size(), 3U) << ui->state().dump(2);
+    ASSERT_EQ(ui->session().model().bodies.size(), 5U) << ui->state().dump(2);
     homeView(*ui);
     expectMainNumbers(
         *ui,
         {
             {"pocket rim", {{50, 17, 10}, {50, 11.5, 8.5}}, "Angle", "135\u00B0", 0.0},
-            {"pin in hole", {{10, -4, kBlockHeight}, {10, -3.9, 20}}, "Play", "0.1 mm", 0.1},
+            {"pin in hole", {{0, -2.5, kBlockHeight}, {0, -2.4, 20}}, "Smallest clearance", "0.1 mm", 0.1, "0.2 mm"},
+            {"pin off center",
+             {{8, -2.5, kBlockHeight}, {8.05, -2.4, 20}},
+             "Smallest clearance",
+             "0.05 mm",
+             0.05,
+             "0.2 mm"},
+            {"pin too large",
+             {{16, -2.5, kBlockHeight}, {16, -2.6, 30}},
+             "Smallest clearance",
+             "-0.1 mm",
+             0.1,
+             "-0.2 mm"},
             {"concentric holes", {{-10, 5.5, kBlockHeight - 1.5}, {-10, 2.5, kBlockHeight - 3}}, "Step", "3 mm", 3.0},
         });
 }

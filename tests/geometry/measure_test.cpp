@@ -138,6 +138,7 @@ void expectMain(const Measured& m, Row row, double value)
     ASSERT_TRUE(m.main);
     EXPECT_EQ(toString(*m.main), toString(row));
     EXPECT_NEAR(valueOf(m, row), value, kNear);
+    EXPECT_EQ(m.stateOf(Row::DiameterDifference), m.stateOf(Row::SmallestClearance));
 }
 
 void expectAngle(const Measured& m, double angle)
@@ -353,9 +354,14 @@ TEST(Measure, APinLargerThanItsHoleIsNotAWall)
     for (const double offset : {0.0, 0.0004, 0.0006, 0.05}) {
         for (const double radius : {2.4, 2.6}) {
             const auto [pin, pinRim] = pinAt(radius, offset);
-            const double play = 2.5 - radius - offset;
+            const double clearance = 2.5 - radius - offset;
             for (const Measured& m : {measure(hole, pin), measure(pin, hole), measure(holeRim, pinRim)}) {
-                expectMain(m, Row::Play, play);
+                expectMain(m, Row::SmallestClearance, clearance);
+                ASSERT_GE(m.rows.size(), 2U);
+                EXPECT_EQ(m.rows[0].row, Row::SmallestClearance);
+                EXPECT_EQ(m.rows[1].row, Row::DiameterDifference);
+                EXPECT_NEAR(m.rows[1].value, 5.0 - 2.0 * radius, kNear) << offset;
+                EXPECT_FALSE(m.rows[1].span);
                 EXPECT_EQ(m.stateOf(Row::Wall), RowState::Absent);
                 EXPECT_EQ(m.stateOf(Row::Gap), RowState::Absent);
                 EXPECT_EQ(m.stateOf(Row::DeltaX), RowState::Absent);
@@ -365,11 +371,13 @@ TEST(Measure, APinLargerThanItsHoleIsNotAWall)
     const auto [boss, bossRim] = pinAt(2.4, 12.0);
     expectMain(measure(hole, boss), Row::CenterToCenter, 12.0);
     EXPECT_NEAR(valueOf(measure(hole, boss), Row::Gap), 7.1, kNear);
-    EXPECT_EQ(measure(hole, boss).stateOf(Row::Play), RowState::Absent);
+    EXPECT_EQ(measure(hole, boss).stateOf(Row::SmallestClearance), RowState::Absent);
 
     const TopoDS_Shape post = fuse(cut(boxAt({-20, -20, 0}, 40.0, 40.0, 10.0), makeCylinder({0, 0, 4}, 8.0, 10.0)),
                                    makeCylinder({0, 0, 2}, 3.0, 8.0));
-    expectMain(measure({faceAt(post, {-8, 0, 7}), post}, {faceAt(post, {-3, 0, 7}), post}), Row::Play, 5.0);
+    const Measured around = measure({faceAt(post, {-8, 0, 7}), post}, {faceAt(post, {-3, 0, 7}), post});
+    expectMain(around, Row::SmallestClearance, 5.0);
+    EXPECT_NEAR(valueOf(around, Row::DiameterDifference), 10.0, kNear);
 }
 
 TEST(Measure, WallNeedsMaterialAndStepNeedsOneAxis)
@@ -821,8 +829,9 @@ TEST(Measure, ABrokenEdgeFailsAndDoesNotThrow)
 
 bool spansBothPicks(Row row)
 {
-    constexpr std::array kRows{Row::Distance, Row::CenterToCenter, Row::ToCenter, Row::Play, Row::Wall,
-                               Row::Step,     Row::Height,         Row::Closest,  Row::Gap};
+    constexpr std::array kRows{Row::Distance, Row::CenterToCenter, Row::ToCenter, Row::SmallestClearance,
+                               Row::Wall,     Row::Step,           Row::Height,   Row::Closest,
+                               Row::Gap};
     return std::ranges::find(kRows, row) != kRows.end();
 }
 
@@ -912,6 +921,9 @@ TEST(Measure, RowsHaveFixedNames)
     }
     EXPECT_EQ(names.size(), static_cast<std::size_t>(Row::Z) + 1);
     EXPECT_FALSE(names.contains(""));
+    EXPECT_FALSE(names.contains("play"));
+    EXPECT_EQ(toString(Row::SmallestClearance), "smallest_clearance");
+    EXPECT_EQ(toString(Row::DiameterDifference), "diameter_difference");
     EXPECT_EQ(toString(Row::CenterToCenter), "centers");
     EXPECT_EQ(toString(Row::Closest), "closest");
 }
