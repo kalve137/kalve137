@@ -708,6 +708,29 @@ TEST(ChunkSet, AnOverlaidBodyDrawsItsHighlightFromTheModelMesh)
     EXPECT_LE(back.selectedFaces.front()[0], 1.0F);
 }
 
+TEST(ChunkSet, AMovedFaceStaysClearOfTheGridUnlessItsBodyIsTransparent)
+{
+    const auto model = test::edgedBox({4.0, 0.0, 0.0}, {5.0, 1.0, 1.0});
+    for (const float opacity : {1.0F, 0.5F}) {
+        auto moved = test::bodyOf(test::edgedBox({0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}));
+        moved.opacity = opacity;
+        const auto preview = test::shared(moved);
+        const snapshot::Scene scene{.bodies = {preview}, .origin = {}, .hidden = {}};
+        ChunkSet chunks;
+        drawn(chunks, scene, styleOf(VisualStyle::ShadedWithEdges));
+        chunks.setOverlaid({{{1, 0}, model}});
+        chunks.setHighlight({.hovered = {},
+                             .selected = {itemOf(PickKind::Face, 4)},
+                             .hoveredOutline = {},
+                             .selectedOutline = {},
+                             .selectedDrawn = {itemOf(PickKind::Face, 4), itemOf(PickKind::Edge, 0)}});
+        const DrawList list = chunks.draw(frameAt({}));
+        EXPECT_EQ(list.highlight.gridlessFaces.size(), opacity < 1.0F ? 0U : 6U) << opacity;
+        EXPECT_EQ(list.highlight.overlayEdges.size(), 1U) << opacity << ": its outline draws over the grid";
+        EXPECT_TRUE(list.highlight.overlayFaces.empty()) << opacity;
+    }
+}
+
 TEST(ChunkSet, ATintedBodyFollowsTheDrawnMeshWhileItsPicksStayOnTheModel)
 {
     const auto preview = test::shared(test::bodyOf(test::edgedBox({0.0, 0.0, 0.0}, {1.0, 1.0, 1.0})));

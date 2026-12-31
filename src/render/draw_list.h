@@ -118,13 +118,14 @@ struct HighlightDraw {
     std::span<const Segment> overlayEdges;
     std::span<const Position> overlayFaces;
     std::span<const Position> overlayHoverFaces;
+    std::span<const Position> gridlessFaces;
     bool hidden = false;
     bool wireFill = false;
 
     bool empty() const
     {
         return lines.empty() && selectedEdges.empty() && selectedFaces.empty() && hoveredFaces.empty() &&
-               overlayEdges.empty() && overlayFaces.empty() && overlayHoverFaces.empty();
+               overlayEdges.empty() && overlayFaces.empty() && overlayHoverFaces.empty() && gridlessFaces.empty();
     }
 };
 

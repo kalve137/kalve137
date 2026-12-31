@@ -627,6 +627,13 @@ void ChunkSet::buildHighlightGeometry(bool selectionChanged)
         m_overlayFaces.clear();
         addEdges(overlaidLines, m_overlayEdges);
         addFaces(overlaidFaces, m_overlayFaces);
+        addEdges(drawnLines, m_overlayEdges, true);
+        std::erase_if(drawnFaces, [this](const auto& entry) {
+            const auto found = m_owner.find({entry.first.first, entry.first.second, 0});
+            return found == m_owner.end() || found->second->opacity < 1.0F;
+        });
+        m_gridlessFaces.clear();
+        addFaces(drawnFaces, m_gridlessFaces, true);
     }
     for (auto& [body, ids] : lines) {
         if (const auto selected = m_selectedLineIds.find(body); selected != m_selectedLineIds.end()) {
@@ -812,6 +819,7 @@ DrawList ChunkSet::draw(const Frame& frame) const
                                 .overlayEdges = m_overlayEdges,
                                 .overlayFaces = m_overlayFaces,
                                 .overlayHoverFaces = m_overlayHoverFaces,
+                                .gridlessFaces = m_gridlessFaces,
                                 .hidden = m_drawn,
                                 .wireFill = !m_drawn}};
     for (const auto& chunk : m_chunks) {

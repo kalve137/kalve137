@@ -174,6 +174,7 @@ private:
     std::vector<Segment> m_overlayEdges;
     std::vector<Position> m_overlayFaces;
     std::vector<Position> m_overlayHoverFaces;
+    std::vector<Position> m_gridlessFaces;
     std::map<std::pair<int, int>, ItemIndex> m_itemIndexes;
     std::map<std::pair<int, int>, std::set<std::uint32_t>> m_selectedLineIds;
     std::uint64_t m_highlightRevision = 0;

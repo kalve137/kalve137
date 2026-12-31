@@ -224,6 +224,7 @@ set(ui_serial
 set(ui_new_only
     *PairTest.*
     ExtrudeGhostTest.*
+    PanelPickTest.*
     ShellCavityTest.*
     SketchInputTest.ActiveSketchFollowsTheCameraHereAndOnOpenGl
     SketchInputTest.CubeClickTurnsTheViewAndLeavesTheSketchAlone
