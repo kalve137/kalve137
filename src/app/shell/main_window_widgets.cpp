@@ -701,7 +701,7 @@ void MainWindow::updateStatus()
         m_selectionStatus->setText(idleSelectionSummary());
     }
     if (m_pickingPlane) {
-        m_hint->setText(tr("Click a plane or a flat face to sketch on, Esc to cancel"));
+        m_hint->setText(pickPlaneHint());
         return;
     }
     m_hint->setText(navigationHint(m_preferences.navigation.preset));

@@ -6,6 +6,7 @@
 
 #include "app/session/preferences.h"
 #include "app/theme/theme.h"
+#include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QColor>
@@ -23,8 +24,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace kalve137::uitest {
@@ -33,6 +36,8 @@ namespace {
 using WorkflowTest = UiTest;
 
 constexpr QPoint kCreateSketchInMenu(0, 80);
+constexpr QPointF kEmptyCorner(30.0, 30.0);
+constexpr double kInsideEdge = 3.0;
 
 TEST_F(WorkflowTest, SketchesARectangleAndExtrudesIt)
 {
@@ -64,6 +69,46 @@ TEST_F(WorkflowTest, SketchesARectangleAndExtrudesIt)
     ASSERT_EQ(made.profiles.seeds.size(), 1U);
     EXPECT_EQ(made.profiles.seeds.front().curves.size(), 4U) << "the pick names the sides of its profile";
     ui->save("body");
+}
+
+TEST_F(WorkflowTest, CreateSketchShowsWhatAClickWouldTake)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const QString waiting = QStringLiteral("Click a plane or a flat face to sketch on, Esc to cancel");
+    const QString takes = QStringLiteral("Click to sketch on %1, Esc to cancel");
+    block(*ui);
+    const QString body = QString::fromStdString(ui->session().model().bodies.front().name);
+    const gp_Pnt top(-kBlockWidth / 2 + kInsideEdge, -kBlockDepth / 2 + kInsideEdge, kBlockHeight);
+    for (const app::theme::Scheme scheme : {app::theme::Scheme::Light, app::theme::Scheme::Dark}) {
+        const std::string theme = scheme == app::theme::Scheme::Dark ? "dark" : "light";
+        SCOPED_TRACE(theme);
+        app::theme::setScheme(scheme);
+        ui->trigger("Create Sketch");
+        ui->move(kEmptyCorner);
+        ui->settle();
+        EXPECT_EQ(ui->statusText(), waiting);
+        ui->save(theme + " no plane");
+        for (const core::OriginPlane plane : {core::OriginPlane::XY, core::OriginPlane::XZ, core::OriginPlane::YZ}) {
+            const std::string name(core::toString(plane));
+            ui->originPlane(plane);
+            ui->settle();
+            EXPECT_EQ(ui->statusText(), takes.arg(QString::fromStdString(name) + QStringLiteral(" plane")));
+            ui->save(std::format("{} {}", theme, name));
+        }
+        ui->move(ui->at(top));
+        ui->settle();
+        EXPECT_EQ(ui->statusText(), takes.arg(QStringLiteral("face of ") + body));
+        ui->move(kEmptyCorner);
+        ui->settle();
+        EXPECT_EQ(ui->statusText(), waiting);
+        ui->key(Qt::Key_Escape);
+    }
+    ui->trigger("Offset Plane");
+    ui->originPlane(core::OriginPlane::XY);
+    EXPECT_TRUE(ui->viewport()->datumMarks().hovered);
+    EXPECT_FALSE(ui->viewport()->datumMarks().target) << "Only Create Sketch draws the plane in gold";
 }
 
 TEST_F(WorkflowTest, DimensionsTheSketchAndEditsItFromTheTimeline)

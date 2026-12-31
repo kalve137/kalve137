@@ -30,6 +30,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- Create Sketch shows plane under cursor in gold and status bar names plane or face click would take
 - Open Design takes STEP files too and starts new design from them
 - Kalve 137 starts with new view. Start with `--view old` to use old view
 - Middle button pans and Shift with it orbits by default. Mouse scheme picked in Preferences stays

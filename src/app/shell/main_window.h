@@ -118,6 +118,8 @@ private:
     void updatePickMode();
     void leaveModes();
     std::optional<core::SketchFeature> sketchOn(const Pick& pick) const;
+    QString pickPlaneHint() const;
+    void setPickingPlane(bool picking);
     void createSketch(core::SketchFeature sketch);
     bool sceneIsEmpty() const;
     void finishSketch();

@@ -68,8 +68,16 @@ struct DatumKey {
     auto operator<=>(const DatumKey&) const = default;
 };
 
+struct PlaneTarget {
+    snapshot::Color fill;
+    snapshot::Color outline;
+
+    bool operator==(const PlaneTarget&) const = default;
+};
+
 struct DatumMarks {
     std::optional<DatumKey> hovered;
+    std::optional<PlaneTarget> target;
     std::set<DatumKey> selected;
 
     bool operator==(const DatumMarks&) const = default;

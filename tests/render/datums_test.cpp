@@ -191,7 +191,7 @@ struct Drawn {
     Image marked;
 };
 
-Drawn draw(const snapshot::Scene& scene, const camera::Camera& view, const Datums& datums)
+Drawn draw(const snapshot::Scene& scene, const camera::Camera& view, const Datums& datums, const DatumMarks& marks = {})
 {
     camera::Camera camera = view;
     camera.fitDepth(sceneBounds(scene));
@@ -204,7 +204,7 @@ Drawn draw(const snapshot::Scene& scene, const camera::Camera& view, const Datum
                               .cullClosed = true};
     ChunkSet chunks;
     chunks.update(scene, style);
-    const DatumGeometry geometry = buildDatums(datums, camera, kViewport, scene.origin);
+    const DatumGeometry geometry = buildDatums(datums, camera, kViewport, scene.origin, marks);
     Frame frame = makeFrame(camera, kViewport, scene.origin, kCanvas);
     widenFrame(frame, camera, kViewport, scene.origin, unite(sceneBounds(scene), geometry.bounds));
     DrawList list = chunks.draw(frame);
@@ -253,6 +253,52 @@ TEST(Datums, OriginPlanesDrawOverBodiesAndConstructionPlanesSortByDepth)
                         .axes = {},
                         .planeColor = kPlane};
     EXPECT_GT(changedOnBody(draw(scene, camera, origin)), 1000U) << "origin plane inside the body still shows";
+}
+
+TEST(Datums, OnlyThePlaneASketchClickTakesStandsOut)
+{
+    constexpr double kMiddle = 40.0;
+    constexpr double kMinStep = 60.0;
+    constexpr snapshot::Color kFill{0.95F, 0.72F, 0.02F};
+    constexpr snapshot::Color kOutline{0.9F, 0.9F, 0.1F};
+    const camera::Camera camera = facing({}, {1.0, 1.0, 1.0}, {0.0, 0.0, 1.0}, camera::Projection::Orthographic, 120.0);
+    const std::array axes{camera::Vec3{1.0, 0.0, 0.0}, camera::Vec3{0.0, 1.0, 0.0}, camera::Vec3{0.0, 0.0, 1.0}};
+    Datums datums;
+    datums.planeColor = kPlane;
+    for (std::uint64_t id = 0; id < axes.size(); ++id) {
+        datums.originPlanes.push_back({.id = id, .anchor = {}, .u = axes.at(id), .v = axes.at((id + 1) % 3)});
+        datums.originAxes.push_back({.id = id, .anchor = {}, .direction = axes.at(id), .color = kPlane});
+    }
+    const double scale = anchorScale(camera, kViewport, {});
+    const auto shown = [&](const DatumMarks& marks, std::uint64_t id, double along) {
+        const Image image = draw({}, camera, datums, marks).marked;
+        const camera::Vec3 at = (axes.at(id) + (axes.at((id + 1) % 3) * along)) * (kMiddle * scale);
+        const camera::ScreenPoint pixel = camera.project(at, kViewport);
+        return image.at(static_cast<int>(std::lround(pixel.x * kViewport.pixelRatio)),
+                        static_cast<int>(std::lround(pixel.y * kViewport.pixelRatio)));
+    };
+    const auto step = [](std::uint32_t a, std::uint32_t b) {
+        double sum = 0.0;
+        for (const int shift : {0, 8, 16}) {
+            const double apart = static_cast<double>((a >> shift) & 0xFFU) - static_cast<double>((b >> shift) & 0xFFU);
+            sum += apart * apart;
+        }
+        return std::sqrt(sum);
+    };
+    for (std::uint64_t hovered = 0; hovered < axes.size(); ++hovered) {
+        const DatumMarks marks{.hovered = DatumKey{.kind = DatumKind::OriginPlane, .id = hovered},
+                               .target = PlaneTarget{.fill = kFill, .outline = kOutline},
+                               .selected = {}};
+        for (std::uint64_t id = 0; id < axes.size(); ++id) {
+            const double inside = step(shown({}, id, 1.0), shown(marks, id, 1.0));
+            if (id == hovered) {
+                EXPECT_GT(inside, kMinStep) << "plane " << id;
+                EXPECT_EQ(shown(marks, id, 0.0), pixelOf(kOutline)) << "outline along the axis of plane " << id;
+            } else {
+                EXPECT_EQ(inside, 0.0) << "plane " << id << " while " << hovered << " is hovered";
+            }
+        }
+    }
 }
 
 TEST(Datums, AxesDashInTheOldViewsPatterns)
