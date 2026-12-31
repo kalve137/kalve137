@@ -590,7 +590,9 @@ TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
     };
     importParts({{"Skin", skin, std::nullopt}});
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << "A file with only surfaces opens";
-    EXPECT_EQ(surfaceNotice(ui->window()), QStringLiteral("1 part is made of surfaces and can't be cut"));
+    EXPECT_EQ(surfaceNotice(ui->window()),
+              QStringLiteral("No solid imported. 1 part is made of surfaces and can't be cut"));
+    ui->save("no solid imported");
     allowProblem("Export Failed");
     QString refusal;
     answerFile(scratch() / "none.stl");

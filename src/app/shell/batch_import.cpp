@@ -350,7 +350,7 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
             back.solids == counts.solids && back.surfaceBodies == counts.surfaceBodies && back.faces == counts.faces &&
             std::abs(back.volume - counts.volume) <= kVolumeTolerance * std::max(1.0, std::abs(counts.volume));
         result["roundtrip"] = same ? "same" : "differs";
-        result["status"] = "ok";
+        result["status"] = counts.solids > 0 ? "ok" : "no solid";
         result["stage"] = "";
     } catch (const std::exception& failure) {
         result["status"] = "failed";

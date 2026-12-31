@@ -164,7 +164,7 @@ private:
     void setProject(std::optional<core::Project> project);
     void updateRecentProjects();
     void importStep();
-    void showSurfaceParts(int count);
+    void showSurfaceParts(int count, bool anySolid);
     void hideSurfaceParts();
     void showDevice();
     void updateSoftwareNotice();

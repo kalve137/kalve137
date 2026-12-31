@@ -142,6 +142,9 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Features find their picks again on free-form faces and edges, such as on imported parts
 - Adding to body in large imported design no longer freezes window
 - Join no longer takes in far body that imported file stored inside out
+- Volume, area and center of mass are right for bodies with free-form faces, where they were up to 2 % off
+- Import turns solid that file stores inside out. Solid with no clear inside comes in as surfaces with notice instead of showing wrong volume
+- Notice after import reports when file brought in no solid
 
 ## [0.1.0] - 2026-11-11
 

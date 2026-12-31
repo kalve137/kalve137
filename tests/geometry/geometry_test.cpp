@@ -4,6 +4,7 @@
 #include "geometry/body_mesh.h"
 #include "geometry/exchange.h"
 #include "geometry/face_colors.h"
+#include "geometry/measure.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
@@ -13,11 +14,17 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepTools.hxx>
 #include <BRepTools_History.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <DESTEP_Parameters.hxx>
+#include <GeomAbs_SurfaceType.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <Precision.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Writer.hxx>
@@ -26,17 +33,22 @@
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
 #include <TopAbs_ShapeEnum.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_CompSolid.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
+#include <TopoDS_Wire.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <gp_Ax2.hxx>
 
 #include <algorithm>
 #include <cstddef>
@@ -124,6 +136,39 @@ TEST(Geometry, BoxAreaAndEdgeLength)
     EXPECT_NEAR(length(box), 4.0 * (10.0 + 20.0 + 30.0), 1e-6);
 }
 
+TEST(Geometry, SplineBodiesFromStepMeasureAsTheirFormula)
+{
+    constexpr double kPi = std::numbers::pi;
+    struct Case {
+        const char* file;
+        double volume;
+        double area;
+        gp_Pnt center;
+        gp_Pnt corner;
+    };
+    const std::vector<Case> cases{
+        {"cylinder_nurbs.step", 3000.0 * kPi, 800.0 * kPi, {0.0, 0.0, 15.0}, {10.0, 10.0, 30.0}},
+        {"dome_nurbs.step", 16000.0 * kPi / 3.0, 1200.0 * kPi, {0.0, 0.0, 7.5}, {20.0, 20.0, 20.0}},
+        {"torus_ring_nurbs.step",
+         500.0 * kPi * kPi,
+         400.0 * kPi + 200.0 * kPi * kPi,
+         {0.0, 0.0, 20.0 / (3.0 * kPi)},
+         {25.0, 25.0, 5.0}},
+    };
+    const auto folder = std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "geometry" / "fixtures";
+    for (const Case& test : cases) {
+        const std::vector<StepPart> parts = readStep(folder / test.file).parts;
+        ASSERT_EQ(parts.size(), 1U) << test.file;
+        const BodyProperties read = properties(parts.front().shape);
+        ASSERT_TRUE(read.volume && read.centerOfMass) << test.file;
+        EXPECT_LT(read.boxMax.Distance(test.corner), 1e-3) << test.file;
+        EXPECT_NEAR(*read.volume, test.volume, 1e-3) << test.file;
+        EXPECT_NEAR(read.area, test.area, 1e-3) << test.file;
+        EXPECT_LT(read.centerOfMass->Distance(test.center), 1e-5) << test.file;
+        EXPECT_NEAR(volume(parts.front().shape), test.volume, 1e-3) << test.file;
+    }
+}
+
 TEST(Geometry, CutCylinderThroughBox)
 {
     const TopoDS_Shape box = makeBox(100.0, 50.0, 90.0);
@@ -131,6 +176,46 @@ TEST(Geometry, CutCylinderThroughBox)
 
     const double expected = 450000.0 - std::numbers::pi * 10.0 * 10.0 * 90.0;
     EXPECT_NEAR(volume(cut(box, hole)), expected, 1e-3);
+}
+
+TopoDS_Shape solidOf(const std::vector<TopoDS_Shape>& shells)
+{
+    BRep_Builder builder;
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    for (const TopoDS_Shape& shell : shells) {
+        builder.Add(solid, shell);
+    }
+    return solid;
+}
+
+TEST(Geometry, ASolidStoredInsideOutIsTurnedOrRefused)
+{
+    const TopoDS_Shape big = TopExp_Explorer(makeBox(10.0, 10.0, 10.0), TopAbs_SHELL).Current();
+    const auto smallAt = [](double x) { return TopExp_Explorer(boxAt({x, 2.0, 2.0}, 5.0), TopAbs_SHELL).Current(); };
+    struct Case {
+        const char* what;
+        TopoDS_Shape solid;
+        double stored;
+        std::optional<double> turned;
+    };
+    const std::vector<Case> cases{
+        {"right", solidOf({big}), 1000.0, 1000.0},
+        {"right with a cavity", solidOf({big, smallAt(2.0).Reversed()}), 875.0, 875.0},
+        {"faces inward", solidOf({big.Reversed()}), -1000.0, 1000.0},
+        {"reversed as a whole", solidOf({big}).Reversed(), -1000.0, 1000.0},
+        {"hollow and inside out", solidOf({big.Reversed(), smallAt(2.0)}), -875.0, 875.0},
+        {"one lump inside out", solidOf({smallAt(30.0).Reversed(), big}), 875.0, std::nullopt},
+    };
+    for (const Case& test : cases) {
+        EXPECT_NEAR(volume(test.solid), test.stored, 1e-6) << test.what;
+        const std::optional<TopoDS_Shape> turned = turnedOutward(test.solid);
+        ASSERT_EQ(turned.has_value(), test.turned.has_value()) << test.what;
+        if (turned) {
+            EXPECT_NEAR(volume(*turned), *test.turned, 1e-6) << test.what;
+            EXPECT_EQ(turned->IsSame(test.solid), test.stored > 0.0) << test.what;
+        }
+    }
 }
 
 TEST(Modeling, BooleansThatLoseFacesFail)
@@ -1090,6 +1175,55 @@ TEST(Exchange, StepCompSolidLeavesNoSurfacesBehind)
     const StepContent content = readStep(folder / "pair.step");
     EXPECT_EQ(content.parts.size(), 2u);
     EXPECT_EQ(content.surfaceParts, 0);
+    std::filesystem::remove_all(folder);
+}
+
+TopoDS_Shape ballWithAHoleInItsBorder()
+{
+    TopoDS_Shape ball = BRepPrimAPI_MakeSphere(10.0).Shape();
+    for (const gp_Pnt& start : {gp_Pnt(-30.0, 2.0, 4.0), gp_Pnt(-30.0, 0.0, -4.0)}) {
+        ball = cut(ball, BRepPrimAPI_MakeCylinder(gp_Ax2(start, gp_Dir(1.0, 0.0, 0.0)), 2.0, 60.0).Shape());
+    }
+    TopoDS_Shape skin;
+    for (TopExp_Explorer it(ball, TopAbs_FACE); it.More(); it.Next()) {
+        if (BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType() == GeomAbs_Sphere) {
+            skin = it.Current().Oriented(TopAbs_FORWARD);
+        }
+    }
+    const TopoDS_Wire outer = BRepTools::OuterWire(TopoDS::Face(skin));
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> corners;
+    TopExp::MapShapes(outer, TopAbs_VERTEX, corners);
+    BRep_Builder builder;
+    TopoDS_Wire border;
+    builder.MakeWire(border);
+    TopoDS_Shape joined = skin.EmptyCopied();
+    for (TopoDS_Iterator wire(skin); wire.More(); wire.Next()) {
+        if (!corners.Contains(TopExp_Explorer(wire.Value(), TopAbs_VERTEX).Current())) {
+            builder.Add(joined, wire.Value());
+            continue;
+        }
+        for (TopoDS_Iterator edge(wire.Value()); edge.More(); edge.Next()) {
+            builder.Add(border, edge.Value());
+        }
+    }
+    border.Closed(true);
+    builder.Add(joined, border);
+    BRepTools_ReShape swap;
+    swap.Replace(skin, joined);
+    return swap.Apply(ball);
+}
+
+TEST(Exchange, OpenCascadeReadsABallWithAHoleInItsBorderWrong)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-ball-border";
+    std::filesystem::create_directories(folder);
+    const TopoDS_Shape ball = ballWithAHoleInItsBorder();
+    EXPECT_NEAR(volume(ball), 3739.898, 1e-3);
+    writeStep({{"Ball", ball, std::nullopt}}, folder / "ball.step");
+    const std::vector<StepPart> parts = readStep(folder / "ball.step").parts;
+    ASSERT_EQ(parts.size(), 1U);
+    EXPECT_NEAR(volume(parts.front().shape), 448.892, 1e-2)
+        << "3739.898 means OpenCascade reads it right now, so expect that from here on";
     std::filesystem::remove_all(folder);
 }
 

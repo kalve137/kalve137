@@ -914,6 +914,7 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
 {
     QElapsedTimer timer;
     timer.start();
+    const bool anySolid = std::ssize(imported.parts) > imported.surfaceParts;
     leaveModes();
     {
         const BusyCursor busy;
@@ -926,7 +927,7 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
         m_cameraCommands->fit(CameraCommands::Move::Jump);
     }
     statusBar()->showMessage(tr("Imported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
-    showSurfaceParts(imported.surfaceParts);
+    showSurfaceParts(imported.surfaceParts, anySolid);
     const auto logFirstFrame = [timer, file = log::utf8(path.filename())] {
         K137_INFO(Io, "Imported {}: {} ms on the UI thread until the first frame", file, timer.elapsed());
     };
@@ -937,14 +938,15 @@ void MainWindow::addImport(const std::filesystem::path& path, ImportedStep impor
     }
 }
 
-void MainWindow::showSurfaceParts(int count)
+void MainWindow::showSurfaceParts(int count, bool anySolid)
 {
     hideSurfaceParts();
     if (count == 0) {
         return;
     }
-    m_surfaceParts->setText(count == 1 ? tr("1 part is made of surfaces and can't be cut")
-                                       : tr("%1 parts are made of surfaces and can't be cut").arg(count));
+    const QString surfaces = count == 1 ? tr("1 part is made of surfaces and can't be cut")
+                                        : tr("%1 parts are made of surfaces and can't be cut").arg(count);
+    m_surfaceParts->setText(anySolid ? surfaces : tr("No solid imported. %1").arg(surfaces));
     statusBar()->addPermanentWidget(m_surfaceParts);
     statusBar()->addPermanentWidget(m_surfaceDismiss);
     m_surfaceParts->show();
