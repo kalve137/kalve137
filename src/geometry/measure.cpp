@@ -14,7 +14,6 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepClass_FaceClassifier.hxx>
-#include <BRepGProp.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -23,7 +22,6 @@
 #include <Bnd_Box2d.hxx>
 #include <ElCLib.hxx>
 #include <ElSLib.hxx>
-#include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
 #include <NCollection_Map.hxx>
 #include <Precision.hxx>
@@ -1299,14 +1297,11 @@ BodyProperties properties(const TopoDS_Shape& shape)
 {
     BodyProperties result;
     if (holdsSolid(shape)) {
-        GProp_GProps volumeProps;
-        BRepGProp::VolumeProperties(shape, volumeProps);
-        result.volume = volumeProps.Mass();
-        result.centerOfMass = volumeProps.CentreOfMass();
+        const auto [amount, center] = volumeAndCenter(shape);
+        result.volume = amount;
+        result.centerOfMass = center;
     }
-    GProp_GProps surfaceProps;
-    BRepGProp::SurfaceProperties(shape, surfaceProps);
-    result.area = surfaceProps.Mass();
+    result.area = area(shape);
     Bnd_Box box;
     BRepBndLib::AddOptimal(shape, box, false, false);
     if (!box.IsVoid()) {

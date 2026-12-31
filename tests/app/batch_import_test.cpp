@@ -111,6 +111,23 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     std::filesystem::remove_all(folder);
 }
 
+TEST(BatchImport, AFileWithoutASolidIsNotOk)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-batch-import-skin";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    kalve137::geometry::writeStep(
+        {{"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Current(), std::nullopt}},
+        folder / "skin.step");
+
+    EXPECT_EQ(kalve137::app::runImportOne(folder / "skin.step", folder / "work"), 1);
+    const QJsonObject result = readResult(folder / "work");
+    EXPECT_EQ(result.value("status").toString(), "no solid");
+    EXPECT_EQ(result.value("solids").toInt(-1), 0);
+    EXPECT_EQ(result.value("surface_bodies").toInt(), 1);
+    std::filesystem::remove_all(folder);
+}
+
 TEST(BatchImport, RecordsTheStageThatFailed)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-batch-import-broken";

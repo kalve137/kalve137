@@ -11,28 +11,54 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Domain.hxx>
+#include <BRepGProp_Face.hxx>
+#include <BRepGProp_Sinert.hxx>
+#include <BRepGProp_Vinert.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom2d_Curve.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <OSD_Parallel.hxx>
+#include <Precision.hxx>
+#include <TopAbs.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Ax2d.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Dir2d.hxx>
+#include <gp_Pnt2d.hxx>
+#include <gp_Trsf2d.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <numeric>
+#include <span>
 
 namespace kalve137::geometry {
 
 namespace {
 
 constexpr double kLostShare = 1e-3;
+constexpr double kIntegralPrecision = 1e-8;
+constexpr double kSignPrecision = 1e-3;
+constexpr std::size_t kEdgesPerPiece = 4;
+constexpr std::size_t kMostPieces = 32;
 constexpr const char* kNotClosed = "Not a closed solid";
 
 double solidVolume(const TopoDS_Shape& shape)
@@ -42,6 +68,131 @@ double solidVolume(const TopoDS_Shape& shape)
         total += std::abs(volume(it.Current()));
     }
     return total;
+}
+
+TopoDS_Face withLongSideAsV(const TopoDS_Face& face)
+{
+    TopLoc_Location place;
+    const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face, place));
+    if (spline.IsNull() || spline->NbUKnots() <= spline->NbVKnots() || face.NbChildren() == 0) {
+        return face;
+    }
+    const Handle(Geom_BSplineSurface) turned = Handle(Geom_BSplineSurface)::DownCast(spline->Copy());
+    turned->ExchangeUV();
+    gp_Trsf2d swapUV;
+    swapUV.SetMirror(gp_Ax2d(gp_Pnt2d(0.0, 0.0), gp_Dir2d(1.0, 1.0)));
+    BRep_Builder builder;
+    TopoDS_Face result;
+    builder.MakeFace(result, turned, place, Precision::Confusion());
+    TopoDS_Wire border;
+    builder.MakeWire(border);
+    for (TopExp_Explorer it(face.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
+        double first = 0.0;
+        double last = 0.0;
+        const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
+        if (curve.IsNull()) {
+            return face;
+        }
+        TopoDS_Edge edge;
+        builder.MakeEdge(edge);
+        builder.UpdateEdge(edge, Handle(Geom2d_Curve)::DownCast(curve->Transformed(swapUV)), turned, place,
+                           Precision::Confusion());
+        builder.Range(edge, first, last);
+        builder.Add(border, edge.Oriented(TopAbs::Reverse(it.Current().Orientation())));
+    }
+    builder.Add(result, border);
+    result.Orientation(TopAbs::Reverse(face.Orientation()));
+    return result;
+}
+
+struct Border {
+    TopoDS_Face face;
+    TopoDS_Face edges;
+};
+
+TopoDS_Face faceOfEdges(std::span<const TopoDS_Shape> edges)
+{
+    BRep_Builder builder;
+    TopoDS_Wire wire;
+    builder.MakeWire(wire);
+    for (const TopoDS_Shape& edge : edges) {
+        builder.Add(wire, edge);
+    }
+    TopoDS_Face face;
+    builder.MakeFace(face);
+    builder.Add(face, wire);
+    return face;
+}
+
+std::vector<Border> borderPieces(const std::vector<TopoDS_Face>& faces)
+{
+    std::vector<Border> pieces;
+    for (const TopoDS_Face& original : faces) {
+        const TopoDS_Face face = withLongSideAsV(original);
+        std::vector<TopoDS_Shape> edges;
+        for (TopExp_Explorer it(face.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
+            edges.push_back(it.Current());
+        }
+        if (edges.size() <= kEdgesPerPiece) {
+            pieces.push_back({face, face});
+            continue;
+        }
+        const std::size_t step = std::max(kEdgesPerPiece, (edges.size() + kMostPieces - 1) / kMostPieces);
+        for (std::size_t first = 0; first < edges.size(); first += step) {
+            const std::size_t count = std::min(step, edges.size() - first);
+            pieces.push_back({face, faceOfEdges(std::span(edges).subspan(first, count))});
+        }
+    }
+    return pieces;
+}
+
+template <typename Integral>
+Integrated integrate(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& faces, double precision)
+{
+    const Bnd_Box box = boxAround(shape);
+    const gp_Pnt middle = box.IsVoid() ? gp_Pnt() : gp_Pnt((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2.0);
+    const std::vector<Border> pieces = borderPieces(faces);
+    std::vector<Integral> parts(pieces.size());
+    OSD_Parallel::For(0, static_cast<int>(pieces.size()), [&](int i) {
+        const Border& piece = pieces[static_cast<std::size_t>(i)];
+        Integral& part = parts[static_cast<std::size_t>(i)];
+        BRepGProp_Face surface(piece.face);
+        BRepGProp_Domain border(piece.edges);
+        part.SetLocation(middle);
+        part.Perform(surface, border, precision);
+    });
+    GProp_GProps total(middle);
+    for (const Integral& part : parts) {
+        total.Add(part);
+    }
+    return {.amount = total.Mass(), .center = total.CentreOfMass()};
+}
+
+std::vector<TopoDS_Face> facesWithSurface(const TopoDS_Shape& shape)
+{
+    std::vector<TopoDS_Face> faces;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        if (const TopoDS_Face& face = TopoDS::Face(it.Current()); !BRep_Tool::Surface(face).IsNull()) {
+            faces.push_back(face);
+        }
+    }
+    return faces;
+}
+
+Integrated volumeWithin(const TopoDS_Shape& shape, double precision)
+{
+    std::vector<TopoDS_Face> faces = facesWithSurface(shape);
+    std::erase_if(faces, [](const TopoDS_Face& face) {
+        return face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED;
+    });
+    return integrate<BRepGProp_Vinert>(shape, faces, precision);
+}
+
+bool isInsideOut(const TopoDS_Shape& solid)
+{
+    BRepClass3d_SolidClassifier farAway(solid);
+    farAway.PerformInfinitePoint(Precision::Confusion());
+    return farAway.State() == TopAbs_IN || (volumeWithin(solid, kSignPrecision).amount < 0.0 && volume(solid) < 0.0);
 }
 
 template <typename Measure>
@@ -99,6 +250,21 @@ bool everySolidIsClosed(const TopoDS_Shape& shape)
     return true;
 }
 
+std::optional<TopoDS_Shape> turnedOutward(const TopoDS_Shape& solid)
+{
+    if (!everySolidIsClosed(solid) || !isInsideOut(solid)) {
+        return solid;
+    }
+    BRep_Builder builder;
+    TopoDS_Shape turned = solid.EmptyCopied();
+    turned.Orientation(TopAbs_FORWARD);
+    turned.Location(TopLoc_Location());
+    for (TopoDS_Iterator it(solid); it.More(); it.Next()) {
+        builder.Add(turned, it.Value().Reversed());
+    }
+    return isInsideOut(turned) ? std::nullopt : std::optional(turned);
+}
+
 Bnd_Box boxAround(const TopoDS_Shape& shape, double reach)
 {
     Bnd_Box box;
@@ -140,27 +306,30 @@ double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b)
     });
 }
 
+Integrated volumeAndCenter(const TopoDS_Shape& shape)
+{
+    return volumeWithin(shape, kIntegralPrecision);
+}
+
+Integrated areaAndCenter(const TopoDS_Shape& shape)
+{
+    return integrate<BRepGProp_Sinert>(shape, facesWithSurface(shape), kIntegralPrecision);
+}
+
 double volume(const TopoDS_Shape& shape)
 {
-    GProp_GProps props;
-    BRepGProp::VolumeProperties(shape, props);
-    return props.Mass();
+    return volumeAndCenter(shape).amount;
 }
 
 double area(const TopoDS_Shape& shape)
 {
-    GProp_GProps props;
-    BRepGProp::SurfaceProperties(shape, props);
-    return props.Mass();
+    return areaAndCenter(shape).amount;
 }
 
 gp_Pnt areaCentroid(const TopoDS_Shape& shape)
 {
-    GProp_GProps props;
-    BRepGProp::SurfaceProperties(shape, props);
-    return props.CentreOfMass();
+    return areaAndCenter(shape).center;
 }
-
 double length(const TopoDS_Shape& shape)
 {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
