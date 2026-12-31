@@ -7,6 +7,7 @@
 #include "app/diagnostics/problem_report.h"
 #include "app/feature/feature_panel.h"
 #include "app/panels/parameters_dialog.h"
+#include "app/panels/project_panel.h"
 #include "app/session/autosave.h"
 #include "app/session/design_load.h"
 #include "app/session/design_loader.h"
@@ -1091,30 +1092,114 @@ TEST_F(FilesTest, NewDuringAnOpenKeepsTheUnsavedDesign)
 
 TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
 {
+    struct Refused {
+        const char* file;
+        const char* title;
+        const char* message;
+    };
+    constexpr std::array kRefused{
+        Refused{"broken.k137", "Open Failed", "The design file is damaged"},
+        Refused{"notes.txt", "Open Failed",
+                "notes.txt is neither a design nor a STEP file, Kalve 137 opens .k137, .step and .stp"},
+        Refused{"broken.step", "Import Failed", nullptr},
+    };
     block(*ui);
-    const std::filesystem::path broken = scratch() / "broken.k137";
-    std::ofstream(broken) << "not a design";
-    allowProblem("Open Failed");
-
-    QString title;
-    answerDialog([&title](QWidget& widget) {
-        auto* box = qobject_cast<QMessageBox*>(&widget);
-        ASSERT_NE(box, nullptr);
-        title = box->windowTitle();
-        EXPECT_FALSE(box->text().isEmpty());
-        box->close();
-    });
     const std::set<std::string> before = enabledActions(ui->window());
-    ui->window().openDesignAt(broken);
-    EXPECT_FALSE(ui->window().waitUntilOpened());
-    ui->settle();
+    for (const Refused& refused : kRefused) {
+        SCOPED_TRACE(refused.file);
+        const std::filesystem::path broken = scratch() / refused.file;
+        std::ofstream(broken) << "not a design";
+        allowProblem(refused.title);
 
-    EXPECT_EQ(pendingAnswers(), 0U);
-    EXPECT_EQ(title, QStringLiteral("Open Failed"));
-    EXPECT_EQ(enabledActions(ui->window()), before);
-    EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+        QString title;
+        QString message;
+        answerDialog([&](QWidget& widget) {
+            auto* box = qobject_cast<QMessageBox*>(&widget);
+            ASSERT_NE(box, nullptr);
+            title = box->windowTitle();
+            message = box->text();
+            box->close();
+        });
+        ui->window().openDesignAt(broken);
+        EXPECT_FALSE(ui->window().waitUntilOpened());
+        ui->settle();
+
+        EXPECT_EQ(pendingAnswers(), 0U);
+        EXPECT_EQ(title, QString(refused.title));
+        EXPECT_FALSE(message.isEmpty());
+        if (refused.message != nullptr) {
+            EXPECT_EQ(message, QString(refused.message));
+        }
+        EXPECT_EQ(enabledActions(ui->window()), before);
+        EXPECT_EQ(ui->document().features().size(), 2U) << ui->state().dump(2);
+        EXPECT_TRUE(ui->state()["dirty"]);
+        EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
+    }
+}
+
+TEST_F(FilesTest, EveryWayToOpenTakesAStepFileAsANewDesign)
+{
+    const std::filesystem::path step = scratch() / "pair.STEP";
+    geometry::writeStep({{"Box", geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), std::nullopt},
+                         {"Slab", geometry::makeBox(kBoxSide, kBoxSide, 1.0), std::nullopt}},
+                        step);
+    const std::vector<std::pair<const char*, std::function<void()>>> ways{
+        {"Open Design",
+         [this, &step] {
+             answerFile(step);
+             ui->trigger("Open Design...");
+         }},
+        {"command line",
+         [this, &step] {
+             ui->window().openDesignWhenShown(step);
+             drawFrame(*ui);
+         }},
+        {"file open event", [&step] { requestOpen(step); }},
+        {"project panel",
+         [this, &step] { emit ui->window().findChild<app::ProjectPanel*>()->openDesignRequested(step); }},
+    };
+    for (const auto& [name, open] : ways) {
+        SCOPED_TRACE(name);
+        ui->window().openDesignAt(sample());
+        ASSERT_TRUE(ui->window().waitUntilOpened());
+        open();
+        ASSERT_TRUE(QTest::qWaitFor([this] { return ui->session().path().empty(); }, kStartupOpenMs));
+        ui->settle();
+        EXPECT_EQ(ui->document().features().size(), 1U) << ui->state().dump(2);
+        EXPECT_EQ(ui->state()["bodies"].size(), 2U);
+        EXPECT_TRUE(ui->state()["dirty"]);
+        EXPECT_EQ(ui->window().statusBar()->currentMessage(), QStringLiteral("Imported pair.STEP"));
+        ui->trigger("Undo");
+        EXPECT_TRUE(ui->document().features().empty()) << "Undo ends at an empty design";
+    }
+}
+
+TEST_F(FilesTest, AFileGivenWhileAStepFileIsReadWaitsAndAsks)
+{
+    const std::filesystem::path step = scratch() / "box.step";
+    geometry::writeStep({{"Box", geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), std::nullopt}}, step);
+    bool given = false;
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, &watch, [&] {
+        if (ui->window().findChild<QDialog*>("importProgress") != nullptr) {
+            watch.stop();
+            given = true;
+            requestOpen(sample());
+        }
+    });
+    watch.start(0);
+    ui->window().openDesignAt(step);
+    EXPECT_TRUE(given);
+    ASSERT_EQ(ui->document().features().size(), 1U) << ui->state().dump(2);
+
+    bool asked = false;
+    answerDialog([&asked](QWidget& widget) {
+        asked = true;
+        choose(widget, QStringLiteral("Cancel"));
+    });
+    EXPECT_TRUE(QTest::qWaitFor([&asked] { return asked; }, kStartupOpenMs)) << "Import was replaced unasked";
+    EXPECT_EQ(ui->document().features().size(), 1U) << ui->state().dump(2);
     EXPECT_TRUE(ui->state()["dirty"]);
-    EXPECT_TRUE(ui->window().centralWidget()->isEnabled());
 }
 
 TEST_F(FilesTest, ARecoveryOlderThanTheSavedDesignSaysSo)

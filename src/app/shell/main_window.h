@@ -153,8 +153,10 @@ private:
     bool writeDesign(const std::filesystem::path& path);
     core::ShapeStore& shapesOf(const std::filesystem::path& design);
     void newDesign();
+    void showUntitled(core::Document document);
     void openDesign();
     void announceOpening(const std::filesystem::path& path);
+    void openStepAt(const std::filesystem::path& path);
     void openWhenFree(const std::filesystem::path& path);
     void openRequestedDesign();
     void openSample();
@@ -164,6 +166,7 @@ private:
     void setProject(std::optional<core::Project> project);
     void updateRecentProjects();
     void importStep();
+    std::optional<ImportedStep> readStep(const std::filesystem::path& path);
     void showSurfaceParts(int count, bool anySolid);
     void hideSurfaceParts();
     void showDevice();
@@ -249,6 +252,7 @@ private:
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
     bool m_opensWhenShown = false;
+    bool m_readingStep = false;
     std::vector<Recovery> m_waitingRecoveries;
     bool m_offeringRecoveries = true;
     std::optional<std::filesystem::path> m_toldVersionLost;

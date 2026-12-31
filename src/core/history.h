@@ -26,6 +26,8 @@ struct FileStamp {
     bool operator==(const FileStamp&) const = default;
 };
 
+bool isDesign(const std::filesystem::path& file);
+
 std::optional<FileStamp> stampOf(const std::filesystem::path& file);
 
 std::filesystem::path historyFolder(const std::filesystem::path& design);

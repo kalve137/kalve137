@@ -39,13 +39,13 @@ std::optional<int> versionNumber(const std::filesystem::path& file)
     return number;
 }
 
+} // namespace
+
 bool isDesign(const std::filesystem::path& file)
 {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
     return std::ranges::equal(log::utf8(file.extension()), std::string_view(kDesignExtension), {}, lower);
 }
-
-} // namespace
 
 std::optional<FileStamp> stampOf(const std::filesystem::path& file)
 {

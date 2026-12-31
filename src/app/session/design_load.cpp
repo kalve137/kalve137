@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstddef>
 #include <mutex>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
@@ -66,6 +67,10 @@ void LoadProgress::check() const
 
 std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, LoadProgress& progress)
 {
+    if (!core::isDesign(path)) {
+        throw std::runtime_error(log::utf8(path.filename()) +
+                                 " is neither a design nor a STEP file, Kalve 137 opens .k137, .step and .stp");
+    }
     auto design = std::make_unique<LoadedDesign>();
     design->path = path;
     design->onDisk = core::stampOf(path);
