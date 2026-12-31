@@ -110,8 +110,10 @@ QString rowText(const geometry::Measured& measured, geometry::MeasuredRow row)
         return MeasurePanel::tr("Center to center");
     case Row::ToCenter:
         return toCenterText(measured);
-    case Row::Play:
-        return MeasurePanel::tr("Play");
+    case Row::SmallestClearance:
+        return MeasurePanel::tr("Smallest clearance");
+    case Row::DiameterDifference:
+        return MeasurePanel::tr("Diameter difference");
     case Row::Wall:
         return MeasurePanel::tr("Wall");
     case Row::Step:

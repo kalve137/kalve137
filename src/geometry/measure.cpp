@@ -696,7 +696,7 @@ std::optional<Fit> holeAndPin(const Item& a, const Item& b, const StraightSpan& 
 {
     const bool holeFirst = *a.hollow;
     const bool material = sameBody && (holeFirst ? *b.radius > *a.radius : *a.radius > *b.radius);
-    const MeasuredRow row = material ? MeasuredRow::Wall : MeasuredRow::Play;
+    const MeasuredRow row = material ? MeasuredRow::Wall : MeasuredRow::SmallestClearance;
     if (holeFirst == material) {
         std::optional<Fit> fit = holeAndPin(b, a, {centers.to, centers.from}, sameBody);
         if (fit) {
@@ -757,9 +757,13 @@ void measureRounds(Measured& m, const Item& a, const Item& b, const std::optiona
     const StraightSpan centers{center, footOnLine(center, b.axis)};
     const bool onAxis = centers.from.Distance(centers.to) < kZeroLength;
     const std::optional<Fit> fit = fitOf(a, b, centers, sameBody);
-    const bool fitFirst = fit && (onAxis || fit->row == MeasuredRow::Play);
+    const bool pinInHole = fit && fit->row == MeasuredRow::SmallestClearance;
+    const bool fitFirst = fit && (onAxis || pinInHole);
     if (fitFirst) {
         add(m, fit->row, fit->value, fit->span);
+    }
+    if (pinInHole) {
+        add(m, MeasuredRow::DiameterDifference, 2.0 * (*a.hollow ? *a.radius - *b.radius : *b.radius - *a.radius));
     }
     const bool closestFirst = onAxis && !fit;
     if (closestFirst) {
@@ -1180,8 +1184,10 @@ std::string_view toString(MeasuredRow row)
         return "centers";
     case MeasuredRow::ToCenter:
         return "to_center";
-    case MeasuredRow::Play:
-        return "play";
+    case MeasuredRow::SmallestClearance:
+        return "smallest_clearance";
+    case MeasuredRow::DiameterDifference:
+        return "diameter_difference";
     case MeasuredRow::Wall:
         return "wall";
     case MeasuredRow::Step:
