@@ -12,6 +12,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -96,7 +97,7 @@ struct SketchTriangle {
 };
 
 struct ActiveSketch {
-    snapshot::SketchProfiles profiles;
+    std::shared_ptr<const snapshot::SketchProfiles> profiles;
     snapshot::Color profileColor;
     std::vector<SketchStroke> strokes;
     std::vector<SketchTriangle> arrows;
@@ -112,13 +113,13 @@ struct SketchPreview {
 };
 
 struct ActiveGeometry {
-    std::vector<OverlayVertex> profiles;
     std::vector<DatumLine> lines;
     std::vector<OverlayVertex> arrows;
 
     bool operator==(const ActiveGeometry&) const = default;
 };
 
+std::vector<OverlayVertex> placeActiveFill(const ActiveSketch& sketch, const snapshot::Point& origin);
 ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Point& origin);
 std::vector<DatumLine> placeStrokes(std::span<const SketchStroke> strokes, const snapshot::Point& origin);
 

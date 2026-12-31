@@ -419,11 +419,16 @@ SketchDraw Viewport::sketchDraw() const
 
 void Viewport::setActiveSketch(ActiveSketch sketch)
 {
-    if (sketch == m_activeSketch) {
+    const bool fillChanged =
+        sketch.profiles != m_activeSketch.profiles || sketch.profileColor != m_activeSketch.profileColor;
+    if (!fillChanged && sketch.strokes == m_activeSketch.strokes && sketch.arrows == m_activeSketch.arrows) {
         return;
     }
     m_activeSketch = std::move(sketch);
     m_activeBounds = strokeBounds(m_activeSketch.strokes);
+    if (fillChanged) {
+        refreshActiveFill();
+    }
     refreshActiveSketch();
 }
 
@@ -450,8 +455,9 @@ std::optional<camera::Box> Viewport::activeBounds() const
 
 ActiveSketchDraw Viewport::activeSketchDraw() const
 {
-    return {.revision = m_activeRevision,
-            .profiles = m_activeGeometry.profiles,
+    return {.fillRevision = m_activeFillRevision,
+            .profiles = m_activeFill,
+            .revision = m_activeRevision,
             .lines = m_activeGeometry.lines,
             .arrows = m_activeGeometry.arrows,
             .previewRevision = m_previewRevision,
@@ -465,6 +471,16 @@ void Viewport::refreshPreview()
         m_previewLines = std::move(lines);
         ++m_previewRevision;
     }
+}
+
+void Viewport::refreshActiveFill()
+{
+    std::vector<OverlayVertex> fill = placeActiveFill(m_activeSketch, m_scene.origin);
+    if (fill != m_activeFill) {
+        m_activeFill = std::move(fill);
+        ++m_activeFillRevision;
+    }
+    update();
 }
 
 void Viewport::refreshActiveSketch()
@@ -578,6 +594,7 @@ void Viewport::setScene(snapshot::Scene scene)
     m_scene = std::move(scene);
     refreshBounds();
     refreshSketches();
+    refreshActiveFill();
     refreshActiveSketch();
     refreshPreview();
     refreshAnnotations();

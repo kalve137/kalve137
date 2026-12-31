@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -158,7 +159,7 @@ private:
     };
 
     struct ViewItems {
-        snapshot::SketchProfiles profiles;
+        std::shared_ptr<const snapshot::SketchProfiles> profiles;
         std::vector<render::SketchStroke> halos;
         std::vector<render::SketchStroke> lines;
         std::vector<render::MarkerItem> markers;
@@ -177,6 +178,7 @@ private:
         sketch::SolveResult solve;
         std::set<sketch::Id> conflicted;
         std::optional<snapshot::Sketch> snapshot;
+        std::shared_ptr<const snapshot::SketchProfiles> fill;
         gp_Ax3 plane;
         bool profiles = false;
     };
@@ -302,7 +304,7 @@ private:
     void drawViewSketch(const sketch::Sketch& sketch, const std::set<sketch::Id>& conflicted);
     void drawViewConstraints(const sketch::Sketch& sketch, const sketch::SolveResult& solve);
     DrawCache& drawCache(const sketch::Sketch& shown);
-    const snapshot::Sketch& cachedSnapshot(const sketch::Sketch& shown);
+    const DrawCache& snapshotCache(const sketch::Sketch& shown);
     const DrawCache* shownCache(const sketch::Sketch& shown) const;
     void redrawHover();
     void relayoutView();

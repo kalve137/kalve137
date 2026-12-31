@@ -23,6 +23,7 @@
 #include <QString>
 
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -74,6 +75,7 @@ SketchEditor::DrawCache& SketchEditor::drawCache(const sketch::Sketch& shown)
                                          .solve = std::move(solve),
                                          .conflicted = std::move(conflicted),
                                          .snapshot = std::nullopt,
+                                         .fill = nullptr,
                                          .plane = {},
                                          .profiles = false});
 }
@@ -110,7 +112,7 @@ void SketchEditor::relayoutView()
     publish();
 }
 
-const snapshot::Sketch& SketchEditor::cachedSnapshot(const sketch::Sketch& shown)
+const SketchEditor::DrawCache& SketchEditor::snapshotCache(const sketch::Sketch& shown)
 {
     DrawCache& cache = drawCache(shown);
     const gp_Ax3 ax = plane();
@@ -118,18 +120,20 @@ const snapshot::Sketch& SketchEditor::cachedSnapshot(const sketch::Sketch& shown
         const std::vector<TopoDS_Face> faces =
             m_display.profiles ? sketch::findProfiles(shown, ax) : std::vector<TopoDS_Face>{};
         cache.snapshot = sketch::snapshotOf(shown, ax, faces, static_cast<int>(m_sketchId));
+        cache.fill = std::make_shared<const snapshot::SketchProfiles>(std::move(cache.snapshot->profiles));
         cache.plane = ax;
         cache.profiles = m_display.profiles;
     }
-    return *cache.snapshot;
+    return cache;
 }
 
 void SketchEditor::drawViewSketch(const sketch::Sketch& shown, const std::set<Id>& conflicted)
 {
     const theme::Palette& colors = theme::palette();
-    const snapshot::Sketch& snapshot = cachedSnapshot(shown);
+    const DrawCache& cache = snapshotCache(shown);
+    const snapshot::Sketch& snapshot = *cache.snapshot;
     m_viewItems = {};
-    m_viewItems.profiles = snapshot.profiles;
+    m_viewItems.profiles = cache.fill;
     const snapshot::Color halo = colorOf(colors.viewport.halo);
     const std::set<Id> lost = lostProjections();
     for (const snapshot::SketchCurve& curve : snapshot.curves) {

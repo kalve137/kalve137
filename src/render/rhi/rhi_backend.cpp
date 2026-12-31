@@ -623,6 +623,29 @@ bool RhiBackend::refreshSketches(const SketchDraw& sketches, QRhiResourceUpdateB
     return uploaded;
 }
 
+bool RhiBackend::refreshActiveLines(std::span<const DatumLine> lines, QRhiResourceUpdateBatch* updates)
+{
+    std::vector<DatumLine>& held = m_active.heldLines;
+    if (held.size() != lines.size()) {
+        held.clear();
+        if (!uploadInto(lines.data(), lines.size_bytes(), lines.size(), m_active.lines, updates)) {
+            return false;
+        }
+        held.assign(lines.begin(), lines.end());
+        return true;
+    }
+    for (std::size_t first = 0; first < lines.size(); first += kActiveLineBlock) {
+        const std::span<const DatumLine> block = lines.subspan(first, std::min(kActiveLineBlock, lines.size() - first));
+        const std::span<DatumLine> known = std::span(held).subspan(first, block.size());
+        if (!std::ranges::equal(block, known)) {
+            updates->uploadStaticBuffer(m_active.lines.buffer.get(), static_cast<quint32>(first * sizeof(DatumLine)),
+                                        static_cast<quint32>(block.size_bytes()), block.data());
+            std::ranges::copy(block, known.begin());
+        }
+    }
+    return true;
+}
+
 bool RhiBackend::refreshActiveSketch(const ActiveSketchDraw& sketch, QRhiResourceUpdateBatch* updates)
 {
     if (sketch.previewRevision != m_active.previewRevision) {
@@ -633,14 +656,20 @@ bool RhiBackend::refreshActiveSketch(const ActiveSketchDraw& sketch, QRhiResourc
         }
         m_active.previewRevision = sketch.previewRevision;
     }
+    if (sketch.fillRevision != m_active.fillRevision) {
+        m_active.fillRevision = 0;
+        if (!uploadInto(sketch.profiles.data(), sketch.profiles.size_bytes(), sketch.profiles.size(), m_active.profiles,
+                        updates)) {
+            return false;
+        }
+        m_active.fillRevision = sketch.fillRevision;
+    }
     if (sketch.revision == m_active.revision) {
         return true;
     }
     m_active.revision = 0;
     const bool uploaded =
-        uploadInto(sketch.profiles.data(), sketch.profiles.size_bytes(), sketch.profiles.size(), m_active.profiles,
-                   updates) &&
-        uploadInto(sketch.lines.data(), sketch.lines.size_bytes(), sketch.lines.size(), m_active.lines, updates) &&
+        refreshActiveLines(sketch.lines, updates) &&
         uploadInto(sketch.arrows.data(), sketch.arrows.size_bytes(), sketch.arrows.size(), m_active.arrows, updates);
     if (uploaded) {
         m_active.revision = sketch.revision;

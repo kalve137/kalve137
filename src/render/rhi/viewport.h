@@ -215,6 +215,7 @@ private:
     void refreshSketches();
     void refreshAnnotations();
     void refreshHandles();
+    void refreshActiveFill();
     void refreshActiveSketch();
     void refreshViewCube();
     CubeView shownViewCube() const;
@@ -247,6 +248,8 @@ private:
     std::uint64_t m_sketchRevision = 0;
     ActiveSketch m_activeSketch;
     std::optional<camera::Box> m_activeBounds;
+    std::vector<OverlayVertex> m_activeFill;
+    std::uint64_t m_activeFillRevision = 0;
     ActiveGeometry m_activeGeometry;
     std::uint64_t m_activeRevision = 0;
     SketchPreview m_sketchPreview;

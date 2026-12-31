@@ -287,8 +287,9 @@ struct SketchDraw {
 };
 
 struct ActiveSketchDraw {
-    std::uint64_t revision = 0;
+    std::uint64_t fillRevision = 0;
     std::span<const OverlayVertex> profiles;
+    std::uint64_t revision = 0;
     std::span<const DatumLine> lines;
     std::span<const OverlayVertex> arrows;
     std::uint64_t previewRevision = 0;
