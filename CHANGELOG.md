@@ -146,6 +146,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Import turns solid that file stores inside out. Solid with no clear inside comes in as surfaces with notice instead of showing wrong volume
 - Notice after import reports when file brought in no solid
 - Face that Press Pull moves below grid keeps its color instead of fading under grid
+- Hovered face shows beside preview in light theme
 
 ## [0.1.0] - 2026-11-11
 

@@ -26,7 +26,11 @@ bool RhiBackend::createHandlePipelines(QRhiRenderPassDescriptor* pass, int sampl
                     pass, samples, m_handles.outlineBindings.get());
     m_handleArrows = pipelineFor({"handle.vert", "handle.frag", Input::Handles, Depth::Off, 0, 0.0F, Blend::Alpha},
                                  pass, samples, m_handles.arrowBindings.get());
-    return m_handleGuides != nullptr && m_handleOutlines != nullptr && m_handleArrows != nullptr;
+    m_handleArrowsOverHover =
+        pipelineFor({"handle.vert", "handle.frag", Input::Handles, Depth::Off, 0, 0.0F, Blend::Over}, pass, samples,
+                    m_handles.arrowBindings.get());
+    return m_handleGuides != nullptr && m_handleOutlines != nullptr && m_handleArrows != nullptr &&
+           m_handleArrowsOverHover != nullptr;
 }
 
 bool RhiBackend::refreshHandles(const HandleDraw& handles, QRhiResourceUpdateBatch* updates)
@@ -50,7 +54,8 @@ bool RhiBackend::refreshHandles(const HandleDraw& handles, QRhiResourceUpdateBat
 void RhiBackend::drawHandles(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const
 {
     drawLines(buffer, m_handleGuides.get(), m_handles.guideBindings.get(), m_handles.guides, viewport);
-    drawLines(buffer, m_handleArrows.get(), m_handles.arrowBindings.get(), m_handles.arrows, viewport);
+    drawLines(buffer, (m_hoverMasked ? m_handleArrowsOverHover : m_handleArrows).get(), m_handles.arrowBindings.get(),
+              m_handles.arrows, viewport);
 }
 
 void RhiBackend::drawOutlines(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const

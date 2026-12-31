@@ -215,6 +215,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayFill.reset();
     m_overlayLines.reset();
     m_overlayHoverFill.reset();
+    m_overlayHoverMask.reset();
     m_gridlessMark.reset();
     m_gridWash.reset();
     m_gridLines.reset();
@@ -232,6 +233,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_activeLines.reset();
     m_annotationQuads.reset();
     m_handleArrows.reset();
+    m_handleArrowsOverHover.reset();
     m_handleGuides.reset();
     m_handleOutlines.reset();
     m_viewCubeFills.reset();
@@ -264,6 +266,8 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayLines = make({"dash.vert", "layer.frag", Input::Lines, Depth::LessOrEqual, 0, 0.0F, Blend::Opaque});
     m_overlayHoverFill = make({"layer.vert", "hover.frag", Input::Positions, Depth::LessOrEqual, -kFaceBiasUnits,
                                -kFaceBiasSlope, Blend::Constant});
+    m_overlayHoverMask = make({"layer.vert", "hover_mask.frag", Input::Positions, Depth::LessOrEqual, -kFaceBiasUnits,
+                               -kFaceBiasSlope, Blend::Mask});
     m_gridlessMark = make({.vertex = "layer.vert",
                            .fragment = "layer.frag",
                            .input = Input::Positions,
@@ -306,10 +310,10 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
            m_activeLines != nullptr && m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr &&
            m_halo != nullptr && m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
            m_hiddenFaces.at(1) != nullptr && m_hiddenEdges != nullptr && m_overlayFill != nullptr &&
-           m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_gridlessMark != nullptr &&
-           m_gridWash != nullptr && m_gridLines != nullptr && m_datumFill != nullptr && m_datumLines != nullptr &&
-           m_originFill != nullptr && m_originLines != nullptr && m_depthReset != nullptr && m_markerDepth != nullptr &&
-           m_markerTop != nullptr;
+           m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_overlayHoverMask != nullptr &&
+           m_gridlessMark != nullptr && m_gridWash != nullptr && m_gridLines != nullptr && m_datumFill != nullptr &&
+           m_datumLines != nullptr && m_originFill != nullptr && m_originLines != nullptr && m_depthReset != nullptr &&
+           m_markerDepth != nullptr && m_markerTop != nullptr;
 }
 
 bool RhiBackend::refreshMesh(const Chunk& chunk, Gpu& gpu, QRhiResourceUpdateBatch* updates)
@@ -710,6 +714,7 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     const std::optional<PixelRect> bounds = m_post != nullptr ? haloBounds(list) : std::nullopt;
     m_postNeeded = bounds.has_value();
     m_postRect = bounds.value_or(PixelRect{});
+    m_hoverMasked = m_postNeeded && masksHover(list);
     for (auto& [id, gpu] : m_chunks) {
         gpu.used = false;
     }
@@ -789,8 +794,8 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
     drawGrid(buffer, viewport);
     drawTriangles(buffer, m_overlayFill.get(), m_overlayFillBindings.get(), m_highlight.overlayFaces, viewport,
                   kSelectedMix);
-    drawTriangles(buffer, m_overlayHoverFill.get(), m_overlayHoverBindings.get(), m_highlight.overlayHoverFaces,
-                  viewport, kHoverStep);
+    drawTriangles(buffer, (m_hoverMasked ? m_overlayHoverMask : m_overlayHoverFill).get(), m_overlayHoverBindings.get(),
+                  m_highlight.overlayHoverFaces, viewport, kHoverStep);
     drawLines(buffer, m_overlayLines.get(), m_overlayLineBindings.get(), m_highlight.overlayEdges, viewport);
     drawOutlines(buffer, viewport);
     drawFill(buffer, m_sketchProfiles.get(), m_sketches.profileBindings.get(), m_sketches.profiles, viewport);
