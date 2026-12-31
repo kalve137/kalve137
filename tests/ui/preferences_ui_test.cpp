@@ -4,8 +4,11 @@
 #include "scenario.h"
 #include "ui_test.h"
 
+#include "app/feature/value_edit.h"
 #include "app/session/preferences.h"
+#include "app/session/preferences_dialog.h"
 #include "app/theme/theme.h"
+#include "app/view/grid_settings.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
@@ -14,9 +17,11 @@
 #include <QPalette>
 #include <QPoint>
 #include <QPointF>
+#include <QPushButton>
 #include <QRect>
 #include <QRectF>
 #include <QSettings>
+#include <QTest>
 #include <QWidget>
 
 #include <gp_Pnt.hxx>
@@ -25,6 +30,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <string>
 
@@ -45,19 +51,53 @@ TEST_F(PreferencesTest, EveryMouseSchemeSurvivesASaveAndLoad)
           NavigationPreset::MiddleOrbitsShiftPans, NavigationPreset::RightOrbitsCtrlPans}) {
         app::Preferences preferences;
         preferences.navigation.preset = preset;
-        preferences.save();
+        preferences.save(app::Preferences::load());
         EXPECT_EQ(app::Preferences::load().navigation.preset, preset);
     }
 }
 
-QWidget* openMarkingMenu()
+TEST_F(PreferencesTest, TwoInstancesKeepEachOthersChanges)
 {
-    for (QWidget* widget : QApplication::topLevelWidgets()) {
-        if (widget->isVisible() && widget->inherits("kalve137::app::MarkingMenu")) {
-            return widget;
-        }
+    const app::Preferences stored = app::Preferences::load();
+    app::Preferences first = stored;
+    app::Preferences second = stored;
+    first.navigation.constrainedOrbit = !stored.navigation.constrainedOrbit;
+    first.save(stored);
+    second.showGrid = !stored.showGrid;
+    second.save(stored);
+
+    const app::Preferences merged = app::Preferences::load();
+    EXPECT_EQ(merged.navigation.constrainedOrbit, first.navigation.constrainedOrbit)
+        << "a save keeps a key another instance changed";
+    EXPECT_EQ(merged.showGrid, second.showGrid);
+}
+
+TEST_F(PreferencesTest, OkRefusesAGridSpacingOutOfRange)
+{
+    app::Preferences preferences;
+    preferences.gridAdaptive = false;
+    app::GridSettingsDialog grid(preferences);
+    app::PreferencesDialog all(preferences);
+    for (QDialog* dialog : std::initializer_list<QDialog*>{&grid, &all}) {
+        dialog->setAttribute(Qt::WA_DontShowOnScreen);
+        dialog->show();
+        auto* box = dialog->findChild<app::ValueEdit*>();
+        auto* ok = dialog->findChild<QPushButton*>("primaryButton");
+        ASSERT_NE(box, nullptr);
+        ASSERT_NE(ok, nullptr);
+        box->setFocus();
+        box->selectAll();
+        QTest::keyClicks(box, "0");
+        ok->click();
+        EXPECT_TRUE(dialog->isVisible());
+        EXPECT_EQ(box->text(), "0");
+        box->selectAll();
+        QTest::keyClicks(box, "7");
+        ok->click();
+        EXPECT_FALSE(dialog->isVisible());
     }
-    return nullptr;
+    EXPECT_EQ(grid.preferences().gridSpacing, 7.0);
+    EXPECT_EQ(all.preferences().gridSpacing, 7.0);
 }
 
 std::array<QPointF, 3> viewMarks(const UiDriver& ui)
@@ -77,10 +117,10 @@ protected:
         PreferencesTest::SetUp();
         app::Preferences preferences = app::Preferences::load();
         preferences.navigation.preset = NavigationPreset::RightOrbitsCtrlPans;
-        preferences.save();
+        preferences.save(app::Preferences::load());
         ui = std::make_unique<UiDriver>();
         ui->settle();
-        m_center = ui->centerOf(&ui->view());
+        m_center = ui->centerOf(ui->canvas());
     }
 
     QPointF m_center;
@@ -98,7 +138,7 @@ TEST_F(RightOrbitTest, MiddleClickOpensTheMarkingMenu)
 TEST_F(RightOrbitTest, RightDragOrbitsWithoutAMenu)
 {
     const std::array<QPointF, 3> before = viewMarks(*ui);
-    ui->drag(m_center, m_center + QPointF(80, 30), Qt::RightButton);
+    ui->drag(m_center, m_center + QPointF(240, 30), Qt::RightButton);
     EXPECT_EQ(openMarkingMenu(), nullptr);
     const std::array<QPointF, 3> after = viewMarks(*ui);
     const QPointF axisBefore = before[1] - before[0];
@@ -170,21 +210,17 @@ TEST_F(PreferencesTest, LightThemeShowsABodyASketchAndADialog)
 {
     app::Preferences preferences = app::Preferences::load();
     preferences.colorScheme = app::theme::Scheme::Light;
-    preferences.save();
+    preferences.save(app::Preferences::load());
     ui = std::make_unique<UiDriver>();
     ui->trigger("Open Sample");
     const std::filesystem::path folder = ui->save("light body").parent_path();
-    const bool oldView = ui->viewport() == nullptr;
     const auto saveCube = [&](const QRectF& cube, const std::string& name) {
         const QRect area = cube.toAlignedRect().adjusted(-kCubeMargin, -kCubeMargin, kCubeMargin, kCubeMargin);
-        const QPoint corner = ui->view().mapTo(ui->view().window(), area.topLeft());
+        const QPoint corner = ui->canvas()->mapTo(ui->canvas()->window(), area.topLeft());
         ui->shot().copy(QRect(corner, area.size())).save(QString::fromStdU16String((folder / name).u16string()));
     };
     const auto saveCubeHovers = [&](const std::string& theme) {
-        if (!oldView) {
-            return;
-        }
-        const QRectF cube = ui->view().viewCubeRect();
+        const QRectF cube = ui->viewCubeRect();
         saveCube(cube, theme + " view cube.png");
         const auto hover = [&](const QPointF& offset, const std::string& part) {
             ui->move(cube.center() + QPointF(offset.x() * cube.width(), offset.y() * cube.height()));

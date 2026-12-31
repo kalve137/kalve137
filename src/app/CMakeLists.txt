@@ -4,6 +4,12 @@
 add_library(kalve137_app STATIC
     diagnostics/diagnostics.cpp
     diagnostics/diagnostics.h
+    diagnostics/finding.cpp
+    diagnostics/finding.h
+    diagnostics/finding_box.cpp
+    diagnostics/finding_box.h
+    diagnostics/finding_capture.cpp
+    diagnostics/finding_capture.h
     diagnostics/problem_report.cpp
     diagnostics/problem_report.h
     diagnostics/report_dialog.cpp
@@ -39,6 +45,10 @@ add_library(kalve137_app STATIC
     panels/timeline_widget.h
     session/autosave.cpp
     session/autosave.h
+    session/design_load.cpp
+    session/design_load.h
+    session/design_loader.cpp
+    session/design_loader.h
     session/design_session.cpp
     session/design_session.h
     session/paths.h
@@ -80,6 +90,8 @@ add_library(kalve137_app STATIC
     shell/toolbar_fit.h
     shell/version_dialog.cpp
     shell/version_dialog.h
+    shell/view_cube_style.cpp
+    shell/view_cube_style.h
     sketch/badge_placement.cpp
     sketch/badge_placement.h
     sketch/constraint_badge.cpp
@@ -204,6 +216,8 @@ if(APPLE)
         MACOSX_BUNDLE ON
         MACOSX_BUNDLE_BUNDLE_NAME "Kalve 137"
         MACOSX_BUNDLE_GUI_IDENTIFIER "137.kalve.kalve137"
+        MACOSX_BUNDLE_ICON_FILE kalve137.icns
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/assets/macos/Info.plist.in"
     )
 endif()
 
@@ -212,6 +226,9 @@ set(branding_dir "${asset_dir}/branding")
 if(WIN32)
     target_sources(kalve137 PRIVATE kalve137.rc)
     set_source_files_properties(kalve137.rc PROPERTIES OBJECT_DEPENDS "${branding_dir}/kalve137.ico")
+elseif(APPLE)
+    target_sources(kalve137 PRIVATE "${branding_dir}/kalve137.icns")
+    set_source_files_properties("${branding_dir}/kalve137.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
 set(branding_files
@@ -319,4 +336,15 @@ kalve137_install_app(kalve137 FONT_DIRS ${font_dir})
 kalve137_install_notices(kalve137)
 kalve137_resource_destination(kalve137 resource_dir)
 install(FILES "${asset_dir}/samples/dodecahedron.k137" DESTINATION ${resource_dir}/samples)
-kalve137_archive_symbols(kalve137 "${PROJECT_VERSION}" "${kalve137_git_hash}")
+if(UNIX AND NOT APPLE)
+    set(icon_root ${CMAKE_INSTALL_DATADIR}/icons/hicolor)
+    install(FILES "${asset_dir}/linux/kalve137.desktop" DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES "${asset_dir}/linux/kalve137.xml" DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages)
+    install(FILES "${branding_dir}/kalve137.svg" DESTINATION ${icon_root}/scalable/apps)
+    foreach(size IN ITEMS 16 24 32 48 64 128 256 512)
+        install(FILES "${branding_dir}/kalve137-${size}.png"
+            DESTINATION ${icon_root}/${size}x${size}/apps RENAME kalve137.png
+        )
+    endforeach()
+endif()
+kalve137_archive_symbols(kalve137 "${kalve137_version}")

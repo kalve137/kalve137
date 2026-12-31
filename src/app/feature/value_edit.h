@@ -17,6 +17,16 @@ namespace kalve137::app {
 QString formatValue(double value, core::Quantity quantity, int decimals);
 std::optional<double> parseValue(const QString& text, core::Quantity quantity);
 
+core::ExpressionError outOfRange(double value, core::Quantity quantity, const QString& hint);
+
+struct ValueRange {
+    double minimum = -1e9;
+    double maximum = 1e9;
+    double smallest = 0.0;
+
+    bool operator==(const ValueRange&) const = default;
+};
+
 class ValueEdit : public QLineEdit {
     Q_OBJECT
 
@@ -26,8 +36,11 @@ public:
     double value() const { return m_value; }
     core::Quantity quantity() const { return m_quantity; }
     void setValue(double value);
+    void replaceValue(double value);
     void chooseValue(double value);
-    void setRange(double minimum, double maximum);
+    const ValueRange& range() const { return m_range; }
+    void setRange(const ValueRange& range);
+    void setMinusTurnsAround() { m_minusTurnsAround = true; }
     void setDecimals(int decimals);
     void setStep(double step) { m_step = step; }
     void setQuantity(core::Quantity quantity)
@@ -38,10 +51,13 @@ public:
     void acceptNames(ParameterSource source);
     const QString& expression() const { return m_expression; }
     void setExpression(const QString& canonical);
+    bool commit();
 
 signals:
     void valueChanged(double value);
+    void turnedAround();
     void expressionChanged(const QString& canonical);
+    void textCommitted(double value);
     void accepted();
 
 protected:
@@ -52,7 +68,11 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    bool commit();
+    TypedValue entered() const;
+    bool turnsAround(const TypedValue& typed) const;
+    double valueOf(const TypedValue& typed) const;
+    bool allows(double value) const;
+    void preview(double value, bool turned);
     void showValue();
     void showText();
     void showMark();
@@ -64,8 +84,9 @@ private:
     core::Quantity m_quantity;
     double m_value = 0.0;
     double m_committed = 0.0;
-    double m_minimum = -1e9;
-    double m_maximum = 1e9;
+    ValueRange m_range;
+    bool m_minusTurnsAround = false;
+    bool m_turned = false;
     double m_step = 1.0;
     int m_decimals = 3;
     ParameterSource m_source;
@@ -74,5 +95,7 @@ private:
     FieldError* m_error = nullptr;
     QLabel* m_mark = nullptr;
 };
+
+bool commitFocusedValue(const QWidget& window);
 
 } // namespace kalve137::app

@@ -40,7 +40,7 @@ struct Preferences {
     QString logLevels;
 
     static Preferences load();
-    void save() const;
+    void save(const Preferences& before) const;
 };
 
 QString displayName(viewer::NavigationPreset preset);

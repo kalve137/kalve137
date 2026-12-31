@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/document.h"
+#include "core/history.h"
 #include "core/shape_store.h"
 
 #include <QDateTime>
@@ -15,6 +16,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class QTimer;
 
@@ -25,10 +27,21 @@ class DesignSession;
 struct Recovery {
     core::Document document;
     std::filesystem::path source;
+    std::optional<core::FileStamp> onDisk;
     QString name;
     QDateTime savedAt;
-    std::shared_ptr<QLockFile> lock;
+    std::unique_ptr<QLockFile> lock;
     std::filesystem::path file;
+};
+
+struct UnreadableRecovery {
+    QString name;
+    std::filesystem::path file;
+};
+
+struct FoundRecoveries {
+    std::vector<Recovery> newestFirst;
+    std::vector<UnreadableRecovery> unreadable;
 };
 
 class Autosave : public QObject {
@@ -39,20 +52,29 @@ public:
     ~Autosave() override;
 
     void discard();
+    void writeNow();
+    void waitForWrite();
+    void takeOver(Recovery& recovery);
+    std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
-    static std::optional<Recovery> findRecovery();
+    static FoundRecoveries findRecoveries();
     static void remove(const Recovery& recovery);
 
+signals:
+    void failed();
+
 private:
+    void claimFile();
     void write();
-    void waitForWrite();
+    void onWritten(bool complete);
 
     DesignSession& m_session;
     QTimer* m_timer = nullptr;
     std::filesystem::path m_file;
     std::unique_ptr<QLockFile> m_lock;
     core::ShapeStore m_shapes;
-    std::future<void> m_writing;
+    std::shared_future<void> m_writing;
+    bool m_failing = false;
 };
 
 } // namespace kalve137::app

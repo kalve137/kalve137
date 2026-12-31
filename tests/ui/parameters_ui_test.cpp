@@ -6,6 +6,7 @@
 #include "app/session/design_session.h"
 #include "app/shell/command_search.h"
 #include "app/shell/main_window.h"
+#include "app/sketch/sketch_editor.h"
 #include "core/document.h"
 #include "core/feature.h"
 #include "core/parameter_table.h"
@@ -29,6 +30,7 @@
 #include <gp_Pnt.hxx>
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -369,6 +371,79 @@ TEST_F(ValueNamesTest, AnEqualPlainNumberClearsTheExpressionOfAField)
     EXPECT_NEAR(extrudeData().distance, 20.0, kTolerance) << "Typed number stays after a parameter edit";
 }
 
+TEST_F(ValueNamesTest, PlainEnterKeepsTheFormulaAndItsNumber)
+{
+    setW("100 mm");
+    driveExtrude("w / 3");
+    ASSERT_NE(distanceField(), nullptr);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->key(Qt::Key_Return);
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, 100.0 / 3.0);
+    ASSERT_TRUE(ui->session().document().find(kExtrude)->expressions.contains("distance"));
+    EXPECT_EQ(ui->session().document().find(kExtrude)->expressions.at("distance"), "w / 3");
+
+    setW("60 mm");
+    EXPECT_NEAR(extrudeData().distance, 20.0, kTolerance);
+}
+
+TEST_F(ValueNamesTest, PlainEnterKeepsEveryDigit)
+{
+    constexpr double kDistance = 100.0 / 3.0;
+    constexpr double kTaper = 10.0 / 7.0;
+    ui->session().edit(QStringLiteral("Digits"), [](core::Document& document) {
+        auto& data = std::get<core::ExtrudeFeature>(document.find(kExtrude)->data);
+        data.distance = kDistance;
+        data.taperDegrees = kTaper;
+    });
+    ui->settle();
+    for (const char* field : {"Distance", "Taper"}) {
+        ASSERT_NE(distanceField(), nullptr);
+        ui->click(ui->field(field));
+        ui->key(Qt::Key_Return);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        EXPECT_EQ(extrudeData().distance, kDistance) << field;
+        EXPECT_EQ(extrudeData().taperDegrees, kTaper) << field;
+    }
+    ASSERT_NE(distanceField(), nullptr);
+    ui->click(ui->field("Distance"));
+    ui->key(Qt::Key_Up);
+    ui->key(Qt::Key_Return);
+    EXPECT_NEAR(extrudeData().distance, kDistance + 1.0, 1e-9) << "Step starts from the exact number";
+}
+
+TEST_F(ValueNamesTest, RetypingTheNumberAtTheArrowClearsTheFormula)
+{
+    setW("5 mm");
+    driveExtrude("w");
+    ASSERT_NE(distanceField(), nullptr);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "canvasInput");
+    ui->enterValue(QStringLiteral("5"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_TRUE(ui->session().document().find(kExtrude)->expressions.empty());
+    EXPECT_EQ(extrudeData().distance, 5.0);
+}
+
+TEST_F(ValueNamesTest, PlainEnterKeepsTheDimension)
+{
+    const sketch::Id id = dimensionOnTheBottom();
+    ASSERT_NE(id, 0);
+    editDimension(*ui, id, QStringLiteral("100/3"));
+    ASSERT_NE(constraint(id), nullptr);
+    ASSERT_EQ(constraint(id)->value, 100.0 / 3.0);
+    ui->session().markSaved(scratch() / "same.k137");
+    const std::optional<QPointF> label = dimensionLabel(*ui, id);
+    ASSERT_TRUE(label.has_value());
+    ui->doubleClick(*label);
+    ASSERT_NE(ui->focused(), nullptr);
+    ASSERT_EQ(ui->focused()->objectName(), "dimensionEditor");
+    ui->key(Qt::Key_Return);
+    EXPECT_EQ(constraint(id)->value, 100.0 / 3.0);
+    EXPECT_FALSE(ui->session().isDirty()) << "Same value is no edit";
+}
+
 TEST_F(ValueNamesTest, PatternCountTakesAName)
 {
     seed({{"n", "4"}});
@@ -466,6 +541,82 @@ TEST_F(ValueNamesTest, DimensionEditorTakesANameAndAPlainNumberClearsIt)
     EXPECT_NEAR(constraint(id)->value, 50.0, kTolerance) << "Typed number stays after a parameter edit";
 }
 
+TEST_F(ValueNamesTest, AnOpenedSketchShowsTheShapeItsParametersGive)
+{
+    const sketch::Id id = dimensionOnTheBottom();
+    ASSERT_NE(id, 0);
+    editDimension(*ui, id, QStringLiteral("w*4"));
+    const auto* editor = ui->window().findChild<app::SketchEditor*>();
+    ASSERT_NE(editor, nullptr);
+    const auto expectWidth = [&](double width, const char* when) {
+        const sketch::Sketch& shown = editor->shownSketch();
+        const sketch::Curve& bottom = shown.curves().begin()->second;
+        const sketch::Vec2 span = shown.point(bottom.points[1])->pos - shown.point(bottom.points[0])->pos;
+        EXPECT_NEAR(std::hypot(span.x, span.y), width, kTolerance) << when;
+        EXPECT_NEAR(shown.constraint(id)->value, width, kTolerance) << when;
+    };
+    expectWidth(40.0, "typed");
+    setW("20 mm");
+    expectWidth(80.0, "edited while the sketch is open");
+    ui->trigger("Undo");
+    expectWidth(40.0, "undone while the sketch is open");
+    ui->trigger("Finish Sketch");
+    setW("20 mm");
+
+    ui->session().markSaved(scratch() / "sketch.k137");
+    const QString undo = ui->session().undoLabel();
+    ui->doubleClick(ui->timelineChip(kSketch));
+    ASSERT_EQ(ui->state()["sketch"], kSketch) << ui->state().dump(2);
+    expectWidth(80.0, "opened after the edit");
+    ui->trigger("Finish Sketch");
+    EXPECT_FALSE(ui->session().isDirty()) << "Opening a sketch changes nothing";
+    EXPECT_EQ(ui->session().undoLabel(), undo);
+}
+
+TEST_F(ValueNamesTest, ABrokenSketchIsRepairedOneStepAtATime)
+{
+    sketch::Id across = 0;
+    sketch::Id slanted = 0;
+    sketch::Id spare = 0;
+    ui->session().edit(QStringLiteral("Dimensions"), [&](core::Document& document) {
+        document.remove(kExtrude);
+        sketch::Sketch& s = std::get<core::SketchFeature>(document.find(kSketch)->data).sketch;
+        const std::vector<sketch::Id> bottom = s.curves().begin()->second.points;
+        const sketch::Id top = s.addPoint(s.point(bottom[0])->pos + sketch::Vec2{20.0, 30.0});
+        s.addLine(bottom[0], top, true);
+        s.addLine(top, bottom[1], true);
+        across = s.addConstraint(sketch::ConstraintKind::Distance, {bottom[0], bottom[1]}, kBlockWidth);
+        slanted = s.addConstraint(sketch::ConstraintKind::Distance, {bottom[0], top}, std::hypot(20.0, 30.0));
+        spare = s.addConstraint(sketch::ConstraintKind::Distance, {top, bottom[1]}, std::hypot(20.0, 30.0));
+        EXPECT_FALSE(core::setFieldExpression(document, {kSketch, {}, across}, "w * 4"));
+    });
+    ui->doubleClick(ui->timelineChip(kSketch));
+    ASSERT_EQ(ui->state()["sketch"], kSketch) << ui->state().dump(2);
+    setW("50 mm");
+    EXPECT_EQ(ui->state()["features"][0]["message"],
+              "The sketch can't be solved, so it has the size from its last edit");
+
+    editDimension(*ui, spare, QStringLiteral("40"));
+    EXPECT_NEAR(constraint(spare)->value, 40.0, kTolerance) << "A step that doesn't repair all of it goes in";
+    EXPECT_EQ(ui->state()["features"][0]["health"], "warning");
+    ui->save("still broken");
+
+    ui->trigger("Line");
+    ui->click(gp_Pnt(-60, -30, 0));
+    ui->click(gp_Pnt(-60, -50, 0));
+    ui->key(Qt::Key_Escape);
+    ui->key(Qt::Key_Escape);
+    EXPECT_EQ(lastSketch(*ui)->curves().size(), 6U) << "New geometry waits for the repair";
+
+    const std::optional<QPointF> label = dimensionLabel(*ui, slanted);
+    ASSERT_TRUE(label.has_value());
+    ui->trigger("Select");
+    ui->click(*label);
+    ui->trigger("Delete");
+    EXPECT_EQ(constraint(slanted), nullptr);
+    EXPECT_EQ(ui->state()["features"][0]["health"], "ok") << ui->state().dump(2);
+}
+
 TEST_F(ValueNamesTest, TheCompleterOffersNamesAndInsertsTheChoice)
 {
     seed({{"wall", "2 mm"}});
@@ -545,6 +696,104 @@ TEST_F(ValueNamesTest, AFailedCommitOnFocusOutKeepsTheLastGoodValue)
     ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
     EXPECT_NEAR(extrudeData().distance, before, kTolerance);
     EXPECT_TRUE(ui->session().document().find(kExtrude)->expressions.empty());
+}
+
+TEST_F(ValueNamesTest, ANumberOutOfRangeIsRefusedAndKept)
+{
+    struct Case {
+        const char* field;
+        const char* typed;
+        const char* hint;
+    };
+    const double before = extrudeData().distance;
+    app::ValueEdit* distance = distanceField();
+    ASSERT_NE(distance, nullptr);
+    ASSERT_NE(distance->parentWidget(), nullptr);
+    for (const auto& [field, typed, hint] :
+         {Case{"Taper", "-90", "Use a value from -89"}, Case{"Distance", "0", "Use a value from 0.001 mm"},
+          Case{"Distance", "500000", "to 100000 mm"}, Case{"Distance", "-500000", "to 100000 mm"}}) {
+        SCOPED_TRACE(typed);
+        auto* box = qobject_cast<app::ValueEdit*>(ui->field(field));
+        ASSERT_NE(box, nullptr);
+        ui->fill(field, typed);
+        ASSERT_TRUE(ui->state()["featurePanel"]) << "Panel stays open";
+        EXPECT_EQ(box->text(), QLatin1String(typed));
+        const QLabel* error = visibleChild(*distance->parentWidget(), QStringLiteral("fieldError"));
+        ASSERT_NE(error, nullptr);
+        EXPECT_GE(error->height(), error->heightForWidth(error->width())) << "Whole text fits";
+        EXPECT_TRUE(error->text().contains(QLatin1String(typed) + (box == distance ? " mm" : "")))
+            << error->text().toStdString();
+        EXPECT_TRUE(error->text().contains(QLatin1String(hint))) << error->text().toStdString();
+        if (ui->viewport() != nullptr) {
+            ui->pressButton("OK");
+            ASSERT_TRUE(ui->state()["featurePanel"]) << "OK refuses it too";
+        }
+        EXPECT_EQ(box->text(), QLatin1String(typed));
+        EXPECT_NEAR(extrudeData().distance, before, kTolerance);
+        ui->fill(field, box == distance ? "10" : "0", false);
+        EXPECT_EQ(visibleChild(*distance->parentWidget(), QStringLiteral("fieldError")), nullptr);
+    }
+    ui->fill("Distance", "0");
+    ui->save("distance out of range");
+    ui->fill("Distance", "12", false);
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_NEAR(extrudeData().distance, 12.0, kTolerance);
+}
+
+TEST_F(ValueNamesTest, AMinusInDistanceTurnsTheExtrudeAround)
+{
+    ASSERT_NE(distanceField(), nullptr);
+    ui->fill("Distance", "-5", false);
+    EXPECT_EQ(qobject_cast<app::ValueEdit*>(ui->field("Distance"))->text(), QStringLiteral("5 mm"));
+    EXPECT_TRUE(ui->button("Flip")->isChecked());
+    ui->pressButton("OK");
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, -5.0);
+
+    app::ValueEdit* box = distanceField();
+    ASSERT_NE(box, nullptr);
+    ui->click(box);
+    box->selectAll();
+    ui->type(QStringLiteral("-500"));
+    EXPECT_FALSE(ui->button("Flip")->isChecked()) << "Turned while it is typed";
+    ui->type(QStringLiteral("000"));
+    ui->key(Qt::Key_Return);
+    ASSERT_TRUE(ui->state()["featurePanel"]);
+    EXPECT_TRUE(ui->button("Flip")->isChecked()) << "A refused number leaves the direction";
+    ui->enterValue(QStringLiteral("-8"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, 8.0);
+}
+
+TEST_F(ValueNamesTest, TheArrowBoxRefusesWhatTheFieldRefuses)
+{
+    const auto refused = [this](const char* typed) {
+        ui->enterValue(QLatin1String(typed));
+        ASSERT_TRUE(ui->state()["featurePanel"]) << typed;
+        ASSERT_NE(ui->focused(), nullptr);
+        EXPECT_EQ(ui->focused()->objectName(), "canvasInput");
+        const QLabel* error = visibleChild(*ui->focused()->parentWidget(), QStringLiteral("fieldError"));
+        ASSERT_NE(error, nullptr) << typed;
+        EXPECT_TRUE(error->text().contains(QStringLiteral("out of range"))) << error->text().toStdString();
+        ui->save(std::string("arrow refuses ") + typed);
+    };
+    ASSERT_NE(distanceField(), nullptr);
+    refused("0");
+    ui->enterValue(QStringLiteral("-6"));
+    ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+    EXPECT_EQ(extrudeData().distance, -6.0);
+    ui->trigger("Undo");
+
+    ui->trigger("Fillet");
+    ui->click(gp_Pnt(0, -kBlockDepth / 2, extrudeData().distance));
+    refused("0");
+    refused("-1");
+    const QLabel* error = visibleChild(*ui->focused()->parentWidget(), QStringLiteral("fieldError"));
+    ASSERT_NE(error, nullptr);
+    ui->pressButton("Cancel");
+    ASSERT_FALSE(ui->state()["featurePanel"]);
+    EXPECT_EQ(visibleChild(ui->window(), QStringLiteral("fieldError")), nullptr) << "Error leaves with its box";
 }
 
 TEST_F(ParametersTest, RetypingTheSameCanonicalTextPushesNoUndoStep)

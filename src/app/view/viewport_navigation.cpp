@@ -8,6 +8,7 @@
 #include "render/draw_list.h"
 #include "render/rhi/viewport.h"
 
+#include <cstdint>
 #include <memory>
 
 namespace kalve137::app {
@@ -64,6 +65,11 @@ ViewportNavigation::ViewportNavigation(render::Viewport& view, CameraCommands& c
             });
     connect(m_view, &render::Viewport::mouseMoved, this, &ViewportNavigation::move);
     connect(m_view, &render::Viewport::wheelTurned, this, &ViewportNavigation::wheel);
+    connect(m_view, &render::Viewport::touched, this, &ViewportNavigation::touch);
+    connect(m_view, &render::Viewport::touchCanceled, this, [this] {
+        m_navigator.touchCancel();
+        flush();
+    });
 }
 
 void ViewportNavigation::setNavigation(const camera::Navigation& navigation)
@@ -111,6 +117,44 @@ void ViewportNavigation::wheel(QPointF position, double notches)
     }
 }
 
+void ViewportNavigation::touch(const QList<QEventPoint>& points)
+{
+    const std::optional<camera::Viewport> viewport = m_commands->viewport();
+    if (!viewport) {
+        return;
+    }
+    const double ratio = viewport->pixelRatio;
+    std::optional<camera::Pixel> tap;
+    for (const QEventPoint& point : points) {
+        const auto id = static_cast<std::uint64_t>(point.id());
+        const camera::ScreenPoint at{point.position().x() * ratio, point.position().y() * ratio};
+        switch (point.state()) {
+        case QEventPoint::Pressed:
+            m_navigator.touchDown(id, at);
+            break;
+        case QEventPoint::Updated:
+            m_navigator.touchMove(id, at);
+            break;
+        case QEventPoint::Released:
+            if (const std::optional<camera::Pixel> released = m_navigator.touchUp(id)) {
+                tap = released;
+            }
+            break;
+        case QEventPoint::Stationary:
+        case QEventPoint::Unknown:
+            break;
+        }
+    }
+    flush();
+    if (!tap) {
+        return;
+    }
+    const QPointF position(tap->x / ratio, tap->y / ratio);
+    if (!m_view->tapViewCube(position)) {
+        emit tapped(position);
+    }
+}
+
 std::optional<camera::Pixel> ViewportNavigation::pixelAt(QPointF position) const
 {
     const std::optional<camera::Viewport> viewport = m_commands->viewport();
@@ -122,12 +166,12 @@ std::optional<camera::Pixel> ViewportNavigation::pixelAt(QPointF position) const
 
 void ViewportNavigation::flush()
 {
-    if (!m_navigator.hasPending()) {
-        return;
+    if (m_navigator.hasPending()) {
+        m_commands->navigate([this](camera::Camera& camera, const camera::Viewport& viewport) {
+            return m_navigator.flush(camera, viewport, m_scene);
+        });
     }
-    m_commands->navigate([this](camera::Camera& camera, const camera::Viewport& viewport) {
-        return m_navigator.flush(camera, viewport, m_scene);
-    });
+    m_view->setOrbitPivot(m_navigator.orbitPivot());
 }
 
 } // namespace kalve137::app

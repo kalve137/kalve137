@@ -193,6 +193,11 @@ void OcctViewWidget::fitAround(double halfSize)
 {
     Bnd_Box box;
     box.Update(-halfSize, -halfSize, -halfSize, halfSize, halfSize, halfSize);
+    fitBox(box);
+}
+
+void OcctViewWidget::fitBox(const Bnd_Box& box)
+{
     m_view->FitAll(box, kFitMargin, false);
     m_view->Invalidate();
     updateView();

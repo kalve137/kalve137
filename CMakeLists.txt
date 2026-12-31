@@ -18,6 +18,7 @@ include(Kalve137Warnings)
 include(Kalve137Boundaries)
 include(Kalve137Hardening)
 include(Kalve137Deploy)
+include(Kalve137Shaders)
 
 find_package(OpenCASCADE CONFIG REQUIRED)
 if(WIN32)

@@ -69,6 +69,9 @@ QToolBar::separator {
     width: 1px;
     margin: @spaceM;
 }
+QToolBar[compact="true"]::separator {
+    margin: @spaceS;
+}
 QToolButton {
     color: @text;
     padding: @spaceS @spaceM;
@@ -120,6 +123,22 @@ QToolButton#finishSketch {
 }
 QToolButton#finishSketch:hover {
     background: @accentFillHover;
+}
+QToolButton#qt_toolbar_ext_button {
+    padding: 0;
+    background: @raised;
+    border-color: @border;
+    qproperty-icon: url(:/kalve137/icons/qss/@scheme/chevron_down.svg);
+}
+QToolButton#qt_toolbar_ext_button:hover {
+    background: @raisedHover;
+    border-color: @borderHover;
+}
+QToolButton#qt_toolbar_ext_button:pressed {
+    background: @raisedPressed;
+}
+QToolButton#qt_toolbar_ext_button:checked {
+    border-color: @accent;
 }
 
 QDockWidget {
@@ -179,6 +198,11 @@ QLabel#panelTitle {
     color: @accent;
     font-weight: 500;
     font-size: @textTitle;
+}
+QLabel#measureValue {
+    color: @textBright;
+    font-weight: 500;
+    font-size: @textValue;
 }
 QLabel#panelHint {
     color: @textDim;

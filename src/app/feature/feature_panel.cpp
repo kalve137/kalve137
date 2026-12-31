@@ -9,7 +9,10 @@
 #include "app/session/design_session.h"
 #include "app/theme/theme.h"
 #include "app/view/view_projection.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
+#include "core/references.h"
+#include "core/serialization.h"
 
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
@@ -17,8 +20,11 @@
 #include "log/log.h"
 #include "sketch/profiles.h"
 
+#include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -60,11 +66,20 @@ QString feature_panel_detail::titleOf(const core::FeatureData& data)
                       data);
 }
 
+using feature_panel_detail::kMaxLength;
+using feature_panel_detail::kMinLength;
 using feature_panel_detail::titleOf;
+
+QString FeaturePanel::title() const
+{
+    if (!m_data) {
+        return {};
+    }
+    return m_editing != 0 ? tr("Edit %1").arg(titleOf(*m_data)) : titleOf(*m_data);
+}
 
 namespace {
 
-constexpr double kMinDistance = 0.001;
 constexpr int kDragPreviewMs = 16;
 constexpr double kArcHandlePixels = 90.0;
 
@@ -127,11 +142,10 @@ bool needsBodyName(core::Operation op)
     return false;
 }
 
-void setQuietly(ValueEdit* box, double value)
+void replaceValue(ValueEdit* box, double value)
 {
     if (box != nullptr) {
-        const QSignalBlocker blocker(box);
-        box->setValue(value);
+        box->replaceValue(value);
     }
 }
 
@@ -192,6 +206,14 @@ void FeaturePanel::setHandleIncrements(double length, double angle)
     m_handle->setArcIncrement(angle);
 }
 
+QString FeaturePanel::unsavedTool()
+{
+    if (m_previewTimer->isActive()) {
+        updatePreview();
+    }
+    return isActive() && m_ok->isEnabled() && !changesNothing() ? titleOf(*m_data) : QString();
+}
+
 void FeaturePanel::schedulePreview()
 {
     if (!m_previewTimer->isActive()) {
@@ -209,11 +231,15 @@ void FeaturePanel::refreshPreview()
 void FeaturePanel::setExtrudeDistance(double distance)
 {
     auto* extrude = m_data ? std::get_if<core::ExtrudeFeature>(&*m_data) : nullptr;
-    if (extrude == nullptr || m_distance == nullptr || std::abs(distance) < kMinDistance) {
+    if (extrude == nullptr || m_distance == nullptr) {
         return;
     }
-    setQuietly(m_distance, std::abs(distance));
-    if (m_flip->isChecked() != (distance < 0.0)) {
+    const bool symmetric = extrude->extent == core::ExtrudeExtent::Symmetric;
+    if (symmetric) {
+        distance = std::copysign(distance, extrude->distance);
+    }
+    replaceValue(m_distance, std::abs(distance));
+    if (!symmetric && m_flip->isChecked() != (distance < 0.0)) {
         m_flip->setChecked(distance < 0.0);
     }
     extrude->distance = distance;
@@ -226,11 +252,8 @@ void FeaturePanel::onHandleValue(double value)
         return;
     }
     const auto setSize = [&](double& size) {
-        if (value < kMinDistance) {
-            return;
-        }
         size = value;
-        setQuietly(m_size, value);
+        replaceValue(m_size, value);
         schedulePreview();
     };
     std::visit(core::Overloaded{
@@ -244,21 +267,18 @@ void FeaturePanel::onHandleValue(double value)
                    [](core::ImportFeature&) {},
                    [&](core::PlaneFeature& f) {
                        (f.kind == core::PlaneKind::Angle ? f.angleDegrees : f.offset) = value;
-                       setQuietly(m_size, value);
+                       replaceValue(m_size, value);
                        schedulePreview();
                    },
                    [&](core::OffsetFaceFeature& f) {
-                       if (std::abs(value) < kMinDistance) {
-                           return;
-                       }
                        f.distance = value;
-                       setQuietly(m_size, value);
+                       replaceValue(m_size, value);
                        schedulePreview();
                    },
                    [&](core::HoleFeature& f) { setSize(f.depth); },
                    [&](core::MoveFeature& f) {
                        f.translation.SetX(value);
-                       setQuietly(m_offsets[0], value);
+                       replaceValue(m_offsets[0], value);
                        schedulePreview();
                    },
                    [](core::AxisFeature&) {},
@@ -272,7 +292,7 @@ void FeaturePanel::onThirdHandleValue(double value)
 {
     if (auto* move = m_data ? std::get_if<core::MoveFeature>(&*m_data) : nullptr) {
         move->translation.SetZ(value);
-        setQuietly(m_offsets[2], value);
+        replaceValue(m_offsets[2], value);
         schedulePreview();
     }
 }
@@ -281,7 +301,7 @@ void FeaturePanel::onSecondHandleValue(double value)
 {
     if (auto* move = m_data ? std::get_if<core::MoveFeature>(&*m_data) : nullptr) {
         move->translation.SetY(value);
-        setQuietly(m_offsets[1], value);
+        replaceValue(m_offsets[1], value);
         schedulePreview();
         return;
     }
@@ -296,11 +316,8 @@ void FeaturePanel::onSecondHandleValue(double value)
         setExtrudeDistance(value);
         return;
     case core::ExtrudeExtent::TwoSides:
-        if (value < kMinDistance) {
-            return;
-        }
         extrude->secondDistance = value;
-        setQuietly(m_secondDistance, value);
+        replaceValue(m_secondDistance, value);
         schedulePreview();
         return;
     }
@@ -334,8 +351,9 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     return;
                 }
                 const gp_Pnt center(weighted / total);
-                m_handle->setAllowNegative(true);
-                m_secondHandle->setAllowNegative(true);
+                const ValueRange eitherWay{.minimum = -kMaxLength, .maximum = kMaxLength, .smallest = kMinLength};
+                m_handle->setRange(eitherWay);
+                m_secondHandle->setRange(eitherWay);
                 switch (f.extent) {
                 case core::ExtrudeExtent::OneSide:
                     m_handle->show(center, normal, f.distance, 1.0);
@@ -347,7 +365,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     break;
                 case core::ExtrudeExtent::TwoSides:
                     m_handle->show(center, normal, f.distance, 1.0);
-                    m_secondHandle->setAllowNegative(false);
+                    m_secondHandle->setRange(m_secondDistance->range());
                     m_secondHandle->show(center, f.distance < 0.0 ? normal : normal.Reversed(), f.secondDistance, 1.0);
                     twoArrows = true;
                     break;
@@ -361,7 +379,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 }
                 const TopoDS_Edge& edge = resolved.edges.back();
                 if (const auto inward = geometry::edgeBisector(resolved.lastEdgeBody, edge)) {
-                    m_handle->setAllowNegative(false);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(geometry::edgeMidpoint(edge), *inward, activeSet(f).radius, 1.0);
                     shown = true;
                 }
@@ -372,7 +390,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 }
                 const TopoDS_Edge& edge = resolved.edges.back();
                 if (const auto inward = geometry::edgeBisector(resolved.lastEdgeBody, edge)) {
-                    m_handle->setAllowNegative(false);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(geometry::edgeMidpoint(edge), *inward, f.distance, 1.0);
                     shown = true;
                 }
@@ -381,11 +399,10 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (resolved.faces.empty()) {
                     return;
                 }
-                const TopoDS_Face& face = resolved.faces.back();
-                const gp_Pnt point = geometry::facePoint(face);
-                if (const auto outward = geometry::faceNormal(face, point)) {
-                    m_handle->setAllowNegative(false);
-                    m_handle->show(point, f.inside ? outward->Reversed() : *outward, f.thickness, 1.0);
+                if (const auto rim = geometry::rimInward(resolved.faces.back())) {
+                    m_handle->setRange(m_size->range());
+                    m_handle->show(rim->Location(), f.inside ? rim->Direction() : rim->Direction().Reversed(),
+                                   f.thickness, 1.0);
                     shown = true;
                 }
             },
@@ -395,17 +412,18 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (f.baseName.empty()) {
                     return;
                 }
-                m_handle->setAllowNegative(true);
                 switch (f.kind) {
                 case core::PlaneKind::Offset:
+                    m_handle->setRange(m_size->range());
                     m_handle->show(f.center, f.base.Direction(), f.offset, 1.0);
                     shown = true;
                     break;
                 case core::PlaneKind::Angle: {
                     const gp_Vec across = gp_Vec(f.base.Direction()).Crossed(gp_Vec(f.hinge.Direction()));
-                    if (across.Magnitude() < kMinDistance) {
+                    if (across.Magnitude() < kMinLength) {
                         return;
                     }
+                    m_handle->setRange(m_size->range());
                     const double radius = kArcHandlePixels * m_projection.worldPerPixel();
                     m_handle->showArc(f.hinge, f.center.Translated(across.Normalized() * radius), f.angleDegrees);
                     shown = true;
@@ -422,7 +440,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 const TopoDS_Face& face = resolved.faces.back();
                 const gp_Pnt point = geometry::facePoint(face);
                 if (const auto outward = geometry::faceNormal(face, point)) {
-                    m_handle->setAllowNegative(true);
+                    m_handle->setRange(m_size->range());
                     m_handle->show(point, *outward, f.distance, 1.0);
                     shown = true;
                 }
@@ -432,7 +450,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                     return;
                 }
                 const gp_Ax1& axis = resolved.holeAxes.front();
-                m_handle->setAllowNegative(false);
+                m_handle->setRange(m_size->range());
                 m_handle->show(axis.Location(), axis.Direction(), f.depth, 1.0);
                 shown = true;
             },
@@ -440,9 +458,9 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
                 if (f.bodies.empty()) {
                     return;
                 }
-                for (DistanceHandle* handle : {m_handle, m_secondHandle, m_thirdHandle}) {
-                    handle->setAllowNegative(true);
-                }
+                m_handle->setRange(m_offsets[0]->range());
+                m_secondHandle->setRange(m_offsets[1]->range());
+                m_thirdHandle->setRange(m_offsets[2]->range());
                 const gp_Vec& t = f.translation;
                 m_handle->show(f.pivot.Translated(gp_Vec(0.0, t.Y(), t.Z())), gp::DX(), t.X(), 1.0);
                 m_secondHandle->show(f.pivot.Translated(gp_Vec(t.X(), 0.0, t.Z())), gp::DY(), t.Y(), 1.0);
@@ -480,7 +498,6 @@ void FeaturePanel::startExtrude()
     m_base = m_session.document();
     m_baseModel = m_session.model();
     preselectProfile(extrude.profiles);
-    extrude.operation = m_baseModel.bodies.empty() ? core::Operation::NewBody : core::Operation::Join;
     start(std::move(extrude), 0);
 }
 
@@ -491,7 +508,6 @@ void FeaturePanel::startRevolve()
     m_baseModel = m_session.model();
     preselectProfile(revolve.profiles);
     revolve.axis = defaultAxis(revolve.profiles);
-    revolve.operation = m_baseModel.bodies.empty() ? core::Operation::NewBody : core::Operation::Join;
     start(std::move(revolve), 0);
 }
 
@@ -540,7 +556,6 @@ void FeaturePanel::startAppearanceOn(std::vector<core::BodyKey> bodies)
 {
     core::AppearanceFeature appearance;
     appearance.bodies = std::move(bodies);
-    m_appearanceFaces = false;
     startFresh(std::move(appearance));
 }
 
@@ -600,11 +615,11 @@ void FeaturePanel::edit(core::FeatureId id)
         emit message(tr("An imported body has no settings to edit"));
         return;
     }
-    m_base = m_session.document();
+    m_base = settledDocument();
     m_base.setMarker(static_cast<std::size_t>(m_base.indexOf(id)));
     m_baseModel = core::recompute(m_base);
     m_expressions = feature->expressions;
-    start(feature->data, id);
+    start(m_base.find(id)->data, id);
 }
 
 void FeaturePanel::bindField(ValueEdit* box, const std::string& key)
@@ -628,6 +643,9 @@ void FeaturePanel::start(core::FeatureData featureData, core::FeatureId editing)
     m_editing = editing;
     K137_INFO(App, "{} started{}", titleOf(*m_data).toStdString(), editing != 0 ? " as an edit" : "");
     m_firstAxisPoint.reset();
+    const auto* appearance = std::get_if<core::AppearanceFeature>(&*m_data);
+    m_appearanceFaces = appearance != nullptr && !appearance->faces.empty();
+    m_operationChosen = editing != 0;
     buildForm();
     m_scene.setPickMode(m_pressPull ? PickMode::PressPull : pickModeOf(*m_data));
     updatePreview();
@@ -636,9 +654,16 @@ void FeaturePanel::start(core::FeatureData featureData, core::FeatureId editing)
 
 void FeaturePanel::accept()
 {
+    if (!commitFocusedValue(*window())) {
+        return;
+    }
+    if (isActive() && openOperation() != nullptr && m_previewTimer->isActive()) {
+        updatePreview();
+    }
     if (!isActive() || !m_ok->isEnabled()) {
         return;
     }
+    core::acceptPlaces(*m_data, m_baseModel.bodies);
     core::FeatureData accepted = *m_data;
     std::map<std::string, std::string> expressions = m_expressions;
     const core::FeatureId editing = m_editing;
@@ -667,14 +692,13 @@ void FeaturePanel::accept()
                        [](core::OffsetFaceFeature&) {},
                        [](core::HoleFeature&) {},
                        [&](core::MoveFeature& f) {
-                           if (!f.copy) {
-                               f.copyNames.clear();
-                               return;
+                           for (core::MovedBody& moved : f.bodies) {
+                               if (!f.copy) {
+                                   moved.copyName.clear();
+                               } else if (moved.copyName.empty()) {
+                                   moved.copyName = document.takeBodyName();
+                               }
                            }
-                           while (f.copyNames.size() < f.bodies.size()) {
-                               f.copyNames.push_back(document.takeBodyName());
-                           }
-                           f.copyNames.resize(f.bodies.size());
                        },
                        [](core::AxisFeature&) {},
                        [](core::PointFeature&) {},
@@ -689,6 +713,11 @@ void FeaturePanel::accept()
         if (edited == nullptr) {
             finish();
             emit message(tr("The feature being edited no longer exists"));
+            return;
+        }
+        if (changesNothing()) {
+            K137_INFO(App, "{} is unchanged, no edit made", edited->name);
+            finish();
             return;
         }
         const QString name = QString::fromStdString(edited->name);
@@ -738,6 +767,7 @@ void FeaturePanel::finish()
     m_items = nullptr;
     m_itemsLayout = nullptr;
     m_axis = nullptr;
+    m_operation = nullptr;
     m_distance = nullptr;
     m_secondDistance = nullptr;
     m_flip = nullptr;
@@ -758,6 +788,20 @@ void FeaturePanel::finish()
     emit activeChanged(false);
 }
 
+core::Document FeaturePanel::settledDocument() const
+{
+    core::Document document = m_session.document();
+    core::settle(document, m_session.model());
+    return document;
+}
+
+bool FeaturePanel::changesNothing() const
+{
+    const core::Document saved = settledDocument();
+    const core::Feature* edited = saved.find(m_editing);
+    return edited != nullptr && m_expressions == edited->expressions && core::savesTheSame(*m_data, edited->data);
+}
+
 core::Document FeaturePanel::candidate() const
 {
     core::Document document = m_base;
@@ -770,6 +814,18 @@ core::Document FeaturePanel::candidate() const
     return document;
 }
 
+core::Operation* FeaturePanel::openOperation()
+{
+    if (m_operationChosen) {
+        return nullptr;
+    }
+    if (auto* extrude = std::get_if<core::ExtrudeFeature>(&*m_data)) {
+        return &extrude->operation;
+    }
+    auto* revolve = std::get_if<core::RevolveFeature>(&*m_data);
+    return revolve != nullptr ? &revolve->operation : nullptr;
+}
+
 void FeaturePanel::updatePreview()
 {
     if (!isActive()) {
@@ -777,11 +833,21 @@ void FeaturePanel::updatePreview()
     }
     m_previewTimer->stop();
     const auto start = std::chrono::steady_clock::now();
+    core::Operation* open = openOperation();
+    if (open != nullptr) {
+        *open = core::Operation::Join;
+    }
     const core::Document document = candidate();
     const std::size_t index = m_editing != 0 ? static_cast<std::size_t>(document.indexOf(m_editing)) : m_base.marker();
     const core::Feature& feature = document.features()[index];
     const core::Model model = core::extend(m_baseModel, feature);
     const double recomputeMs = elapsedMs(start);
+    const bool ownBody = model.body({.feature = feature.id}) != nullptr;
+    if (open != nullptr) {
+        *open = ownBody || m_baseModel.bodies.empty() ? core::Operation::NewBody : core::Operation::Join;
+        const QSignalBlocker blocker(m_operation);
+        m_operation->setCurrentIndex(static_cast<int>(*open));
+    }
 
     Resolved resolved = resolve();
     emit selectionSummary(summaryOf(resolved));
@@ -789,12 +855,13 @@ void FeaturePanel::updatePreview()
     refreshItems(resolved.items);
     showPreview(document, model);
     showPicks(resolved, highlightedBodies(model, feature.id));
+    showMovedFaces(resolved, model);
     m_scene.setPreviewBodies(previewBodies(model));
     m_scene.show(document, model, m_session);
 
     const core::FeatureStatus& status = model.status.at(feature.id);
     QString error;
-    if (resolved.complete) {
+    if (resolved.complete && (open == nullptr || !ownBody)) {
         switch (status.health) {
         case core::FeatureHealth::Failed:
         case core::FeatureHealth::Warning:
@@ -806,6 +873,9 @@ void FeaturePanel::updatePreview()
             break;
         }
     }
+    const QString hidden = hiddenChanges(model);
+    m_hidden->setText(hidden);
+    m_hidden->setVisible(!hidden.isEmpty());
     m_error->setText(error);
     m_selection->setText(selectionText());
     m_ok->setEnabled(resolved.complete && status.health != core::FeatureHealth::Failed);
@@ -854,6 +924,31 @@ std::set<core::BodyKey> FeaturePanel::previewBodies(const core::Model& model) co
     return keys;
 }
 
+QString FeaturePanel::hiddenChanges(const core::Model& model) const
+{
+    if (!std::holds_alternative<core::ExtrudeFeature>(*m_data) &&
+        !std::holds_alternative<core::RevolveFeature>(*m_data) && !std::holds_alternative<core::HoleFeature>(*m_data)) {
+        return {};
+    }
+    QStringList names;
+    for (const core::Body& body : m_baseModel.bodies) {
+        const core::Body* after = model.body(body.key());
+        if (!m_session.isBodyVisible(body.key()) && (after == nullptr || !after->shape.IsSame(body.shape))) {
+            names.push_back(body.name.empty() ? tr("Body") : QString::fromStdString(body.name));
+        }
+    }
+    if (names.isEmpty()) {
+        return {};
+    }
+    if (names.size() == 1) {
+        return tr("Also changes %1, which is hidden").arg(names[0]);
+    }
+    if (names.size() == 2) {
+        return tr("Also changes %1 and %2, which are hidden").arg(names[0], names[1]);
+    }
+    return tr("Also changes %1 hidden bodies").arg(names.size());
+}
+
 std::vector<const core::Body*> FeaturePanel::highlightedBodies(const core::Model& model,
                                                                core::FeatureId featureId) const
 {
@@ -870,8 +965,8 @@ std::vector<const core::Body*> FeaturePanel::highlightedBodies(const core::Model
                 }
             }
         } else {
-            for (const core::BodyKey& key : move->bodies) {
-                if (const core::Body* body = model.body(key)) {
+            for (const core::MovedBody& moved : move->bodies) {
+                if (const core::Body* body = model.body(moved.key)) {
                     bodies.push_back(body);
                 }
             }

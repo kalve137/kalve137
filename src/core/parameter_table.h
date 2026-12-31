@@ -19,6 +19,8 @@ struct FieldRef {
     sketch::Id constraint = 0;
 };
 
+inline constexpr std::string_view kSketchAngleHint = "Angles go from above 0 to below 180";
+
 bool takesExpression(sketch::ConstraintKind kind);
 
 std::optional<ExpressionError> applyParameters(Document& document);

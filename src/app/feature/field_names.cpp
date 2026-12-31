@@ -8,9 +8,12 @@
 
 #include <QAbstractItemView>
 #include <QCompleter>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QStringListModel>
+#include <QStyle>
 #include <QTimer>
 
 #include <algorithm>
@@ -108,6 +111,7 @@ void NameCompleter::insert(const QString& name)
     const QString text = m_edit->text();
     m_edit->setText(text.left(start) + name + text.mid(end));
     m_edit->setCursorPosition(start + static_cast<int>(name.size()));
+    m_edit->setModified(true);
     m_justCompleted = true;
     QTimer::singleShot(0, this, [this] { m_justCompleted = false; });
     emit m_edit->textEdited(m_edit->text());
@@ -118,6 +122,7 @@ FieldError::FieldError(QWidget* field) : QLabel(field->parentWidget()), m_field(
     setObjectName("fieldError");
     setWordWrap(true);
     hide();
+    field->installEventFilter(this);
 }
 
 void FieldError::showError(const core::ExpressionError& error)
@@ -136,11 +141,25 @@ void FieldError::showError(const core::ExpressionError& error)
         }
     }
     if (m_form != nullptr) {
+        ensurePolished();
+        setMinimumHeight(heightForWidth(m_field->width()));
         m_form->setRowVisible(this, true);
         return;
     }
-    setProperty("floating", true);
-    ensurePolished();
+    if (!property("floating").toBool()) {
+        setProperty("floating", true);
+        style()->unpolish(this);
+        style()->polish(this);
+        QEvent restyled(QEvent::StyleChange);
+        QCoreApplication::sendEvent(this, &restyled);
+    }
+    placeByField();
+    raise();
+    show();
+}
+
+void FieldError::placeByField()
+{
     const QRect field = m_field->geometry();
     const int room = parentWidget() != nullptr ? parentWidget()->width() - field.left() : field.width();
     const int width = std::max(1, std::min(std::max(field.width(), kErrorMinWidth), room));
@@ -149,8 +168,6 @@ void FieldError::showError(const core::ExpressionError& error)
     const int below = field.bottom() + 1;
     const int fits = parentWidget() != nullptr ? parentWidget()->height() - height() : below;
     move(field.left(), below <= fits ? below : std::max(0, field.top() - height()));
-    raise();
-    show();
 }
 
 void FieldError::dismiss()
@@ -160,6 +177,16 @@ void FieldError::dismiss()
     } else {
         hide();
     }
+}
+
+bool FieldError::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Hide && !event->spontaneous()) {
+        dismiss();
+    } else if (event->type() == QEvent::Move && m_form == nullptr && isVisible()) {
+        placeByField();
+    }
+    return QLabel::eventFilter(watched, event);
 }
 
 } // namespace kalve137::app

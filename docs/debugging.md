@@ -25,7 +25,7 @@ Each subsystem logs to its own channel:
 | `core` | Design edits, undo, recompute |
 | `geometry` | Modeling failures |
 | `sketch` | Constraint solver |
-| `viewer` | OpenGL setup, OpenCascade messages |
+| `viewer` | Graphics device and view startup, drawing and picking problems, OpenCascade messages |
 | `input` | Mouse, picking and selection |
 | `io` | Save, open, autosave, import and export |
 
@@ -65,7 +65,13 @@ Help > Report a Problem builds a zip with a description, logs, crash files and s
 
 ## Reading a dump
 
-Every RelWithDebInfo build copies its executable and PDB to `build\windows-release\symbols\<version>-<hash>\`. Keep that folder for every build handed out, since a dump only symbolizes against the exact PDB that built it.
+Every RelWithDebInfo link of `kalve137.exe` copies the executable and PDB to `build\windows-release\symbols\<version>-<hash>[-dirty]-<YYYYMMDD-HHMMSS>\`. The hash is the commit at build time and `-dirty` marks a tree with uncommitted changes to tracked files. The newest 10 folders stay and older ones are removed on the next link. A dump only symbolizes against the exact PDB that built it, so put an empty file named `keep` in the folder of every build handed out:
+
+```powershell
+New-Item build\windows-release\symbols\0.1.0-6aaaede-20261221-031500\keep
+```
+
+Folders holding `keep` never count toward the 10 and are never removed.
 
 Print crashing stack:
 

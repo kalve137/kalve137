@@ -4,13 +4,7 @@
 #include "ui_test.h"
 
 #include "app/shell/main_window.h"
-#include "viewer/occt_view_widget.h"
-
-#include <AIS_InteractiveContext.hxx>
-#include <Graphic3d_Camera.hxx>
-#include <V3d_View.hxx>
-#include <V3d_Viewer.hxx>
-#include <gp_Trsf.hxx>
+#include "camera/camera.h"
 
 #include <QImage>
 
@@ -43,19 +37,17 @@ TEST_F(HeroTest, TurnsTheDodecahedronAllTheWayRound)
     ui->window().resize(kWindowWidth, kWindowHeight);
     ui->settle();
     ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
     ui->settle();
     ASSERT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
 
-    const Handle(V3d_View) view = ui->view().aisContext()->CurrentViewer()->ActiveViews().First();
-    view->SetZoom(kZoom);
-    gp_Trsf step;
-    step.SetRotation(gp_Ax1(gp::Origin(), gp::DZ()), 2.0 * std::numbers::pi / kFrames);
+    ui->moveCamera([](camera::Camera& camera) { camera.setScale(camera.scale() / kZoom); });
+    const camera::Motion step =
+        camera::Motion::rotationAbout({0.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, 2.0 * std::numbers::pi / kFrames);
     for (int i = 0; i < kFrames; ++i) {
         const QImage frame = ui->shot();
         ASSERT_TRUE(frame.save(QString::fromStdU16String((folder / std::format("frame-{:03}.png", i)).u16string())));
-        view->Camera()->Transform(step);
-        view->Invalidate();
-        ui->view().redraw();
+        ui->moveCamera([&step](camera::Camera& camera) { camera.transform(step); });
     }
 }
 

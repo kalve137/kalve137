@@ -57,20 +57,11 @@ case "$command" in
         [ -n "$cache_path" ] || usage
         count_after="$(cache_file_count "$cache_path")"
         count_before="${COUNT_BEFORE:-0}"
-        cache_hit="${CACHE_HIT:-}"
-        primary="${CACHE_PRIMARY_KEY:-}"
-        run_id="${RUN_ID:-}"
         save=false
-        key="$primary"
-        if [ "$count_after" -gt "$count_before" ] && [ -n "$primary" ]; then
+        if [ "$count_after" -gt "$count_before" ]; then
             save=true
-            if [ "$cache_hit" = true ]; then
-                key="${primary}-${run_id}"
-            fi
         fi
         github_output save "$save"
-        github_output key "$key"
-        github_output count "$count_after"
         ;;
     tail-start)
         [ -n "$vcpkg_root" ] || usage

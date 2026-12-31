@@ -9,6 +9,7 @@
 #include <QAction>
 #include <QEvent>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSettings>
@@ -80,7 +81,8 @@ RecentValuesMenu::RecentValuesMenu(QLineEdit* edit, std::function<core::Quantity
 {
     m_action = edit->addAction(icons::fixed(QStringLiteral("qss/dark/chevron_down")), QLineEdit::TrailingPosition);
     m_action->setObjectName("recentValues");
-    m_action->setToolTip(tr("Recent values (Alt+Down)"));
+    m_action->setToolTip(
+        tr("Recent values (%1)").arg(QKeySequence(Qt::ALT | Qt::Key_Down).toString(QKeySequence::NativeText)));
     m_action->setVisible(false);
     connect(m_action, &QAction::triggered, this, &RecentValuesMenu::open);
     connect(edit, &QLineEdit::textEdited, this, [this] { m_edited = true; });

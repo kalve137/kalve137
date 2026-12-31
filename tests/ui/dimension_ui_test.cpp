@@ -22,6 +22,7 @@
 #include <gp_Pnt.hxx>
 
 #include <QAction>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPointF>
 #include <QRectF>
@@ -316,6 +317,76 @@ TEST_F(DimensionTest, LayoutPutsTextAndArrowsWhereTheOldViewDoes)
         EXPECT_LE(deltas.first, kLayoutPixels) << sketch::toString(kind) << " text";
         EXPECT_LE(deltas.second, kLayoutPixels) << sketch::toString(kind) << " arrow";
     }
+}
+
+TEST_F(DimensionTest, LabelPicksOneOfFourOpenings)
+{
+    core::Document document;
+    core::SketchFeature feature;
+    const double rise = std::sqrt(3.0);
+    feature.sketch.addLine(feature.sketch.addPoint({-20.0, 0.0}), feature.sketch.addPoint({20.0, 0.0}));
+    feature.sketch.addLine(feature.sketch.addPoint({-10.0, -10.0 * rise}),
+                           feature.sketch.addPoint({10.0, 10.0 * rise}));
+    const core::FeatureId id = document.add(std::move(feature));
+    ui->session().reset(std::move(document), {});
+    homeView(*ui);
+    ui->doubleClick(ui->timelineChip(id));
+    ASSERT_EQ(ui->state()["sketch"], id) << ui->state().dump(2);
+    ui->trigger("Dimension");
+    const std::vector<std::pair<gp_Pnt, double>> places{{gp_Pnt(9.0, 5.0, 0.0), 60.0},
+                                                        {gp_Pnt(-5.0, 9.0, 0.0), 120.0},
+                                                        {gp_Pnt(-9.0, -5.0, 0.0), 60.0},
+                                                        {gp_Pnt(5.0, -9.0, 0.0), 120.0}};
+    for (const auto& [place, degrees] : places) {
+        ui->click(gp_Pnt(16.0, 0.0, 0.0));
+        ui->click(gp_Pnt(8.0, 8.0 * rise, 0.0));
+        ui->move(ui->at(place));
+        ui->save("opening before the click");
+        ui->click(place);
+        ui->key(Qt::Key_Return);
+        ui->save("opening");
+        const sketch::Sketch* s = lastSketch(*ui);
+        ASSERT_NE(s, nullptr);
+        ASSERT_EQ(s->constraints().size(), 1U);
+        EXPECT_NEAR(s->constraints().begin()->second.value, degrees, 1e-6);
+        const std::optional<sketch::Vec2> label = sketch::labelPosition(*s, s->constraints().begin()->second);
+        ASSERT_TRUE(label.has_value());
+        EXPECT_NEAR(label->x, place.X(), kPixel);
+        EXPECT_NEAR(label->y, place.Y(), kPixel);
+        ui->trigger("Undo");
+        ASSERT_TRUE(lastSketch(*ui)->constraints().empty());
+    }
+}
+
+TEST_F(DimensionTest, AnAngleThatCantBeHeldIsRefused)
+{
+    core::Document document;
+    core::SketchFeature feature;
+    const sketch::Id corner = feature.sketch.addPoint({0.0, 0.0});
+    const sketch::Id flat1 = feature.sketch.addLine(corner, feature.sketch.addPoint({30.0, 0.0}));
+    const sketch::Id slant = feature.sketch.addLine(corner, feature.sketch.addPoint({20.0, 20.0}));
+    const sketch::Id angle = feature.sketch.addConstraint(sketch::ConstraintKind::Angle, {flat1, slant}, 45.0);
+    feature.sketch.constraint(angle)->labelOffset = sketch::Vec2{16.0, 7.0};
+    const core::FeatureId id = document.add(std::move(feature));
+    ui->session().reset(std::move(document), {});
+    homeView(*ui);
+    ui->doubleClick(ui->timelineChip(id));
+    ASSERT_EQ(ui->state()["sketch"], id) << ui->state().dump(2);
+    for (const char* refused : {"-30", "0", "180", "200"}) {
+        editDimension(*ui, angle, refused);
+        const QWidget* editor = ui->focused();
+        EXPECT_EQ(editor->objectName(), "dimensionEditor") << refused << " keeps the box open";
+        const auto errors = ui->canvas()->findChildren<QLabel*>("fieldError");
+        const auto shown = std::ranges::find_if(errors, [](const QLabel* label) { return label->isVisible(); });
+        ASSERT_NE(shown, errors.end()) << refused;
+        EXPECT_EQ((*shown)->text(), QString::fromUtf8("%1\u00B0 is out of range\nAngles go from above 0 to below 180")
+                                        .arg(QString::fromLatin1(refused)));
+        EXPECT_EQ(lastSketch(*ui)->constraint(angle)->value, 45.0) << refused;
+        ui->save("angle refused");
+        ui->key(Qt::Key_Escape);
+    }
+    editDimension(*ui, angle, "179");
+    EXPECT_NEAR(lastSketch(*ui)->constraint(angle)->value, 179.0, kNear);
 }
 
 TEST_F(DimensionTest, EscapeDropsTheUnplacedDimension)

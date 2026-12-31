@@ -76,11 +76,27 @@ void addBadge(const Badge& badge, const AtlasLayout& atlas, std::vector<Annotati
                           badge.iconColor));
 }
 
+PixelOffset heldCorner(LabelHold hold, const PixelOffset& size, double ratio)
+{
+    const float left = -size[0] / 2.0F;
+    const float top = -size[1] / 2.0F;
+    switch (hold) {
+    case LabelHold::Center:
+        break;
+    case LabelHold::Top:
+        return {left, -static_cast<float>(std::lround(kLabelPadY * ratio))};
+    case LabelHold::Right:
+        return {static_cast<float>(std::lround(kLabelPadX * ratio)) - size[0], top};
+    }
+    return {left, top};
+}
+
 void addLabel(const Label& label, const AtlasLayout& atlas, std::vector<AnnotationQuad>& quads)
 {
     const PixelOffset size = labelPixels(label, atlas);
-    const PixelOffset center = scaled(label.offset, atlas.ratio);
-    const PixelOffset corner{center[0] - (size[0] / 2.0F), center[1] - (size[1] / 2.0F)};
+    const PixelOffset offset = scaled(label.offset, atlas.ratio);
+    const PixelOffset held = heldCorner(label.hold, size, atlas.ratio);
+    const PixelOffset corner{offset[0] + held[0], offset[1] + held[1]};
     quads.push_back(
         panel(label.position, corner, size, label.fill, label.border, kLabelCorner * atlas.ratio, atlas.ratio));
     const float line = atlas.ascent + atlas.descent;

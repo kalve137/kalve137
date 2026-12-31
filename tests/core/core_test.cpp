@@ -6,20 +6,28 @@
 #include "core/project.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "core/undo_stack.h"
 #include "geometry/exchange.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
+#include "sketch/edit.h"
 #include "sketch/offset.h"
 
 #include <gtest/gtest.h>
 
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 
 #include <nlohmann/json.hpp>
@@ -28,6 +36,8 @@
 #include <filesystem>
 #include <numbers>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace kalve137;
@@ -78,6 +88,15 @@ double totalVolume(const Model& model)
     return total;
 }
 
+double totalVolumeOfSolids(const Model& model)
+{
+    double total = 0.0;
+    for (const Body& body : model.bodies) {
+        total += geometry::holdsSolid(body.shape) ? geometry::volume(body.shape) : 0.0;
+    }
+    return total;
+}
+
 Document blockWithHole()
 {
     Document doc;
@@ -86,6 +105,90 @@ Document blockWithHole()
     const FeatureId hole = addHoleSketch(doc, 5.0);
     addExtrude(doc, hole, {20, 10}, 10.0, Operation::Cut);
     return doc;
+}
+
+struct PickedSketch {
+    Document doc;
+    FeatureId sketch = 0;
+    FeatureId extrude = 0;
+
+    sketch::Sketch& curves() { return std::get<SketchFeature>(doc.find(sketch)->data).sketch; }
+    const PickList<ProfilePick>& picks() const
+    {
+        return std::get<ExtrudeFeature>(doc.find(extrude)->data).profiles.seeds;
+    }
+    void expectFails(const char* what) const
+    {
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(extrude).health, FeatureHealth::Failed) << what;
+        EXPECT_EQ(model.status.at(extrude).message, "A profile this feature uses no longer exists") << what;
+    }
+    void expectVolume(double volume, const char* what) const
+    {
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(extrude).health, FeatureHealth::Ok) << what << model.status.at(extrude).message;
+        EXPECT_NEAR(totalVolume(model), volume, 1e-3) << what;
+    }
+};
+
+PickedSketch pickedAt(FeatureId (*addSketch)(Document&), sketch::Vec2 at)
+{
+    PickedSketch result;
+    result.sketch = addSketch(result.doc);
+    result.extrude = addExtrude(result.doc, result.sketch, at, 10.0, Operation::NewBody);
+    keyProfiles(result.doc, recompute(result.doc));
+    return result;
+}
+
+FeatureId addRingSketch(Document& doc)
+{
+    SketchFeature data;
+    data.plane = originPlane(OriginPlane::XZ);
+    data.sketch.addCircle(data.sketch.addPoint({50, 0}), 20.0);
+    data.sketch.addCircle(data.sketch.addPoint({60, 0}), 3.0);
+    return doc.add(std::move(data));
+}
+
+TopoDS_Shape boxAt(const gp_Pnt& corner, double dx, double dy, double dz)
+{
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(gp_Pnt(), corner));
+    return geometry::makeBox(dx, dy, dz).Moved(TopLoc_Location(move));
+}
+
+TopoDS_Shape skinAt(const gp_Pnt& corner, double dx, double dy, double dz)
+{
+    return TopExp_Explorer(boxAt(corner, dx, dy, dz), TopAbs_SHELL).Current();
+}
+
+enum class FirstFace { Missing, InsideOut };
+
+TopoDS_Shape boxWithFirstFace(FirstFace first)
+{
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    TopExp_Explorer face(geometry::makeBox(10.0, 10.0, 10.0), TopAbs_FACE);
+    if (first == FirstFace::InsideOut) {
+        builder.Add(shell, face.Current().Reversed());
+    }
+    for (face.Next(); face.More(); face.Next()) {
+        builder.Add(shell, face.Current());
+    }
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    builder.Add(solid, shell);
+    return solid;
+}
+
+TopoDS_Shape togetherWith(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    builder.Add(all, a);
+    builder.Add(all, b);
+    return all;
 }
 
 const double kBlockWithHoleVolume = 40.0 * 20.0 * 10.0 - std::numbers::pi * 25.0 * 10.0;
@@ -189,6 +292,264 @@ TEST(Recompute, JoinFusesTouchingBodies)
     EXPECT_NEAR(totalVolume(model), 8000.0 + std::numbers::pi * 25.0 * 5.0, 1e-3);
 }
 
+TEST(Recompute, JoinThatTouchesNoBodyWarns)
+{
+    Document doc;
+    const FeatureId base = addBaseSketch(doc);
+    const FeatureId plate = addExtrude(doc, base, {5, 5}, 10.0, Operation::Join);
+    const FeatureId boss = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, Operation::Join);
+    Model model = recompute(doc);
+    ASSERT_EQ(model.bodies.size(), 1U);
+    EXPECT_EQ(model.status.at(plate).health, FeatureHealth::Ok) << "First body has nothing to join";
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Ok) << model.status.at(boss).message;
+
+    sketch::Sketch& s = std::get<SketchFeature>(doc.find(base)->data).sketch;
+    for (const auto& [id, curve] : s.curves()) {
+        const sketch::Id corner = curve.points[0];
+        s.point(corner)->pos.x = std::min(s.point(corner)->pos.x, 10.0);
+    }
+    model = recompute(doc);
+    EXPECT_EQ(model.bodies.size(), 2U);
+    EXPECT_EQ(model.status.at(plate).health, FeatureHealth::Ok) << model.status.at(plate).message;
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Warning);
+    EXPECT_EQ(model.status.at(boss).message, "This join touches no body, so it is a body of its own");
+}
+
+TEST(Recompute, JoinSearchesNoneOfTheBodiesFarAway)
+{
+    constexpr int kFar = 700;
+    std::vector<geometry::StepPart> parts{{"Block", boxAt({0, 0, 0}, 40.0, 20.0, 10.0)}};
+    for (int i = 0; i < kFar; ++i) {
+        parts.push_back({"Far " + std::to_string(i), boxAt({100.0 + 20.0 * i, 0, 0}, 10.0, 10.0, 10.0)});
+    }
+    Document doc;
+    doc.add(ImportFeature{"assembly.step", std::move(parts)});
+    const FeatureId boss = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, Operation::Join);
+
+    const std::size_t before = geometry::touchSearches();
+    const Model model = recompute(doc);
+    EXPECT_EQ(geometry::touchSearches() - before, 1U) << "only the block it stands in";
+    EXPECT_EQ(model.status.at(boss).health, FeatureHealth::Ok) << model.status.at(boss).message;
+    EXPECT_EQ(model.bodies.size(), kFar + 1U);
+    EXPECT_NEAR(geometry::volume(model.bodies.front().shape), 8000.0 + std::numbers::pi * 25.0 * 5.0, 1e-3);
+}
+
+TEST(Recompute, ToolsKeepSurfaceBodies)
+{
+    const std::vector<geometry::StepPart> parts{
+        {"Left", boxAt({0, 0, 0}, 19.0, 20.0, 10.0)},
+        {"Through", skinAt({15, 5, -10}, 10.0, 10.0, 30.0)},
+        {"Right", boxAt({21, 0, 0}, 19.0, 20.0, 10.0)},
+        {"Away", skinAt({100, 0, 0}, 5.0, 5.0, 5.0)},
+        {"Touching", TopExp_Explorer(boxAt({15, 5, 15}, 10.0, 10.0, 5.0), TopAbs_FACE).Current()},
+        {"Both", togetherWith(skinAt({18, 8, 2}, 4.0, 4.0, 4.0), skinAt({200, 0, 0}, 5.0, 5.0, 5.0))},
+    };
+    const auto check = [&](const char* what, const auto& addTool, std::size_t solids, auto&& changed) {
+        Document doc;
+        doc.add(ImportFeature{"board.step", parts});
+        const double before = totalVolumeOfSolids(recompute(doc));
+        const FeatureId tool = addTool(doc);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Ok) << what << model.status.at(tool).message;
+        EXPECT_TRUE(changed(before, totalVolumeOfSolids(model))) << what;
+        std::size_t left = 0;
+        for (const Body& body : model.bodies) {
+            left += geometry::holdsSolid(body.shape) ? 1 : 0;
+        }
+        EXPECT_EQ(left, solids) << what;
+        for (const geometry::StepPart& part : parts) {
+            if (geometry::holdsSolid(part.shape)) {
+                continue;
+            }
+            EXPECT_EQ(std::ranges::count_if(
+                          model.bodies,
+                          [&](const Body& body) { return body.name == part.name && body.shape.IsSame(part.shape); }),
+                      1)
+                << what << " changed " << part.name;
+        }
+    };
+    const auto extrudeWith = [](Operation op) {
+        return [op](Document& doc) { return addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, op); };
+    };
+    const auto less = [](double before, double after) { return after < before - 1.0; };
+    const auto more = [](double before, double after) { return after > before + 1.0; };
+    check("Cut", extrudeWith(Operation::Cut), 2, less);
+    check("Intersect", extrudeWith(Operation::Intersect), 2, less);
+    check("Join", extrudeWith(Operation::Join), 1, more);
+    check(
+        "Hole",
+        [](Document& doc) {
+            SketchFeature data;
+            data.plane = gp_Ax3(gp_Pnt(0, 0, 10), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+            data.planeName = "Face";
+            const sketch::Id center = data.sketch.addPoint({20, 10});
+            HoleFeature hole;
+            hole.sketch = doc.add(std::move(data));
+            hole.sketchPoints = {center};
+            hole.throughAll = true;
+            return doc.add(std::move(hole));
+        },
+        2, less);
+}
+
+TEST(Recompute, AToolThatMeetsOnlySurfacesTreatsThemAsMissed)
+{
+    const auto run = [](Operation op) {
+        Document doc;
+        doc.add(ImportFeature{"skin.step", {{"Skin", skinAt({10, 0, 0}, 20.0, 20.0, 10.0)}}});
+        const FeatureId tool = addExtrude(doc, addHoleSketch(doc, 5.0), {20, 10}, 15.0, op);
+        const Model model = recompute(doc);
+        return std::pair(model.status.at(tool).message, model.bodies.size());
+    };
+    EXPECT_EQ(run(Operation::Cut), std::pair(std::string("The cut does not intersect any body"), std::size_t{1}));
+    EXPECT_EQ(run(Operation::Intersect),
+              std::pair(std::string("The intersection does not overlap any body"), std::size_t{1}));
+    EXPECT_EQ(run(Operation::Join), std::pair(std::string(), std::size_t{2})) << "a join with no solid adds a body";
+}
+
+TEST(Recompute, ACutStillErasesABodyItRemoves)
+{
+    Document doc;
+    doc.add(ImportFeature{"parts.step",
+                          {{"Gone", boxAt({2, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Gone too", boxAt({10, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Skin", skinAt({20, 2, 2}, 3.0, 3.0, 3.0)},
+                           {"Trimmed", boxAt({30, 0, 0}, 20.0, 20.0, 10.0)},
+                           {"Gone last", boxAt({2, 10, 2}, 3.0, 3.0, 3.0)}}});
+    addExtrude(doc, addBaseSketch(doc), {5, 5}, 10.0, Operation::Cut);
+    const Model model = recompute(doc);
+    ASSERT_EQ(model.bodies.size(), 2u);
+    EXPECT_EQ(model.bodies[0].name, "Skin");
+    EXPECT_EQ(model.bodies[1].name, "Trimmed");
+    EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 10.0 * 20.0 * 10.0, 1e-3);
+}
+
+TEST(Recompute, AToolThatFailsOnOneBodyFailsTheFeature)
+{
+    const std::vector<geometry::StepPart> parts{{"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)},
+                                                {"Broken", boxWithFirstFace(FirstFace::InsideOut)}};
+    const auto run = [&](Operation op) {
+        Document doc;
+        doc.add(ImportFeature{"parts.step", parts});
+        SketchFeature data;
+        data.sketch.addCircle(data.sketch.addPoint({15, 5}), 8.0);
+        const FeatureId sketch = doc.add(std::move(data));
+        const FeatureId tool = addExtrude(doc, sketch, {15, 5}, 5.0, op);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Failed);
+        EXPECT_EQ(model.bodies.size(), parts.size());
+        for (std::size_t i = 0; i < std::min(model.bodies.size(), parts.size()); ++i) {
+            EXPECT_TRUE(model.bodies[i].shape.IsSame(parts[i].shape)) << parts[i].name;
+        }
+        return model.status.at(tool).message;
+    };
+    EXPECT_EQ(run(Operation::Cut), "Broken: Could not check for overlap");
+    EXPECT_EQ(run(Operation::Intersect), "Broken: Could not check for overlap");
+    EXPECT_EQ(run(Operation::Join), "Broken: Join failed");
+}
+
+TEST(Recompute, HolesAroundAnOpenBodyStillCutTheOthers)
+{
+    const TopoDS_Shape open = boxWithFirstFace(FirstFace::Missing);
+    for (const Operation op : {Operation::Cut, Operation::Intersect}) {
+        SCOPED_TRACE(toString(op));
+        Document doc;
+        doc.add(ImportFeature{"parts.step", {{"Open", open}, {"Plate", boxAt({-20, -20, -10}, 50.0, 50.0, 5.0)}}});
+        SketchFeature data;
+        data.plane = gp_Ax3(gp_Pnt(0, 0, -12), gp::DZ(), gp::DX());
+        ExtrudeFeature holes;
+        for (const double x : {-15.0, 25.0}) {
+            for (const double y : {-15.0, 25.0}) {
+                data.sketch.addCircle(data.sketch.addPoint({x, y}), 2.0);
+                holes.profiles.seeds.add({{x, y}});
+            }
+        }
+        holes.profiles.sketch = doc.add(std::move(data));
+        holes.distance = 24.0;
+        holes.operation = op;
+        const FeatureId tool = doc.add(std::move(holes));
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Warning);
+        EXPECT_EQ(model.status.at(tool).message, "Open is not a closed solid, so this feature leaves it as it is");
+        ASSERT_EQ(model.bodies.size(), 2U);
+        EXPECT_TRUE(model.bodies[0].shape.IsSame(open));
+        const double pins = 4.0 * std::numbers::pi * 4.0 * 5.0;
+        EXPECT_NEAR(geometry::volume(model.bodies[1].shape), op == Operation::Cut ? 50.0 * 50.0 * 5.0 - pins : pins,
+                    1e-3);
+    }
+}
+
+TEST(Recompute, AJoinLeavesAnOpenBodyAlone)
+{
+    const TopoDS_Shape open = boxWithFirstFace(FirstFace::Missing);
+    const auto run = [&](const std::vector<geometry::StepPart>& parts, const std::string& message) {
+        Document doc;
+        doc.add(ImportFeature{"parts.step", parts});
+        SketchFeature data;
+        data.sketch.addCircle(data.sketch.addPoint({15, 5}), 8.0);
+        const FeatureId tool = addExtrude(doc, doc.add(std::move(data)), {15, 5}, 5.0, Operation::Join);
+        Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Warning);
+        EXPECT_EQ(model.status.at(tool).message, message);
+        EXPECT_TRUE(model.bodies.at(0).shape.IsSame(open));
+        return model;
+    };
+    const std::string one = "Open is not a closed solid, so this feature leaves it as it is";
+    const TopoDS_Shape whole = boxAt({20, 0, 0}, 20.0, 20.0, 10.0);
+    const Model joined = run({{"Open", open}, {"Whole", whole}}, one);
+    ASSERT_EQ(joined.bodies.size(), 2U);
+    EXPECT_GT(geometry::volume(joined.bodies[1].shape), 4000.0);
+    const Model apart = run({{"Open", open}, {"Open too", open}, {"Far", boxAt({90, 0, 0}, 5.0, 5.0, 5.0)}},
+                            "Open and 1 more are not closed solids, so this feature leaves them as they are");
+    ASSERT_EQ(apart.bodies.size(), 4U);
+    EXPECT_NEAR(geometry::volume(apart.bodies[3].shape), std::numbers::pi * 64.0 * 5.0, 1e-3);
+}
+
+TEST(Recompute, ACutIgnoresAnOpenBodyItDoesNotReach)
+{
+    Document doc;
+    doc.add(ImportFeature{
+        "parts.step",
+        {{"Open", boxWithFirstFace(FirstFace::Missing)}, {"Whole", boxAt({20, 0, 0}, 20.0, 20.0, 10.0)}}});
+    SketchFeature data;
+    data.sketch.addCircle(data.sketch.addPoint({30, 10}), 5.0);
+    const FeatureId sketch = doc.add(std::move(data));
+    const FeatureId tool = addExtrude(doc, sketch, {30, 10}, 10.0, Operation::Cut);
+    const Model model = recompute(doc);
+    EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Ok) << model.status.at(tool).message;
+    ASSERT_EQ(model.bodies.size(), 2U);
+    EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 4000.0 - std::numbers::pi * 25.0 * 10.0, 1e-3);
+}
+
+TEST(Recompute, ToolsRefuseASurfaceBody)
+{
+    const TopoDS_Shape skin = skinAt({0, 0, 0}, 40.0, 20.0, 10.0);
+    PatternFeature pattern;
+    pattern.body = {1, 0};
+    pattern.count = 3;
+    pattern.spacing = 50.0;
+    const gp_Pnt top(20, 10, 10);
+    const gp_Pnt edge(20, 0, 10);
+    const std::vector<std::pair<const char*, FeatureData>> tools{
+        {"Fillet", FilletFeature{{FilletSet{{edge}, 1.0}}}},
+        {"Chamfer", ChamferFeature{{edge}, 1.0}},
+        {"Shell", ShellFeature{{top}, 1.0}},
+        {"Press Pull", OffsetFaceFeature{{top}, 2.0}},
+        {"Pattern", pattern},
+    };
+    for (const auto& [name, data] : tools) {
+        Document doc;
+        doc.add(ImportFeature{"skin.step", {{"Skin", skin}}});
+        const FeatureId tool = doc.add(data);
+        const Model model = recompute(doc);
+        EXPECT_EQ(model.status.at(tool).health, FeatureHealth::Failed) << name;
+        EXPECT_EQ(model.status.at(tool).message, "This feature uses a body made of surfaces, which it can't change")
+            << name;
+        ASSERT_EQ(model.bodies.size(), 1u) << name;
+        EXPECT_TRUE(model.bodies[0].shape.IsSame(skin)) << name;
+    }
+}
+
 TEST(Recompute, RollbackHidesLaterFeatures)
 {
     Document doc = blockWithHole();
@@ -196,6 +557,16 @@ TEST(Recompute, RollbackHidesLaterFeatures)
     const Model model = recompute(doc);
     EXPECT_NEAR(totalVolume(model), 8000.0, 1e-3);
     EXPECT_EQ(model.status.at(doc.features()[3].id).health, FeatureHealth::RolledBack);
+}
+
+TEST(Recompute, StopsBeforeTheNextFeatureWhenAsked)
+{
+    const Document doc = blockWithHole();
+    int asked = 0;
+    const Model model = recompute(doc, nullptr, [&asked] { return ++asked > 2; });
+    EXPECT_EQ(asked, 3);
+    EXPECT_EQ(model.status.size(), 2U);
+    EXPECT_NEAR(totalVolume(model), 8000.0, 1e-3);
 }
 
 TEST(Recompute, SuppressedFeatureIsSkipped)
@@ -209,10 +580,83 @@ TEST(Recompute, MissingProfileFailsOnlyThatFeature)
 {
     Document doc = blockWithHole();
     auto& cut = std::get<ExtrudeFeature>(doc.find(doc.features()[3].id)->data);
-    cut.profiles.seeds = {{100, 100}};
+    cut.profiles.seeds = {{{100, 100}}};
     const Model model = recompute(doc);
     EXPECT_EQ(model.status.at(doc.features()[3].id).health, FeatureHealth::Failed);
     EXPECT_NEAR(totalVolume(model), 8000.0, 1e-3);
+}
+
+TEST(Recompute, ANestedCircleKeepsItsPickWhenItsOldPointLandsInTheRing)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    RevolveFeature revolve;
+    revolve.profiles = {ring.sketch, ring.picks()};
+    revolve.axis = {AxisKind::Z, 0, 0};
+    const FeatureId revolved = ring.doc.add(std::move(revolve));
+    ring.doc.find(ring.extrude)->suppressed = true;
+
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().point(ring.curves().curve(small)->points.front())->pos = {40, 0};
+    const double area = std::numbers::pi * 9.0;
+    const Model model = recompute(ring.doc);
+    ASSERT_EQ(model.status.at(revolved).health, FeatureHealth::Ok) << model.status.at(revolved).message;
+    EXPECT_NEAR(totalVolume(model), area * 2.0 * std::numbers::pi * 40.0, 1e-2);
+
+    ring.doc.find(revolved)->suppressed = true;
+    ring.doc.find(ring.extrude)->suppressed = false;
+    ring.expectVolume(area * 10.0, "extrude");
+}
+
+TEST(Recompute, APickFollowsAFilletedCornerAndANewHole)
+{
+    PickedSketch block = pickedAt(addBaseSketch, {5, 5});
+    sketch::Sketch& s = block.curves();
+    const sketch::Id corner = s.curves().begin()->second.points.front();
+    const std::optional<sketch::Sketch> rounded = sketch::filletCorner(s, corner, 2.0);
+    ASSERT_TRUE(rounded);
+    s = *rounded;
+    const double roundedVolume = 8000.0 - ((4.0 - std::numbers::pi) * 10.0);
+    block.expectVolume(roundedVolume, "fillet");
+
+    s.addCircle(s.addPoint({5, 5}), 1.0);
+    block.expectVolume(roundedVolume - (std::numbers::pi * 10.0), "hole over the old point");
+}
+
+TEST(Recompute, ASplitOrDeletedProfileFailsInsteadOfGuessing)
+{
+    PickedSketch block = pickedAt(addBaseSketch, {5, 5});
+    const Document whole = block.doc;
+    block.curves().addLine(block.curves().addPoint({20, -5}), block.curves().addPoint({20, 25}));
+    block.expectFails("line across the rectangle");
+    block.doc = whole;
+    block.curves().remove(block.curves().curves().begin()->first);
+    block.expectFails("side deleted");
+
+    PickedSketch disk = pickedAt([](Document& doc) { return addHoleSketch(doc, 5.0); }, {20, 10});
+    disk.curves().addLine(disk.curves().addPoint({10, 9}), disk.curves().addPoint({30, 9}));
+    disk.expectFails("chord across the circle");
+}
+
+TEST(Recompute, APickWhoseCurvesAreAllGoneFails)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    const Document whole = ring.doc;
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().curve(small)->construction = true;
+    ring.expectFails("circle made construction");
+    ring.doc = whole;
+    ring.curves().remove(small);
+    ring.expectFails("circle deleted");
+}
+
+TEST(Recompute, APickWithoutCurvesResolvesByPoint)
+{
+    PickedSketch ring = pickedAt(addRingSketch, {60, 0});
+    std::get<ExtrudeFeature>(ring.doc.find(ring.extrude)->data).profiles.seeds = {{{60, 0}}};
+    ring.expectVolume(std::numbers::pi * 90.0, "point in the small circle");
+    const sketch::Id small = ring.curves().curves().rbegin()->first;
+    ring.curves().remove(small);
+    ring.expectVolume(std::numbers::pi * 4000.0, "point in what is left");
 }
 
 TEST(Recompute, RevolveAroundSketchLine)
@@ -232,7 +676,7 @@ TEST(Recompute, RevolveAroundSketchLine)
     const FeatureId sketch = doc.add(std::move(data));
 
     RevolveFeature revolve;
-    revolve.profiles = {sketch, {{5, 15}}};
+    revolve.profiles = {sketch, {{{5, 15}}}};
     revolve.axis = {AxisKind::SketchLine, sketch, axisLine};
     revolve.bodyName = doc.takeBodyName();
     doc.add(std::move(revolve));
@@ -457,6 +901,35 @@ TEST(Serialization, ImportedBodySurvivesSaveAndLoad)
     EXPECT_EQ(reloaded.stepParts().front().path, path);
 }
 
+TEST(Serialization, SurfaceBodySurvivesSaveAndLoad)
+{
+    const kalve137::geometry::Color red{0.8, 0.1, 0.1};
+    const kalve137::geometry::Color blue{0.2, 0.4, 0.8};
+    const std::vector<std::string> path{"Rig", "Arm"};
+    const TopoDS_Shape jack = togetherWith(skinAt({5, 5, -5}, 5.0, 5.0, 20.0), skinAt({100, 0, 0}, 5.0, 5.0, 5.0));
+    kalve137::geometry::FaceColors marked;
+    marked.set(TopoDS::Face(TopExp_Explorer(jack, TopAbs_FACE).Current()), blue);
+    Document doc;
+    doc.add(ImportFeature{"jack.step",
+                          {{"Jack", jack, red, marked, path},
+                           {"Block", kalve137::geometry::makeBox(10.0, 20.0, 30.0), std::nullopt, {}, path}}});
+    addExtrude(doc, addBaseSketch(doc), {5, 5}, 10.0, Operation::Cut);
+
+    ShapeStore shapes;
+    const std::string text = toJson(doc, shapes);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+    const Model model = recompute(fromJson(text, shapes));
+    ASSERT_EQ(model.bodies.size(), 2u);
+    const Body& read = model.bodies.front();
+    EXPECT_EQ(read.name, "Jack");
+    EXPECT_EQ(read.path, path);
+    EXPECT_EQ(read.color, red);
+    EXPECT_EQ(read.faceColors.toIndices(read.shape), marked.toIndices(jack));
+    EXPECT_FALSE(kalve137::geometry::holdsSolid(read.shape));
+    EXPECT_EQ(kalve137::geometry::looseSurfaces(read.shape).size(), 2u);
+    EXPECT_NEAR(kalve137::geometry::area(read.shape), kalve137::geometry::area(jack), 1e-6);
+}
+
 TEST(Serialization, ImportMakesOneBodyPerPart)
 {
     Document doc;
@@ -543,6 +1016,65 @@ TEST(Serialization, DimensionLabelsRoundTrip)
     EXPECT_FALSE(read.constraint(automatic)->labelOffset);
 }
 
+TEST(Serialization, ANewCurveNeverTakesTheIdOfADeletedOne)
+{
+    Document doc = blockWithHole();
+    const FeatureId base = doc.features().front().id;
+    sketch::Sketch& s = std::get<SketchFeature>(doc.find(base)->data).sketch;
+    ShapeStore shapes;
+    const auto savedSketch = [&] {
+        return nlohmann::json::parse(toJson(doc, shapes))["features"][0]["data"]["sketch"];
+    };
+    EXPECT_FALSE(savedSketch().contains("next_id"));
+
+    const sketch::Id deleted = s.addCircle(s.addPoint({20, 10}), 3.0);
+    s.remove(deleted);
+    EXPECT_EQ(savedSketch()["next_id"], deleted + 1);
+    Document loaded = fromJson(toJson(doc, shapes), shapes);
+    EXPECT_EQ(toJson(loaded, shapes), toJson(doc, shapes));
+    sketch::Sketch& read = std::get<SketchFeature>(loaded.find(base)->data).sketch;
+    EXPECT_GT(read.addCircle(sketch::kOriginId, 3.0), deleted);
+
+    nlohmann::json lowered = nlohmann::json::parse(toJson(doc, shapes));
+    lowered["features"][0]["data"]["sketch"]["next_id"] = 2;
+    const Document raised = fromJson(lowered.dump(), shapes);
+    const sketch::Sketch& kept = std::get<SketchFeature>(raised.find(base)->data).sketch;
+    EXPECT_EQ(kept.nextId(), kept.curves().rbegin()->first + 1);
+}
+
+TEST(Serialization, ProfileCurvesRoundTripAndDamagedOnesAreRefused)
+{
+    Document doc = blockWithHole();
+    ShapeStore shapes;
+    const auto profilesOf = [](nlohmann::json& design) -> nlohmann::json& {
+        return design["features"][1]["data"]["profiles"];
+    };
+    nlohmann::json plain = nlohmann::json::parse(toJson(doc, shapes));
+    EXPECT_FALSE(profilesOf(plain).contains("curves"));
+
+    keyProfiles(doc, recompute(doc));
+    const std::string text = toJson(doc, shapes);
+    nlohmann::json good = nlohmann::json::parse(text);
+    EXPECT_EQ(profilesOf(good)["curves"].size(), 1U);
+    EXPECT_EQ(profilesOf(good)["curves"][0].size(), 4U);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+
+    const auto rejects = [&](const char* what, const nlohmann::json& curves) {
+        nlohmann::json design = good;
+        profilesOf(design)["curves"] = curves;
+        try {
+            fromJson(design.dump(), shapes);
+            ADD_FAILURE() << what << " loaded";
+        } catch (const std::runtime_error& error) {
+            EXPECT_NE(std::string(error.what()).find("damaged"), std::string::npos) << what << ": " << error.what();
+        }
+    };
+    rejects("fewer keys than picks", nlohmann::json::array());
+    rejects("curve 0", {{0}});
+    rejects("a word for a curve", {{"six"}});
+    rejects("no list", 6);
+}
+
 TEST(Serialization, RejectsOtherFiles)
 {
     ShapeStore shapes;
@@ -608,6 +1140,29 @@ TEST(Serialization, OffsetRoundTripsWithItsSides)
     EXPECT_EQ(constraint->sides, s.constraint(offset->constraint)->sides);
     EXPECT_EQ(constraint->joints, s.constraint(offset->constraint)->joints);
     EXPECT_NEAR(totalVolume(recompute(loaded)), kBlockWithHoleVolume, 1e-3);
+}
+
+TEST(Serialization, AngleRoundTripsWithAndWithoutSides)
+{
+    ShapeStore shapes;
+    const nlohmann::json good = nlohmann::json::parse(toJson(blockWithHole(), shapes));
+    const auto expectKept = [&](const std::vector<int>& sides) {
+        nlohmann::json design = good;
+        nlohmann::json& s = design["features"][0]["data"]["sketch"];
+        nlohmann::json angle = {{"id", 900}, {"kind", "angle"}, {"value", 90.0}};
+        angle["refs"] = {s["curves"][0]["id"], s["curves"][1]["id"]};
+        if (!sides.empty()) {
+            angle["sides"] = sides;
+        }
+        s["constraints"].push_back(angle);
+        const nlohmann::json saved = nlohmann::json::parse(toJson(fromJson(design.dump(), shapes), shapes));
+        EXPECT_EQ(saved["features"][0]["data"]["sketch"]["constraints"].back(), angle);
+    };
+    expectKept({});
+    expectKept({-1, 1});
+    EXPECT_THROW(expectKept({1}), std::runtime_error);
+    EXPECT_THROW(expectKept({1, 1, 1}), std::runtime_error);
+    EXPECT_THROW(expectKept({1, 0}), std::runtime_error);
 }
 
 TEST(Serialization, RejectsDamagedOffsets)
@@ -719,10 +1274,11 @@ TEST(Serialization, ProjectionsRoundTripWithTheirLinks)
     EXPECT_EQ(projections[0]["kind"], "edge");
     EXPECT_EQ(projections[0]["curve"], links[0].curve);
     EXPECT_FALSE(projections[0].contains("point"));
-    EXPECT_EQ(projections[0]["ref"]["names"].size(), 2U);
+    EXPECT_EQ(projections[0]["ref"]["faces"].size(), 2U);
+    EXPECT_EQ(projections[0]["ref"]["kind"], "line");
     EXPECT_EQ(projections[2]["kind"], "vertex");
     EXPECT_EQ(projections[2]["point"], links[2].point);
-    EXPECT_EQ(projections[2]["ref"]["names"].size(), 3U);
+    EXPECT_EQ(projections[2]["ref"]["faces"].size(), 3U);
     const auto projectedIn = [](const nlohmann::json& list) {
         return std::ranges::count_if(list, [](const nlohmann::json& j) { return j.value("projected", false); });
     };
@@ -737,7 +1293,7 @@ TEST(Serialization, ProjectionsRoundTripWithTheirLinks)
         EXPECT_EQ(read[i].kind, links[i].kind);
         EXPECT_EQ(read[i].curve, links[i].curve);
         EXPECT_EQ(read[i].point, links[i].point);
-        EXPECT_EQ(read[i].ref.names, links[i].ref.names);
+        EXPECT_EQ(read[i].ref.faces, links[i].ref.faces);
         EXPECT_TRUE(read[i].ref.point.IsEqual(links[i].ref.point, 1e-12));
     }
     EXPECT_NEAR(totalVolume(recompute(loaded)), kBlockWithHoleVolume, 1e-3);
@@ -785,7 +1341,26 @@ TEST(Serialization, RejectsDamagedProjections)
     rejects("no ref", [](nlohmann::json& p, nlohmann::json&) { p[0].erase("ref"); });
     rejects("ref without a point", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["point"] = nullptr; });
     rejects("bare point ref", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"] = p[0]["ref"]["point"]; });
-    rejects("ref without names", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("names"); });
+    rejects("ref without names", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("faces"); });
+    rejects("face without a name", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["faces"][1].clear(); });
+    rejects("no faces", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["faces"].clear(); });
+    rejects("ref without a kind", [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"].erase("kind"); });
+    for (const auto& [of, apart] : {std::pair{1, 2.0}, std::pair{2, -1.0}}) {
+        rejects("twin out of range", [&](nlohmann::json& p, nlohmann::json&) {
+            p[0]["ref"]["twin"] = {{"of", of}, {"from_middle", {0, 0, 1}}, {"apart", apart}};
+        });
+    }
+    rejects("twin merged by a number", [](nlohmann::json& p, nlohmann::json&) {
+        p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"merged", 1}};
+    });
+    rejects("twin lost by a number", [](nlohmann::json& p, nlohmann::json&) {
+        p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"lost", 1}};
+    });
+    rejects("twin beside a number", [](nlohmann::json& p, nlohmann::json&) {
+        p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}, {"apart", 1}, {"beside", {1}}};
+    });
+    rejects("twin without the others",
+            [](nlohmann::json& p, nlohmann::json&) { p[0]["ref"]["twin"] = {{"of", 2}, {"from_middle", {0, 0, 1}}}; });
 
     nlohmann::json unknown = good;
     unknown["features"].back()["data"]["projections"][0]["kind"] = "face";
@@ -861,6 +1436,27 @@ TEST(UndoStack, UndoAndRedoRestoreSnapshots)
     undo.undo(doc);
     EXPECT_TRUE(doc.features().empty());
     EXPECT_FALSE(undo.canUndo());
+}
+
+TEST(UndoStack, ForgetsASaveThatFellOffTheEnd)
+{
+    Document doc;
+    UndoStack undo(2);
+    undo.push("One", doc);
+    undo.markSaved();
+    undo.push("Two", doc);
+    undo.push("Three", doc);
+    undo.undo(doc);
+    EXPECT_FALSE(undo.isSaved());
+    undo.undo(doc);
+    EXPECT_TRUE(undo.isSaved()) << "Save is still the oldest state";
+    undo.redo(doc);
+    undo.redo(doc);
+    undo.push("Four", doc);
+    undo.undo(doc);
+    undo.undo(doc);
+    EXPECT_FALSE(undo.canUndo());
+    EXPECT_FALSE(undo.isSaved());
 }
 
 TEST(Project, CreateSaveAndList)

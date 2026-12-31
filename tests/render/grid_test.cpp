@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace {
@@ -104,6 +105,46 @@ TEST(GridLayout, FadeStartsAtAThirdOfTheRadius)
     EXPECT_DOUBLE_EQ(gridFade(layout, 30.0, 0.0), 0.0);
     EXPECT_DOUBLE_EQ(gridFade(layout, 100.0, 0.0), 1.0);
     EXPECT_GT(gridFade(layout, 0.0, 70.0), 0.4);
+}
+
+std::vector<std::string> labelTexts(const std::vector<GridLabel>& labels, bool alongV)
+{
+    std::vector<std::string> texts;
+    for (const GridLabel& label : labels) {
+        if (label.alongV == alongV) {
+            texts.push_back(label.text);
+        }
+    }
+    return texts;
+}
+
+TEST(GridLayout, LabelsNameMajorLinesWithinHalfTheRadiusBesideTheAxes)
+{
+    const std::vector<GridLabel> labels = gridLabels({1.0, {10.0, -5.0}, 42.0});
+    EXPECT_EQ(labelTexts(labels, false), (std::vector<std::string>{"-10", "-5", "5", "10", "15", "20", "25", "30"}));
+    EXPECT_EQ(labelTexts(labels, true), (std::vector<std::string>{"-25", "-20", "-15", "-10", "-5", "5", "10", "15"}));
+    for (const GridLabel& label : labels) {
+        const double along = label.alongV ? label.at.v : label.at.u;
+        const double across = label.alongV ? label.at.u : label.at.v;
+        EXPECT_DOUBLE_EQ(along, std::stod(label.text));
+        EXPECT_DOUBLE_EQ(across, -0.4) << label.text;
+    }
+}
+
+TEST(GridLayout, LabelsKeepOnlyTheDecimalsTheStepNeeds)
+{
+    EXPECT_EQ(labelTexts(gridLabels({0.05, {0.0, 0.0}, 1.2}), false),
+              (std::vector<std::string>{"-0.5", "-0.25", "0.25", "0.5"}));
+    EXPECT_EQ(labelTexts(gridLabels({2.5, {0.0, 0.0}, 50.0}), true),
+              (std::vector<std::string>{"-25", "-12.5", "12.5", "25"}));
+}
+
+TEST(GridLayout, AnAxisFarFromTheCenterHasNoLabels)
+{
+    const std::vector<GridLabel> labels = gridLabels({1.0, {0.0, 60.0}, 100.0});
+    EXPECT_TRUE(labelTexts(labels, false).empty());
+    EXPECT_FALSE(labelTexts(labels, true).empty());
+    EXPECT_TRUE(gridLabels({}).empty());
 }
 
 } // namespace

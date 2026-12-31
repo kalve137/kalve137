@@ -4,6 +4,8 @@
 
 #include "camera/navigator.h"
 
+#include "camera/views.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -23,6 +25,21 @@ constexpr double kMaxZoomSize = 1e12;
 constexpr double kAngular = 1e-12;
 constexpr double kPitchMargin = kPi / 180.0;
 constexpr double kResolution = std::numeric_limits<double>::min();
+constexpr double kTouchClickThreshold = 3.0;
+constexpr double kTouchRotationThreshold = 6.0;
+constexpr double kTouchPanThreshold = 4.0;
+constexpr double kTouchZoomThreshold = 6.0;
+constexpr double kTouchZoomRatio = 0.13;
+
+bool isFinite(const ScreenPoint& point)
+{
+    return std::isfinite(point.x) && std::isfinite(point.y);
+}
+
+Pixel truncated(double x, double y)
+{
+    return {static_cast<int>(x), static_cast<int>(y)};
+}
 
 double clampZoom(double coefficient, const Vec3& size)
 {
@@ -115,8 +132,11 @@ void Navigator::buttons(const Pixel& pixel, unsigned buttons, unsigned modifiers
     m_gesture = gestureFor(m_navigation.preset, buttons, modifiers);
     if (m_gesture == Gesture::Orbit) {
         m_startOrbit = true;
-    } else if (m_gesture == Gesture::Pan) {
-        m_startPan = true;
+    } else {
+        m_orbitPivot.reset();
+        if (m_gesture == Gesture::Pan) {
+            m_startPan = true;
+        }
     }
 }
 
@@ -183,8 +203,134 @@ void Navigator::wheel(const Pixel& pixel, double notches)
     addZoom(zoom);
 }
 
+void Navigator::touchDown(std::uint64_t id, const ScreenPoint& point)
+{
+    if (!isFinite(point) || point.x + 0.5 < 0.0 || point.y + 0.5 < 0.0 ||
+        std::ranges::any_of(m_touches, [id](const Touch& touch) { return touch.id == id; })) {
+        return;
+    }
+    m_touches.push_back({id, point, point});
+    m_touchesChanged = true;
+    m_tap.reset();
+    if (m_touches.size() == 1) {
+        m_tap = point;
+        m_touchOrbitStart = true;
+        m_touchOrbitFrom = {point.x, point.y};
+    } else if (m_touches.size() == 2) {
+        m_orbitPivot.reset();
+        m_touchPanStart = true;
+        m_touchPanFrom = truncated(point.x, point.y);
+    }
+}
+
+void Navigator::touchMove(std::uint64_t id, const ScreenPoint& point)
+{
+    const auto touch = std::ranges::find_if(m_touches, [id](const Touch& each) { return each.id == id; });
+    if (touch == m_touches.end() || !isFinite(point)) {
+        return;
+    }
+    touch->to = point;
+    m_touchesChanged = true;
+    if (m_touches.size() == 1 && m_tap &&
+        std::max(std::abs(m_tap->x - point.x), std::abs(m_tap->y - point.y)) > kTouchClickThreshold) {
+        m_tap.reset();
+    }
+}
+
+std::optional<Pixel> Navigator::touchUp(std::uint64_t id)
+{
+    const auto touch = std::ranges::find_if(m_touches, [id](const Touch& each) { return each.id == id; });
+    if (touch == m_touches.end()) {
+        return std::nullopt;
+    }
+    m_touches.erase(touch);
+    m_touchesChanged = true;
+    if (m_touches.size() == 1) {
+        Touch& left = m_touches.front();
+        left.to = left.from;
+        m_touchOrbitStart = true;
+        m_touchOrbitFrom = {left.to.x, left.to.y};
+    } else if (m_touches.size() == 2) {
+        m_touchPanStart = true;
+        m_touchPanFrom = truncated(m_touches.front().to.x, m_touches.front().to.y);
+    } else if (m_touches.empty()) {
+        m_orbitPivot.reset();
+        const std::optional<ScreenPoint> tap = std::exchange(m_tap, std::nullopt);
+        if (tap) {
+            return truncated(tap->x, tap->y);
+        }
+    }
+    return std::nullopt;
+}
+
+void Navigator::touchCancel()
+{
+    m_touches.clear();
+    m_touchesChanged = false;
+    m_tap.reset();
+    m_orbitPivot.reset();
+    m_touchOrbitStart = false;
+    m_touchPanStart = false;
+}
+
+void Navigator::applyTouches()
+{
+    if (!std::exchange(m_touchesChanged, false)) {
+        return;
+    }
+    if (m_touches.size() == 1) {
+        Touch& touch = m_touches.front();
+        if (std::abs(touch.to.x - touch.from.x) + std::abs(touch.to.y - touch.from.y) > kTouchRotationThreshold) {
+            if (std::exchange(m_touchOrbitStart, false)) {
+                m_pending.orbitStart = true;
+                m_pending.orbitFrom = m_touchOrbitFrom;
+            }
+            m_pending.orbitRotate = true;
+            m_pending.orbitTo = {m_touchOrbitFrom.x + (touch.to.x - m_touchOrbitFrom.x) * kOrbitAcceleration,
+                                 m_touchOrbitFrom.y + (touch.to.y - m_touchOrbitFrom.y) * kOrbitAcceleration};
+            touch.from = touch.to;
+        }
+        return;
+    }
+    if (m_touches.size() != 2) {
+        return;
+    }
+    Touch& first = m_touches[0];
+    Touch& last = m_touches[1];
+    const double startX = (first.from.x + last.from.x) / 2.0;
+    const double startY = (first.from.y + last.from.y) / 2.0;
+    const double moveX = (first.to.x + last.to.x) / 2.0 - startX;
+    const double moveY = (first.to.y + last.to.y) / 2.0 - startY;
+    const double grow = std::hypot(first.to.x - last.to.x, first.to.y - last.to.y) -
+                        std::hypot(first.from.x - last.from.x, first.from.y - last.from.y);
+    bool consumed = false;
+    if (std::abs(grow) > kTouchZoomThreshold) {
+        addZoom({truncated(startX, startY), grow * kTouchZoomRatio});
+        consumed = true;
+    }
+    if (std::abs(moveX) + std::abs(moveY) > kTouchPanThreshold) {
+        if (std::exchange(m_touchPanStart, false)) {
+            m_pending.panStart = true;
+            m_pending.panFrom = m_touchPanFrom;
+        }
+        const Pixel step{static_cast<int>(moveX), static_cast<int>(-moveY)};
+        if (m_pending.pan) {
+            m_pending.panDelta = {m_pending.panDelta.x + step.x, m_pending.panDelta.y + step.y};
+        } else {
+            m_pending.pan = true;
+            m_pending.panDelta = step;
+        }
+        consumed = true;
+    }
+    if (consumed) {
+        first.from = first.to;
+        last.from = last.to;
+    }
+}
+
 void Navigator::reset()
 {
+    touchCancel();
     m_pending = {};
     m_gesture.reset();
     m_pressed = NoButton;
@@ -195,7 +341,7 @@ void Navigator::reset()
 
 bool Navigator::hasPending() const
 {
-    return m_pending.orbitStart || m_pending.orbitRotate || m_pending.panStart || m_pending.pan ||
+    return m_touchesChanged || m_pending.orbitStart || m_pending.orbitRotate || m_pending.panStart || m_pending.pan ||
            !m_pending.zooms.empty();
 }
 
@@ -210,6 +356,7 @@ void Navigator::addZoom(const Zoom& zoom)
 
 bool Navigator::flush(Camera& camera, const Viewport& viewport, const NavigationScene& scene)
 {
+    applyTouches();
     const Pending input = std::exchange(m_pending, {});
     if (!viewport.isValid() || !camera.isUsable()) {
         return false;
@@ -243,7 +390,11 @@ bool Navigator::flush(Camera& camera, const Viewport& viewport, const Navigation
             pivot = scene.pick(camera, viewport, from, true);
         }
         m_pivot = pivot ? *pivot : scene.gravityPoint(camera, viewport);
+        m_orbitPivot = m_pivot;
         m_orbitStart = camera;
+        if (m_navigation.constrainedOrbit) {
+            level(m_orbitStart, m_pivot);
+        }
         m_orbitFrom = input.orbitFrom;
     }
     if (input.orbitRotate) {

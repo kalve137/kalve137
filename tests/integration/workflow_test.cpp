@@ -76,7 +76,7 @@ Bracket buildBracket()
     b.base = b.doc.add(std::move(base));
 
     ExtrudeFeature pad;
-    pad.profiles = {b.base, {{5, 5}}};
+    pad.profiles = {b.base, {{{5, 5}}}};
     pad.distance = kHeight;
     pad.bodyName = b.doc.takeBodyName();
     b.doc.add(std::move(pad));
@@ -93,7 +93,7 @@ Bracket buildBracket()
     b.holeSketch = b.doc.add(std::move(hole));
 
     ExtrudeFeature cut;
-    cut.profiles = {b.holeSketch, {{15, 15}}};
+    cut.profiles = {b.holeSketch, {{{15, 15}}}};
     cut.distance = -kHeight;
     cut.operation = Operation::Cut;
     b.doc.add(std::move(cut));

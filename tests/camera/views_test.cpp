@@ -13,13 +13,16 @@
 #include <Bnd_Box.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <gp.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Dir.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -114,6 +117,89 @@ TEST(Views, OrientKeepsTheOriginOnScreen)
     const Vec3 after = camera.worldToView({});
     EXPECT_NEAR(after.x, before.x, 1e-9);
     EXPECT_NEAR(after.y, before.y, 1e-9);
+}
+
+TEST(Views, FacesACubeDirectionWithTheUpTheOldViewPicks)
+{
+    const std::vector<Vec3> ups{{0.0, 0.0, 1.0}, {0.3, 0.2, -1.0}, {1.0, 0.4, 0.1}, {-1.0, 0.1, 0.2}, {0.2, -1.0, 0.5}};
+    for (const Projection projection : {Projection::Perspective, Projection::Orthographic}) {
+        for (const Vec3& up : ups) {
+            for (int place = 0; place < 27; ++place) {
+                const int layer = place / 9;
+                const int row = (place / 3) % 3;
+                const int column = place % 3;
+                const Vec3 toward{layer - 1.0, row - 1.0, column - 1.0};
+                if (toward == Vec3{}) {
+                    continue;
+                }
+                Camera ours = placed(projection);
+                ours.setUp(up);
+                ours.orthogonalizeUp();
+                const Camera before = ours;
+                camera::faceDirection(ours, toward);
+
+                const gp_Dir back = toDir(toward);
+                const bool polar = toward.x == 0.0 && toward.y == 0.0;
+                const gp_Dir hint = polar ? gp_Dir(0.0, toward.z, 0.0) : gp::DZ();
+                const gp_Dir upright = back.Crossed(hint.Crossed(back));
+                const gp_Ax1 ahead(gp::Origin(), back.Reversed());
+                gp_Dir best = upright;
+                for (const double quarter : {1.0, 2.0, 3.0}) {
+                    const gp_Dir turned = upright.Rotated(ahead, quarter * std::numbers::pi / 2.0);
+                    if (turned.Angle(toDir(before.up())) < best.Angle(toDir(before.up())) - 1e-9) {
+                        best = turned;
+                    }
+                }
+                test::expectNear(ours.direction(), back.Reversed().XYZ(), kTolerance);
+                test::expectNear(ours.up(), best.XYZ(), kTolerance);
+                EXPECT_LT(camera::distance(ours.center(), before.center()), 1e-9);
+                EXPECT_NEAR(ours.scale(), before.scale(), 1e-9);
+            }
+        }
+    }
+}
+
+TEST(Views, FacingTheSameDirectionAgainResetsTheUp)
+{
+    Camera camera = placed(Projection::Orthographic);
+    camera.setUp({1.0, 0.0, 0.0});
+    camera::faceDirection(camera, {0.0, 0.0, 1.0});
+    EXPECT_LT(camera::distance(camera.up(), {1.0, 0.0, 0.0}), kTolerance);
+    camera::faceDirection(camera, {0.0, 0.0, 1.0});
+    EXPECT_LT(camera::distance(camera.up(), {0.0, 1.0, 0.0}), kTolerance);
+    const Camera before = camera;
+    camera::faceDirection(camera, {});
+    camera::faceDirection(camera, {std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0});
+    EXPECT_EQ(camera.direction(), before.direction());
+    EXPECT_EQ(camera.up(), before.up());
+}
+
+TEST(Views, TellsWhetherTheDesignIsInView)
+{
+    const camera::Box box{{-50.0, -20.0, -10.0}, {50.0, 20.0, 10.0}};
+    for (const Projection projection : {Projection::Perspective, Projection::Orthographic}) {
+        Camera camera = placed(projection);
+        EXPECT_TRUE(camera::showsAll(camera, std::nullopt));
+        EXPECT_FALSE(camera::showsAny(camera, std::nullopt));
+        ASSERT_TRUE(camera::fit(camera, box));
+        EXPECT_TRUE(camera::showsAll(camera, box));
+        EXPECT_TRUE(camera::showsAny(camera, box));
+
+        Camera close = camera;
+        close.setScale(camera.scale() / 4.0);
+        EXPECT_FALSE(camera::showsAll(close, box));
+        EXPECT_TRUE(camera::showsAny(close, box));
+
+        Camera aside = camera;
+        aside.translateInView(camera.viewDimensions().x * 2.0, 0.0);
+        EXPECT_FALSE(camera::showsAll(aside, box));
+        EXPECT_FALSE(camera::showsAny(aside, box));
+    }
+    Camera past = placed(Projection::Perspective);
+    ASSERT_TRUE(camera::fit(past, box));
+    past.setEyeAndCenter(past.eye() + past.direction() * 1000.0, past.center() + past.direction() * 1000.0);
+    EXPECT_FALSE(camera::showsAll(past, box));
+    EXPECT_FALSE(camera::showsAny(past, box));
 }
 
 TEST(Views, LooksAtAPlaneLikeTheOldView)
@@ -220,4 +306,26 @@ TEST(Transition, EndsOnTheTargetAndCopesWithBadTime)
     EXPECT_EQ(transition.at(-1.0).eye(), start.eye());
     const camera::Transition instant(start, end, 0.0);
     EXPECT_EQ(instant.at(0.0).eye(), end.eye());
+}
+
+TEST(CameraViews, CenterMovesToTheDepthOfAPointWithoutChangingThePicture)
+{
+    for (const Projection projection : {Projection::Orthographic, Projection::Perspective}) {
+        const Camera before = placed(projection);
+        Camera camera = before;
+        const Vec3 point = before.center() + before.direction() * -90.0 + before.up() * 25.0;
+        ASSERT_TRUE(camera::centerAtDepthOf(camera, point));
+        EXPECT_NEAR(dot(camera.center() - point, before.direction()), 0.0, kTolerance);
+        EXPECT_LT(distance(camera.direction(), before.direction()), kTolerance);
+        for (const Vec3& seen : {point, Vec3{0.0, 0.0, 0.0}, Vec3{40.0, -20.0, 15.0}}) {
+            const Vec3 was = before.project(seen);
+            const Vec3 is = camera.project(seen);
+            EXPECT_NEAR(is.x, was.x, kTolerance);
+            EXPECT_NEAR(is.y, was.y, kTolerance);
+        }
+    }
+    Camera behind = placed(Projection::Perspective);
+    const Vec3 center = behind.center();
+    EXPECT_FALSE(camera::centerAtDepthOf(behind, behind.eye() - behind.direction() * 10.0));
+    EXPECT_LT(distance(behind.center(), center), kTolerance);
 }

@@ -3,25 +3,31 @@
 
 #pragma once
 
-#include "viewer/view_turn.h"
+#include "app/theme/theme.h"
+#include "camera/navigation.h"
 
 #include <QObject>
+#include <QPoint>
 
 #include <vector>
 
 class QAbstractButton;
-
-namespace kalve137::viewer {
-class OcctViewWidget;
-}
+class QWidget;
 
 namespace kalve137::app {
+
+inline constexpr int kArrowHitSize = theme::kRowIconSize + theme::kSpaceS;
+inline constexpr int kArrowDistance = theme::kSpaceXl + theme::kSpaceXs;
+inline constexpr int kArrowHoverMargin = 40;
+
+class CameraCommands;
+class ViewProjection;
 
 class ViewCubeArrows : public QObject {
     Q_OBJECT
 
 public:
-    explicit ViewCubeArrows(viewer::OcctViewWidget* view);
+    ViewCubeArrows(const ViewProjection& projection, CameraCommands& commands);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -29,15 +35,16 @@ protected:
 private:
     struct Arrow {
         QAbstractButton* button = nullptr;
-        viewer::ViewTurn turn;
+        camera::ViewTurn turn;
     };
 
-    void add(QAbstractButton* button, viewer::ViewTurn turn, const QString& name);
+    void add(QAbstractButton* button, camera::ViewTurn turn, const QString& name);
     void place() const;
-    void refresh() const;
-    bool wanted() const;
+    void refresh(QPoint pointer) const;
+    bool wanted(QPoint pointer) const;
 
-    viewer::OcctViewWidget* m_view;
+    QWidget* m_canvas;
+    CameraCommands* m_commands;
     std::vector<Arrow> m_arrows;
 };
 

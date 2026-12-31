@@ -26,9 +26,11 @@ namespace kalve137::render {
 
 using namespace rhi_backend_detail;
 
-RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::facePipeline(QRhiRenderPassDescriptor* pass, int samples, bool cull,
-                                                                 bool biased, bool transparent) const
+RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::facePipeline(QRhiRenderPassDescriptor* pass, int samples,
+                                                                 int variant, bool transparent) const
 {
+    const bool cull = (variant & kCulled) != 0;
+    const bool biased = (variant & kBiased) != 0;
     const QShader vertex = loadShader(QStringLiteral("body.vert"));
     const QShader fragment = loadShader(QStringLiteral("body.frag"));
     if (!vertex.isValid() || !fragment.isValid()) {
@@ -60,6 +62,13 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::facePipeline(QRhiRenderPassD
         blend.srcAlpha = QRhiGraphicsPipeline::One;
         blend.dstAlpha = QRhiGraphicsPipeline::Zero;
         result->setTargetBlends({blend});
+    }
+    if ((variant & kUnderProfiles) != 0) {
+        const QRhiGraphicsPipeline::StencilOpState unmarked{.compareOp = QRhiGraphicsPipeline::Equal};
+        result->setStencilTest(true);
+        result->setStencilFront(unmarked);
+        result->setStencilBack(unmarked);
+        result->setFlags(QRhiGraphicsPipeline::UsesStencilRef);
     }
     result->setSampleCount(samples);
     result->setShaderResourceBindings(transparent ? m_transparentLayout.get() : m_layout.get());
@@ -237,8 +246,16 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
                               {1, 4, QRhiVertexInputAttribute::UNormByte4, offsetof(Handle, outline)},
                               {1, 5, QRhiVertexInputAttribute::UNormByte4, offsetof(Handle, glow)},
                               {1, 6, QRhiVertexInputAttribute::Float4, offsetof(Handle, arrow)},
-                              {1, 7, QRhiVertexInputAttribute::Float2, offsetof(Handle, stroke)}});
+                              {1, 7, QRhiVertexInputAttribute::Float2, offsetof(Handle, stroke)},
+                              {1, 8, QRhiVertexInputAttribute::Float, offsetof(Handle, ring)}});
         result->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+        break;
+    case Input::CubeLabels:
+        layout.setBindings({QRhiVertexInputBinding(sizeof(CubeLabelVertex))});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, offsetof(CubeLabelVertex, position)},
+                              {0, 1, QRhiVertexInputAttribute::Float2, offsetof(CubeLabelVertex, texel)},
+                              {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(CubeLabelVertex, color)}});
+        result->setTopology(QRhiGraphicsPipeline::Triangles);
         break;
     case Input::OverlayFill:
         layout.setBindings({QRhiVertexInputBinding(kOverlayVertexStride)});
@@ -295,12 +312,25 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
         blend.srcAlpha = QRhiGraphicsPipeline::Zero;
         blend.dstAlpha = QRhiGraphicsPipeline::One;
         break;
+    case Blend::Over:
+        blend.enable = true;
+        blend.srcColor = QRhiGraphicsPipeline::SrcAlpha;
+        blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        blend.srcAlpha = QRhiGraphicsPipeline::One;
+        blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        break;
     case Blend::Hidden:
         blend.colorWrite = {};
         break;
     }
     const std::vector<QRhiGraphicsPipeline::TargetBlend> blends(static_cast<std::size_t>(spec.targets), blend);
     result->setTargetBlends(blends.begin(), blends.end());
+    if (spec.marksStencil) {
+        const QRhiGraphicsPipeline::StencilOpState mark{.passOp = QRhiGraphicsPipeline::IncrementAndClamp};
+        result->setStencilTest(true);
+        result->setStencilFront(mark);
+        result->setStencilBack(mark);
+    }
     if (spec.scissor) {
         result->setFlags(QRhiGraphicsPipeline::UsesScissor);
     }

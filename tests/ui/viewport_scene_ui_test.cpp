@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "scenario.h"
 #include "viewport_ui_support.h"
 
 #include "../render/test_meshes.h"
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
+#include "app/shell/startup_options.h"
 #include "app/view/camera_commands.h"
 #include "app/view/viewport_navigation.h"
 #include "app/view/viewport_picker.h"
@@ -25,10 +27,13 @@
 #include "snapshot/sketch.h"
 #include "viewer/occt_view_widget.h"
 
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QImage>
 
-#include <AIS_InteractiveObject.hxx>
 #include <TopLoc_Location.hxx>
+#include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
@@ -36,6 +41,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -198,11 +205,92 @@ TEST_F(ViewportTest, AChangeShowsInTheNextFrame)
     ui->save("staleness");
 }
 
-std::size_t displayedObjects(viewer::OcctViewWidget& view)
+TEST_F(ViewportTest, ANormalStartBuildsNoOldView)
 {
-    NCollection_List<Handle(AIS_InteractiveObject)> shown;
-    view.aisContext()->DisplayedObjects(shown);
-    return static_cast<std::size_t>(shown.Size());
+    app::StartupOptions options;
+    options.graphicsApi = app::startupFromEnvironment().graphicsApi;
+    ui.reset();
+    ui = std::make_unique<UiDriver>(options);
+    ASSERT_NE(ui->viewport(), nullptr);
+    const auto expectNone = [this](const char* step) {
+        EXPECT_EQ(ui->window().oldView(), nullptr) << step;
+        EXPECT_TRUE(std::ranges::none_of(QApplication::allWidgets(), [](const QWidget* widget) {
+            return qobject_cast<const viewer::OcctViewWidget*>(widget) != nullptr;
+        })) << step;
+    };
+    expectNone("started");
+    ui->window().openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    ui->settle();
+    ui->session().setOriginVisible(true);
+    expectNone("opened with origin shown");
+    ui->session().markSaved({});
+    ui->trigger("New Design");
+
+    ui->trigger("Create Sketch");
+    expectNone("picking a plane");
+    ui->click(ui->originPlane(core::OriginPlane::XY));
+    ui->trigger("Rectangle");
+    ui->click(gp_Pnt(-20.0, -10.0, 0.0));
+    ui->click(gp_Pnt(20.0, 10.0, 0.0));
+    expectNone("sketching");
+    ui->trigger("Finish Sketch");
+    ui->trigger("Extrude");
+    ui->fill("Distance", "15", false);
+    expectNone("extrude preview");
+    ui->pressButton("OK");
+    ASSERT_EQ(ui->session().model().bodies.size(), 1U);
+    expectNone("extruded");
+
+    homeView(*ui);
+    ui->trigger("Measure");
+    ui->click(gp_Pnt(5.0, 3.0, 15.0));
+    EXPECT_EQ(ui->window().findChild<app::ViewportPicker*>()->panelItems().selected.size(), 1U)
+        << "measured face shows";
+    expectNone("measuring");
+    ui->pressButton("Close");
+
+    const SchemeReset reset;
+    app::theme::setScheme(app::theme::Scheme::Light);
+    ui->settle();
+    expectNone("theme changed");
+}
+
+TEST_F(ViewportTest, LabelGridPreferenceSwitchesLabelsWhileSketching)
+{
+    render::Viewport* canvas = ui->viewport();
+    if (canvas == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    const auto expectLabels = [&](bool shown, const char* step) {
+        ui->settle();
+        canvas->grabFramebuffer();
+        EXPECT_NE(canvas->grid().draw(canvas->camera(), canvas->viewport()).labels.empty(), shown) << step;
+    };
+    const auto choose = [&](bool labels) {
+        answerDialog([labels](QWidget& dialog) {
+            for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
+                if (box->text() == QStringLiteral("Label grid while sketching")) {
+                    EXPECT_NE(box->isChecked(), labels);
+                    box->setChecked(labels);
+                }
+            }
+            auto* box = qobject_cast<QDialog*>(&dialog);
+            ASSERT_NE(box, nullptr);
+            box->accept();
+        });
+        ui->trigger("Preferences...");
+    };
+    expectLabels(false, "before a sketch");
+    ui->trigger("Create Sketch");
+    ui->click(ui->originPlane(core::OriginPlane::XY));
+    expectLabels(true, "labels are on by default");
+    choose(false);
+    expectLabels(false, "switched off");
+    choose(true);
+    expectLabels(true, "switched on");
+    ui->trigger("Finish Sketch");
+    expectLabels(false, "after the sketch");
 }
 
 TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
@@ -235,8 +323,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     session.rays().rays(canvas->scene());
     const std::size_t rayBuilds = session.rays().builds();
     const std::uint64_t meshBuilds = canvas->chunks().meshBuilds();
-    viewer::OcctViewWidget& old = *ui->window().oldView();
-    const std::size_t displayed = displayedObjects(old);
     const pick::Point above{kGap + kSide / 2.0, kSide / 2.0, kGap * 10.0};
     const pick::Point down{0.0, 0.0, -1.0};
 
@@ -247,7 +333,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     expectShown(*canvas, before, "a hide");
     EXPECT_FALSE(session.rays().rays(canvas->scene()).first(above, down)) << "hidden body takes no ray";
     EXPECT_EQ(session.rays().builds(), rayBuilds) << "hide keeps the ray scene";
-    EXPECT_EQ(displayedObjects(old), displayed) << "hidden view draws no bodies to erase";
 
     session.setBodyVisible(second, true);
     EXPECT_EQ(canvas->scene().bodies, bodies) << "show puts the body back in model order";
@@ -256,7 +341,6 @@ TEST_F(ViewportTest, HideAndShowRewriteOnlyThePalette)
     EXPECT_EQ(differing(grabbed(*canvas), before), 0U) << "hide and a show leave the same frame";
     EXPECT_TRUE(session.rays().rays(canvas->scene()).first(above, down));
     EXPECT_EQ(session.rays().builds(), rayBuilds);
-    EXPECT_EQ(displayedObjects(old), displayed);
 }
 
 } // namespace

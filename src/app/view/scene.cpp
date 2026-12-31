@@ -19,6 +19,8 @@
 
 #include <OcctQtTools.h>
 
+#include <QTimer>
+
 #include <AIS_ColoredShape.hxx>
 #include <AIS_Point.hxx>
 #include <AIS_Shape.hxx>
@@ -64,6 +66,8 @@ constexpr double kSketchPointScale = viewer::style::kMarkerSmall;
 constexpr double kPlanePickBodyTransparency = viewer::style::kTintHalf;
 constexpr double kPreviewBodyTransparency = viewer::style::kTintHalf;
 constexpr double kProfileTransparency = viewer::style::kTintFaint;
+constexpr auto kBodyStepBudget = std::chrono::milliseconds(12);
+constexpr auto kStepRedrawInterval = std::chrono::milliseconds(200);
 
 void paintFaces(const Handle(AIS_ColoredShape)& object, const core::Body& body)
 {
@@ -76,6 +80,7 @@ void paintFaces(const Handle(AIS_ColoredShape)& object, const core::Body& body)
 
 std::pair<Handle(AIS_ColoredShape), int> makeBody(const core::Body& body, VisualStyle style)
 {
+    geometry::ensureMesh(body.shape);
     Handle(AIS_ColoredShape) object = new AIS_ColoredShape(body.shape);
     const Quantity_Color surface = body.color ? occt(*body.color) : occt(theme::palette().viewport.body);
     int displayMode = AIS_Shaded;
@@ -204,6 +209,7 @@ Handle(AIS_Shape) scene_detail::makeWire(const TopoDS_Shape& shape, const QColor
 
 Handle(AIS_Shape) scene_detail::makeSurface(const TopoDS_Shape& shape, const QColor& color, double transparency)
 {
+    geometry::ensureMesh(shape);
     Handle(AIS_Shape) object = new AIS_Shape(shape);
     object->SetColor(occt(color));
     object->SetTransparency(transparency);
@@ -255,10 +261,14 @@ std::optional<gp_Ax3> sketchPlaneOf(const Pick& pick)
 Scene::Scene(viewer::OcctViewWidget* view, core::SnapshotCache& snapshots, pick::SceneRays& rays)
     : m_view(view), m_snapshots(&snapshots), m_rays(&rays)
 {
+    if (m_view == nullptr) {
+        return;
+    }
     const Handle(Prs3d_Drawer)& drawer = m_view->aisContext()->DefaultDrawer();
     drawer->SetTypeOfDeflection(Aspect_TOD_RELATIVE);
     drawer->SetDeviationCoefficient(geometry::kDisplayDeviationCoefficient);
     drawer->SetDeviationAngle(geometry::kDisplayDeviationAngle);
+    drawer->SetAutoTriangulation(false);
     updateBoxSelection();
     connect(m_view, &viewer::OcctViewWidget::selectionChanged, this, &PickSource::selectionChanged);
     connect(m_view, &viewer::OcctViewWidget::hoverChanged, this, &PickSource::hoverChanged);
@@ -266,11 +276,16 @@ Scene::Scene(viewer::OcctViewWidget* view, core::SnapshotCache& snapshots, pick:
 
 Scene::~Scene()
 {
-    m_view->setBoxSelection({});
+    if (m_view != nullptr) {
+        m_view->setBoxSelection({});
+    }
 }
 
 void Scene::updateBoxSelection()
 {
+    if (m_view == nullptr) {
+        return;
+    }
     if (m_mode != PickMode::None && m_mode != PickMode::Edges && m_mode != PickMode::Faces) {
         m_view->setBoxSelection({});
         return;
@@ -318,7 +333,8 @@ void Scene::updateBoxSelection()
 bool Scene::isVisible(const TopoDS_Shape& shape, const geometry::ViewBlockers& blockers) const
 {
     return std::ranges::any_of(geometry::samplePoints(shape), [&](const gp_Pnt& point) {
-        return !blockers.blocks(point, m_view->towardViewer(point));
+        const std::optional<double> distance = m_view->viewerDistance(point);
+        return distance && !blockers.blocks(point, m_view->towardViewer(point), *distance);
     });
 }
 
@@ -342,15 +358,6 @@ void Scene::show(const core::Document& document, const core::Model& model, const
     rebuild();
 }
 
-void Scene::setDrawsBodies(bool draws)
-{
-    if (m_drawsBodies == draws) {
-        return;
-    }
-    m_drawsBodies = draws;
-    dropBodies();
-}
-
 void Scene::setPickMode(PickMode mode)
 {
     if (m_mode == mode) {
@@ -358,7 +365,9 @@ void Scene::setPickMode(PickMode mode)
     }
     K137_DEBUG(Viewer, "Pick mode {} to {}", toString(m_mode), toString(mode));
     m_preselection = m_mode == PickMode::None ? m_source->selected() : std::vector<Pick>{};
-    m_view->aisContext()->ClearSelected(false);
+    if (m_view != nullptr) {
+        m_view->aisContext()->ClearSelected(false);
+    }
     m_mode = mode;
     updateBoxSelection();
     dropBodies();
@@ -467,13 +476,15 @@ std::vector<Pick> Scene::takePicks()
 {
     std::vector<Pick> picks = selected();
     K137_DEBUG(Input, "Took {} picks in {} mode", picks.size(), toString(m_mode));
-    m_view->aisContext()->ClearSelected(false);
-    m_view->redraw();
+    clearSelection();
     return picks;
 }
 
 std::vector<Pick> Scene::selected() const
 {
+    if (m_view == nullptr) {
+        return {};
+    }
     std::vector<Pick> picks;
     const Handle(AIS_InteractiveContext)& context = m_view->aisContext();
     const PickedPoints points = pickedPoints();
@@ -487,6 +498,9 @@ std::vector<Pick> Scene::selected() const
 
 bool Scene::selectHovered()
 {
+    if (m_view == nullptr) {
+        return false;
+    }
     const Handle(AIS_InteractiveContext)& context = m_view->aisContext();
     if (!context->HasDetected() || !pickOf(context->DetectedOwner())) {
         return false;
@@ -498,17 +512,23 @@ bool Scene::selectHovered()
 
 void Scene::clearSelection()
 {
+    if (m_view == nullptr) {
+        return;
+    }
     m_view->aisContext()->ClearSelected(false);
     m_view->redraw();
 }
 
 bool Scene::selectedByBox() const
 {
-    return m_view->selectedByBox();
+    return m_view != nullptr && m_view->selectedByBox();
 }
 
 std::optional<Pick> Scene::hovered() const
 {
+    if (m_view == nullptr) {
+        return std::nullopt;
+    }
     const Handle(AIS_InteractiveContext)& context = m_view->aisContext();
     if (!context->HasDetected()) {
         return std::nullopt;
@@ -533,6 +553,7 @@ void Scene::dropBodies()
     }
     m_bodies.clear();
     dropErased();
+    dropPending();
 }
 
 void Scene::dropErased()
@@ -556,7 +577,7 @@ void Scene::displayBody(const BodyObject& body)
 
 bool Scene::setBodiesVisible(const std::vector<core::BodyKey>& keys, bool visible)
 {
-    if (!m_drawsBodies) {
+    if (m_view == nullptr) {
         for (const core::BodyKey& key : keys) {
             if (visible) {
                 m_hiddenBodies.erase(key);
@@ -599,6 +620,10 @@ bool Scene::setBodiesVisible(const std::vector<core::BodyKey>& keys, bool visibl
 
 void Scene::rebuild()
 {
+    if (m_view == nullptr) {
+        emit rebuilt();
+        return;
+    }
     [[maybe_unused]] const auto start = std::chrono::steady_clock::now();
     const Handle(AIS_InteractiveContext)& context = m_view->aisContext();
     for (const Handle(AIS_InteractiveObject)& object : m_objects) {
@@ -702,19 +727,14 @@ std::size_t Scene::showBodies()
         m_bodySelection = selection;
     }
     dropErased();
-    if (!m_drawsBodies) {
-        return 0;
-    }
+    dropPending();
     std::vector<BodyObject> previous = std::exchange(m_bodies, {});
     std::size_t reused = 0;
-    for (const core::Body& body : m_model.bodies) {
+    for (std::size_t i = 0; i < m_model.bodies.size(); ++i) {
+        const core::Body& body = m_model.bodies[i];
         if (m_hiddenBodies.contains(body.key())) {
             continue;
         }
-        Pick pick;
-        pick.kind = m_mode == PickMode::Edges || m_mode == PickMode::Lines ? Pick::Kind::Edge : Pick::Kind::Face;
-        pick.feature = body.id;
-        pick.index = body.part;
         const bool preview = m_previewBodies.contains(body.key());
         auto cached = std::ranges::find_if(previous, [&](const BodyObject& b) {
             return b.shape.IsEqual(body.shape) && b.color == body.color && b.faceColors == body.faceColors &&
@@ -722,27 +742,87 @@ std::size_t Scene::showBodies()
         });
         if (cached != previous.end()) {
             cached->key = body.key();
-            m_picks.emplace(cached->object.get(), pick);
+            m_picks.emplace(cached->object.get(), bodyPick(body));
             m_bodies.push_back(std::move(*cached));
             previous.erase(cached);
             ++reused;
             continue;
         }
+        m_pending.push_back(i);
+    }
+    for (const BodyObject& stale : previous) {
+        context->Remove(stale.object, false);
+    }
+    showPendingBodies();
+    return reused;
+}
+
+Pick Scene::bodyPick(const core::Body& body) const
+{
+    Pick pick;
+    pick.kind = m_mode == PickMode::Edges || m_mode == PickMode::Lines ? Pick::Kind::Edge : Pick::Kind::Face;
+    pick.feature = body.id;
+    pick.index = body.part;
+    return pick;
+}
+
+void Scene::showPendingBodies()
+{
+    const auto start = std::chrono::steady_clock::now();
+    while (m_nextPending < m_pending.size()) {
+        const core::Body& body = m_model.bodies[m_pending[m_nextPending++]];
+        if (m_hiddenBodies.contains(body.key())) {
+            continue;
+        }
+        const bool preview = m_previewBodies.contains(body.key());
         const auto [object, displayMode] = makeBody(body, m_style);
         if (m_mode == PickMode::Planes) {
             object->SetTransparency(kPlanePickBodyTransparency);
         } else if (preview) {
             object->SetTransparency(kPreviewBodyTransparency);
         }
-        m_picks.emplace(object.get(), pick);
+        m_picks.emplace(object.get(), bodyPick(body));
         m_bodies.push_back({body.key(), body.shape, Handle(AIS_InteractiveObject)(object), body.color, body.faceColors,
                             preview, displayMode});
         displayBody(m_bodies.back());
+        if (std::chrono::steady_clock::now() - start >= kBodyStepBudget) {
+            break;
+        }
     }
-    for (const BodyObject& stale : previous) {
-        context->Remove(stale.object, false);
+    if (isShowingBodies()) {
+        if (!std::exchange(m_stepping, true)) {
+            m_lastStepRedraw = std::chrono::steady_clock::now();
+        }
+        if (!m_stepQueued) {
+            m_stepQueued = true;
+            QTimer::singleShot(0, this, &Scene::continueBodies);
+        }
+        return;
     }
-    return reused;
+    dropPending();
+    if (std::exchange(m_stepping, false)) {
+        emit bodiesShown();
+    }
+}
+
+void Scene::continueBodies()
+{
+    m_stepQueued = false;
+    if (!isShowingBodies()) {
+        return;
+    }
+    showPendingBodies();
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_stepping || now - m_lastStepRedraw >= kStepRedrawInterval) {
+        m_lastStepRedraw = now;
+        m_view->redraw();
+    }
+}
+
+void Scene::dropPending()
+{
+    m_pending.clear();
+    m_nextPending = 0;
 }
 
 void Scene::showHighlights()
@@ -760,9 +840,6 @@ void Scene::showHighlights()
         Pick pick;
         pick.kind = Pick::Kind::Face;
         display(object, kWholeObject, pick);
-    }
-    if (!m_drawsBodies) {
-        return;
     }
     for (const TopoDS_Shape& body : m_highlightedBodies) {
         Handle(AIS_Shape) object = makeSurface(body, theme::palette().chrome.accent, kHighlightTransparency);

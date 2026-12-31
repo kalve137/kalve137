@@ -7,6 +7,7 @@
 
 #include <BOPAlgo_Tools.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -20,11 +21,15 @@
 #include <TopoDS_Compound.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -33,6 +38,7 @@ namespace kalve137::sketch {
 namespace {
 
 constexpr double kMinLength = 1e-7;
+constexpr double kOnCurve = 1e-6;
 
 bool isDisk(const TopoDS_Face& face)
 {
@@ -43,6 +49,39 @@ bool isDisk(const TopoDS_Face& face)
     const TopoDS_Edge edge = TopoDS::Edge(edges.Current());
     edges.Next();
     return !edges.More() && BRep_Tool::IsClosed(edge) && BRepAdaptor_Curve(edge).GetType() == GeomAbs_Circle;
+}
+
+double distanceTo(const Sketch& sketch, const Curve& curve, Vec2 p)
+{
+    const auto pos = [&](std::size_t i) { return sketch.point(curve.points[i])->pos; };
+    switch (curve.kind) {
+    case CurveKind::Line: {
+        const Vec2 along = pos(1) - pos(0);
+        const double squared = dot(along, along);
+        const double t = squared > 0.0 ? std::clamp(dot(p - pos(0), along) / squared, 0.0, 1.0) : 0.0;
+        return distance(p, pos(0) + along * t);
+    }
+    case CurveKind::Circle:
+        return std::abs(distance(p, pos(0)) - curve.radius);
+    case CurveKind::Arc: {
+        const auto turn = [&](Vec2 to) {
+            const Vec2 from = pos(1) - pos(0);
+            const double angle = std::atan2(cross(from, to), dot(from, to));
+            return angle < 0.0 ? angle + 2.0 * std::numbers::pi : angle;
+        };
+        if (turn(p - pos(0)) <= turn(pos(2) - pos(0))) {
+            return std::abs(distance(p, pos(0)) - curve.radius);
+        }
+        return std::min(distance(p, pos(1)), distance(p, pos(2)));
+    }
+    }
+    return std::numeric_limits<double>::max();
+}
+
+Vec2 positiveSide(const Sketch& sketch, const Curve& curve, Vec2 at)
+{
+    const Vec2 first = sketch.point(curve.points[0])->pos;
+    return curve.kind == CurveKind::Line ? leftOf(sketch.point(curve.points[1])->pos - first) : first - at;
 }
 
 } // namespace
@@ -164,6 +203,34 @@ std::optional<Vec2> interiorPoint(const TopoDS_Face& face, const gp_Ax3& plane)
         }
     }
     return toSketch(plane, best);
+}
+
+std::vector<Id> outerCurves(const TopoDS_Face& face, const Sketch& sketch, const gp_Ax3& plane)
+{
+    const gp_Pln surface = BRepAdaptor_Surface(face).Plane();
+    const gp_Vec normal = gp_Vec(surface.XAxis().Direction()).Crossed(gp_Vec(surface.YAxis().Direction()));
+    const TopoDS_Face upright = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+    std::vector<Id> sides;
+    for (TopExp_Explorer it(BRepTools::OuterWire(upright), TopAbs_EDGE); it.More(); it.Next()) {
+        const BRepAdaptor_Curve edge(TopoDS::Edge(it.Current()));
+        gp_Pnt middle;
+        gp_Vec along;
+        edge.D1((edge.FirstParameter() + edge.LastParameter()) / 2.0, middle, along);
+        if (it.Current().Orientation() == TopAbs_REVERSED) {
+            along.Reverse();
+        }
+        const Vec2 at = toSketch(plane, middle);
+        const Vec2 inward = toSketch(plane, middle.Translated(normal.Crossed(along))) - at;
+        for (const auto& [id, curve] : sketch.curves()) {
+            if (!curve.construction && distanceTo(sketch, curve, at) <= kOnCurve) {
+                sides.push_back(dot(inward, positiveSide(sketch, curve, at)) > 0.0 ? id : -id);
+            }
+        }
+    }
+    std::ranges::sort(sides);
+    const auto repeated = std::ranges::unique(sides);
+    sides.erase(repeated.begin(), repeated.end());
+    return sides;
 }
 
 std::optional<std::size_t> profileAt(const std::vector<TopoDS_Face>& profiles, const gp_Ax3& plane, Vec2 p)

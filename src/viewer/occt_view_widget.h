@@ -22,6 +22,7 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ViewController.hxx>
+#include <Bnd_Box.hxx>
 #include <V3d_View.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
@@ -57,6 +58,7 @@ public:
 
     void fitAll();
     void fitAround(double halfSize);
+    void fitBox(const Bnd_Box& box);
     void homeView();
     void standardView(StandardView view);
     void setPerspective(bool perspective);
@@ -71,13 +73,10 @@ public:
     void setGridLabels(bool labels);
     void setGridSpacing(bool adaptive, double spacing);
     double gridStep() const;
-    bool isGridVisible() const { return m_gridVisible; }
-    bool isGridAdaptive() const { return m_gridAdaptive; }
-    double gridSpacing() const { return m_gridSpacing; }
-    const std::optional<GridExtent>& gridExtent() const { return m_gridExtent; }
     void lookAt(const gp_Ax3& plane);
     bool facesStandardView() const;
     void turnView(ViewTurn way);
+    void levelView();
     void animateCamera(const std::function<void()>& change);
     void saveView();
     bool hasSavedView() const { return !m_savedView.IsNull(); }
@@ -86,7 +85,7 @@ public:
     QRectF viewCubeRect() const;
     void setGridPlane(const gp_Ax3& plane);
     const gp_Ax3& gridPlane() const { return m_grid->plane(); }
-    void setGridExtent(const std::optional<GridExtent>& extent);
+    void setGridExtent(const std::optional<render::GridExtent>& extent);
     void redraw();
     void orbitBy(double radians);
     void setFrameTiming(bool timed) { m_frameTiming = timed; }
@@ -108,6 +107,7 @@ public:
     double worldPerPixel() const;
     QPointF toScreen(const gp_Pnt& point) const;
     gp_Dir towardViewer(const gp_Pnt& point) const;
+    std::optional<double> viewerDistance(const gp_Pnt& point) const;
 
     void setSyncedCamera(const camera::Camera& camera, const camera::Viewport& viewport);
     std::optional<camera::Viewport> viewport() const;
@@ -131,7 +131,6 @@ public:
 
 signals:
     void ready();
-    void gridChanged();
     void selectionChanged();
     void hoverChanged();
     void capturedPress(QPointF pos, Qt::KeyboardModifiers modifiers);
@@ -154,6 +153,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void handleOrbitRotation(const Handle(V3d_View)& view, const gp_Pnt& pivot, bool lockZUp) override;
 
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 
@@ -184,7 +184,7 @@ private:
     Handle(ViewCube) m_viewCube;
     Handle(GridObject) m_grid;
     Handle(GridObject) m_gridWash;
-    std::optional<GridExtent> m_gridExtent;
+    std::optional<render::GridExtent> m_gridExtent;
     Graphic3d_ZLayerId m_linesLayer = Graphic3d_ZLayerId_Default;
     Handle(SelectMgr_EntityOwner) m_hovered;
     Handle(Graphic3d_Camera) m_lastGoodCamera = new Graphic3d_Camera();

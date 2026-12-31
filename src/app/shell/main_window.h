@@ -12,10 +12,14 @@
 #include "core/project.h"
 #include "core/shape_store.h"
 #include "core/snapshot_cache.h"
+#include "render/grid_overlay.h"
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,7 +31,10 @@ class QDockWidget;
 class QFrame;
 class QLabel;
 class QMenu;
+class QProgressBar;
+class QTimer;
 class QToolBar;
+class QToolButton;
 
 namespace kalve137::viewer {
 class OcctViewWidget;
@@ -43,8 +50,10 @@ class Autosave;
 class BrowserPanel;
 class CameraCommands;
 class CommandSearch;
+class DesignLoader;
 class DesignSession;
 class FeaturePanel;
+class FindingCapture;
 class MeasurePanel;
 class ViewportPicker;
 class ParametersDialog;
@@ -55,7 +64,12 @@ class SketchPalette;
 class TimelineWidget;
 class ViewControls;
 class ViewProjection;
+class LoadProgress;
+struct FindingState;
 struct ImportedStep;
+struct LoadedDesign;
+struct Pick;
+struct Recovery;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -66,16 +80,23 @@ public:
 
     void openDesignAt(const std::filesystem::path& path);
     void openDesignWhenShown(const std::filesystem::path& path);
+    bool isOpening() const { return m_opening.has_value(); }
+    bool waitUntilOpened();
     void addImport(const std::filesystem::path& path, ImportedStep imported);
     viewer::OcctViewWidget* oldView() const { return m_view; }
     render::Viewport* viewport() const { return m_viewport; }
     CameraCommands* cameraCommands() const { return m_cameraCommands; }
     PickSource* picks() const { return m_picks; }
     Scene* scene() const { return m_scene.get(); }
+    FindingCapture* findingCapture() const { return m_findingCapture; }
     void beginSketch(core::FeatureId id);
+
+signals:
+    void openingFinished(bool opened);
 
 protected:
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -96,8 +117,8 @@ private:
     void stopPickingPlane();
     void updatePickMode();
     void leaveModes();
-    void createSketchOn(const gp_Ax3& plane, const std::string& planeName, core::FeatureId planeFeature = 0,
-                        std::optional<core::TopoRef> face = std::nullopt);
+    std::optional<core::SketchFeature> sketchOn(const Pick& pick) const;
+    void createSketch(core::SketchFeature sketch);
     bool sceneIsEmpty() const;
     void finishSketch();
     void editFeature(core::FeatureId id);
@@ -105,8 +126,26 @@ private:
     void onViewSelection();
     void onViewHover();
 
+    struct Opening {
+        QString name;
+        QString failureTitle;
+        QString doneMessage;
+        std::function<void(LoadedDesign&)> adopt;
+        std::uint64_t serial = 0;
+        bool adopted = false;
+    };
+
     void restoreSession();
-    void offerRecovery();
+    void offerRecoveries();
+    void offerNextRecovery();
+    bool wantsRecovery(const Recovery& recovery);
+    void recover(const std::shared_ptr<Recovery>& recovery);
+    void startOpening(Opening opening, std::function<std::unique_ptr<LoadedDesign>(LoadProgress&)> job);
+    void adoptOpened(const std::shared_ptr<LoadedDesign>& design);
+    void failOpening(const QString& message);
+    bool cancelOpening();
+    void endOpening(bool opened);
+    void showOpeningState();
     void showVersionHistory();
     bool maybeSave();
     bool save();
@@ -115,6 +154,9 @@ private:
     core::ShapeStore& shapesOf(const std::filesystem::path& design);
     void newDesign();
     void openDesign();
+    void announceOpening(const std::filesystem::path& path);
+    void openWhenFree(const std::filesystem::path& path);
+    void openRequestedDesign();
     void openSample();
     void newProject();
     void openProject();
@@ -122,6 +164,10 @@ private:
     void setProject(std::optional<core::Project> project);
     void updateRecentProjects();
     void importStep();
+    void showSurfaceParts(int count);
+    void hideSurfaceParts();
+    void showDevice();
+    void updateSoftwareNotice();
     void exportStep();
     void exportStl();
     std::filesystem::path exportPath(const QString& extension, const QString& filter);
@@ -136,25 +182,34 @@ private:
     void createHelpMenu();
     void offerCrashReport();
     void showProblemReport(std::optional<diagnostics::Crash> crash = std::nullopt);
+    void createFindingCapture(ViewKind view);
+    FindingState findingState(ViewKind view) const;
+    QString activeCommand() const;
 
     void showAbout();
     void showPreferences();
     void showParameters();
     void showGridSettings();
+    void savePreferences();
     void applyPreferences();
+    void fitMinimumToScreen();
     void applyViewportTheme();
     void applyViewportStyle();
-    void syncViewportGrid();
+    void showGrid(const render::GridSettings& grid);
     void lookAtSketch();
 
     static constexpr int kMessageTimeoutMs = 5000;
+    static constexpr int kOpenProgressSteps = 1000;
+    static constexpr int kOpenPollMs = 50;
 
     Preferences m_preferences;
+    Preferences m_savedPreferences;
     DesignSession* m_session = nullptr;
     Autosave* m_autosave = nullptr;
     viewer::OcctViewWidget* m_view = nullptr;
     render::Viewport* m_viewport = nullptr;
-    std::unique_ptr<viewer::OcctViewWidget> m_hiddenView;
+    std::unique_ptr<render::Viewport> m_unshownViewport;
+    render::GridSettings m_grid{.visible = true};
     CameraCommands* m_cameraCommands = nullptr;
     std::unique_ptr<Scene> m_scene;
     PickSource* m_picks = nullptr;
@@ -176,6 +231,27 @@ private:
     QLabel* m_sketchStatus = nullptr;
     QLabel* m_hint = nullptr;
     QMenu* m_recentMenu = nullptr;
+
+    FindingCapture* m_findingCapture = nullptr;
+    DesignLoader* m_loader = nullptr;
+    std::optional<Opening> m_opening;
+    std::uint64_t m_openings = 0;
+    bool m_opened = false;
+    QElapsedTimer m_openTimer;
+    QProgressBar* m_openProgress = nullptr;
+    QToolButton* m_openCancel = nullptr;
+    QTimer* m_openPoll = nullptr;
+    QLabel* m_surfaceParts = nullptr;
+    QToolButton* m_surfaceDismiss = nullptr;
+    QLabel* m_softwareNotice = nullptr;
+    QToolButton* m_softwareDismiss = nullptr;
+    bool m_softwareDismissed = false;
+    std::vector<QAction*> m_designActions;
+    std::optional<std::filesystem::path> m_requestedDesign;
+    bool m_opensWhenShown = false;
+    std::vector<Recovery> m_waitingRecoveries;
+    bool m_offeringRecoveries = true;
+    std::optional<std::filesystem::path> m_toldVersionLost;
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;

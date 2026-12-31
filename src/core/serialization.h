@@ -18,6 +18,7 @@ inline constexpr const char* kDesignExtension = ".k137";
 
 std::string toJson(const Document& document, ShapeStore& shapes);
 Document fromJson(const std::string& text, ShapeStore& shapes);
+bool savesTheSame(const FeatureData& a, const FeatureData& b);
 
 void saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes);
 Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes);

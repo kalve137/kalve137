@@ -6,6 +6,7 @@
 #include "core/serialization.h"
 
 #include "geometry/exchange.h"
+#include "log/log.h"
 
 #include <cstdint>
 #include <format>
@@ -59,10 +60,18 @@ bool ShapeStore::holds(const std::string& key) const
     return std::filesystem::is_regular_file(pathOf(key), error);
 }
 
+std::string ShapeStore::read(const std::string& key) const
+{
+    if (!holds(key)) {
+        throw std::runtime_error("The design is missing its stored shape " + key);
+    }
+    return m_folder.empty() ? m_memory.at(key) : readFile(pathOf(key));
+}
+
 void ShapeStore::write(const std::string& key, const std::string& bytes)
 {
     if (m_folder.empty()) {
-        m_memory.emplace(key, bytes);
+        m_memory.insert_or_assign(key, bytes);
     } else {
         std::filesystem::create_directories(m_folder);
         writeFileAtomically(pathOf(key), bytes);
@@ -77,7 +86,7 @@ std::string ShapeStore::put(const TopoDS_Shape& shape)
     }
     const std::string bytes = geometry::toBinaryBrep(shape);
     std::string key = keyOf(bytes);
-    if (!holds(key)) {
+    if (!holds(key) || read(key) != bytes) {
         write(key, bytes);
     }
     m_keys[shape] = key;
@@ -86,18 +95,9 @@ std::string ShapeStore::put(const TopoDS_Shape& shape)
 
 TopoDS_Shape ShapeStore::get(const std::string& key)
 {
-    std::string bytes;
-    if (m_folder.empty()) {
-        const auto found = m_memory.find(key);
-        if (found == m_memory.end()) {
-            throw std::runtime_error("The design is missing its stored shape " + key);
-        }
-        bytes = found->second;
-    } else {
-        if (!holds(key)) {
-            throw std::runtime_error("The design is missing its stored shape " + key);
-        }
-        bytes = readFile(pathOf(key));
+    const std::string bytes = read(key);
+    if (keyOf(bytes) != key) {
+        throw std::runtime_error("The stored shape is damaged");
     }
     TopoDS_Shape shape = geometry::fromBinaryBrep(bytes);
     m_keys[shape] = key;
@@ -114,14 +114,24 @@ void ShapeStore::prune(const std::set<std::string>& keep)
     }
 }
 
-void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep)
+std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep)
 {
+    std::vector<std::filesystem::path> unused;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
         const std::filesystem::path& file = entry.path();
-        if (file.extension() == kShapeExtension && !keep.contains(file.stem().string())) {
-            std::filesystem::remove(file, error);
+        if (file.extension() == kShapeExtension && !keep.contains(log::utf8(file.stem()))) {
+            unused.push_back(file);
         }
+    }
+    return unused;
+}
+
+void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep)
+{
+    std::error_code error;
+    for (const std::filesystem::path& file : unusedShapes(folder, keep)) {
+        std::filesystem::remove(file, error);
     }
 }
 

@@ -4,6 +4,7 @@
 #include "pair_shots.h"
 #include "scenario.h"
 #include "ui_test.h"
+#include "viewport_ui_support.h"
 
 #include "app/theme/theme.h"
 #include "camera/camera.h"
@@ -49,14 +50,6 @@ const gp_Pnt kToolCorner(10, -8, 0);
 const gp_Pnt kToolOpposite(40, 8, 0);
 const gp_Pnt kToolTop(33, 6, 10);
 const gp_Pnt kCapEdge(-12, -10, 10);
-
-class SchemeReset {
-public:
-    SchemeReset() = default;
-    ~SchemeReset() { app::theme::setScheme(app::theme::Scheme::Dark); }
-    SchemeReset(const SchemeReset&) = delete;
-    SchemeReset& operator=(const SchemeReset&) = delete;
-};
 
 camera::Camera aimed(camera::Camera camera, const camera::Vec3& eye, const camera::Vec3& center, const camera::Vec3& up)
 {
@@ -170,6 +163,8 @@ TEST_F(ExtrudeGhostTest, ACutShowsItsToolInThePreviewCutColor)
         });
         ASSERT_NE(tool, canvas->scene().bodies.end()) << theme;
         EXPECT_TRUE((*tool)->ghost) << theme;
+        EXPECT_TRUE(std::ranges::none_of(canvas->scene().bodies, [](const auto& body) { return body->underProfiles; }))
+            << theme << ": a cut tints its profile";
         EXPECT_FLOAT_EQ((*tool)->opacity, kGhostOpacity) << theme;
         EXPECT_TRUE(allEdges(canvas->previewEdges(), rgbOf(palette.viewport.bodyEdge))) << theme;
         EXPECT_EQ(canvas->pickScene().bodies.size(), 1U) << theme << ": picks pass through the tool";

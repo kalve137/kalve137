@@ -39,20 +39,8 @@ switch ($Command) {
         }
         $countAfter = Get-CacheFileCount $Path
         $countBefore = [int]($env:COUNT_BEFORE ?? '0')
-        $cacheHit = $env:CACHE_HIT ?? ''
-        $primary = $env:CACHE_PRIMARY_KEY ?? ''
-        $runId = $env:RUN_ID ?? ''
-        $save = 'false'
-        $key = $primary
-        if ($countAfter -gt $countBefore -and $primary) {
-            $save = 'true'
-            if ($cacheHit -eq 'true') {
-                $key = "${primary}-${runId}"
-            }
-        }
+        $save = $countAfter -gt $countBefore ? 'true' : 'false'
         Write-GithubOutput 'save' $save
-        Write-GithubOutput 'key' $key
-        Write-GithubOutput 'count' "$countAfter"
     }
     'tail-start' {
         if (-not $VcpkgRoot) {

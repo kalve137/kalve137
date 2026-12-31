@@ -48,7 +48,7 @@
 
 "area: viewer":
   - changed-files:
-      - any-glob-to-any-file: ["src/viewer/**", "src/app/view/**", "tests/viewer/**", "third_party/occt_qt/**"]
+      - any-glob-to-any-file: ["src/camera/**", "src/pick/**", "src/render/**", "src/snapshot/**", "src/viewer/**", "src/app/view/**", "tests/camera/**", "tests/pick/**", "tests/render/**", "tests/viewer/**", "third_party/occt_qt/**"]
 
 "area: ui":
   - changed-files:

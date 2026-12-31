@@ -5,7 +5,9 @@
 
 #include "render/draw_list.h"
 #include "render/pick_id.h"
+#include "render/view_cube.h"
 
+#include <QRectF>
 #include <QSize>
 #include <QString>
 
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -46,6 +49,7 @@ public:
     bool setTarget(QRhiRenderPassDescriptor* pass, int samples);
     bool setPostTarget(QRhiTexture* resolved);
     bool prepare(const DrawList& list, QRhiResourceUpdateBatch* updates);
+    std::string_view missing() const { return m_missing; }
     void draw(QRhiCommandBuffer* buffer, QSize size) const;
     bool needsPost() const { return m_postNeeded; }
     void drawPost(QRhiCommandBuffer* buffer) const;
@@ -100,6 +104,7 @@ private:
         BodyRange range;
         float opacity = 1.0F;
         bool cull = false;
+        bool underProfiles = false;
     };
     struct IdCall {
         const Gpu* gpu = nullptr;
@@ -187,6 +192,8 @@ private:
     struct AnnotationGpu {
         std::uint64_t revision = 0;
         std::uint64_t atlasRevision = 0;
+        bool onGrid = false;
+        std::unique_ptr<GlyphAtlas> glyphs;
         Geometry quads;
         Owned<QRhiTexture> atlas;
         Owned<QRhiShaderResourceBindings> bindings;
@@ -200,9 +207,38 @@ private:
         Owned<QRhiShaderResourceBindings> guideBindings;
         Owned<QRhiShaderResourceBindings> outlineBindings;
     };
-    enum class Input { Lines, Positions, OverlayLines, OverlayFill, DatumLines, Markers, Annotations, Handles, None };
+    struct CubeText {
+        QRectF ink;
+        double top = 0.0;
+    };
+    struct ViewCubeGpu {
+        std::uint64_t revision = 0;
+        double ratio = 0.0;
+        std::array<CubeText, kCubeTexts.size()> texts;
+        std::array<CubeLayer, kCubeLayers> layers{};
+        Geometry triangles;
+        Geometry labels;
+        Owned<QRhiBuffer> uniforms;
+        Owned<QRhiSampler> sampler;
+        Owned<QRhiTexture> image;
+        Owned<QRhiShaderResourceBindings> fillBindings;
+        Owned<QRhiShaderResourceBindings> labelLayout;
+        Owned<QRhiShaderResourceBindings> labelBindings;
+    };
+    enum class Input {
+        Lines,
+        Positions,
+        OverlayLines,
+        OverlayFill,
+        DatumLines,
+        Markers,
+        Annotations,
+        Handles,
+        CubeLabels,
+        None
+    };
     enum class Depth { Off, LessOrEqual, Greater, Write, Reset };
-    enum class Blend { Opaque, Mask, Constant, Alpha, Hidden };
+    enum class Blend { Opaque, Mask, Constant, Alpha, Over, Hidden };
     struct PipelineSpec {
         const char* vertex = nullptr;
         const char* fragment = nullptr;
@@ -214,12 +250,14 @@ private:
         bool scissor = false;
         int targets = 1;
         bool clamp = false;
+        bool marksStencil = false;
     };
 
+    bool lacks(std::string_view part);
     bool createShared();
     Owned<QRhiShaderResourceBindings> bindingsFor(QRhiTexture* palette) const;
     Owned<QRhiShaderResourceBindings> bindingsWith(QRhiTexture* palette, QRhiBuffer* uniforms) const;
-    Owned<QRhiGraphicsPipeline> facePipeline(QRhiRenderPassDescriptor* pass, int samples, bool cull, bool biased,
+    Owned<QRhiGraphicsPipeline> facePipeline(QRhiRenderPassDescriptor* pass, int samples, int variant,
                                              bool transparent) const;
     bool createTransparentPipelines(QRhiRenderPassDescriptor* pass, int samples);
     void prepareTransparent(const DrawList& list, const std::vector<const Gpu*>& placed);
@@ -250,13 +288,19 @@ private:
     bool createSketchShared();
     bool refreshActiveSketch(const ActiveSketchDraw& sketch, QRhiResourceUpdateBatch* updates);
     void drawActiveSketch(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
-    bool refreshAnnotations(const AnnotationDraw& annotations, double ratio, QRhiResourceUpdateBatch* updates);
-    bool uploadAtlas(QRhiResourceUpdateBatch* updates);
+    bool refreshAnnotations(const AnnotationDraw& annotations, double ratio, AnnotationGpu& text,
+                            QRhiResourceUpdateBatch* updates);
+    bool uploadAtlas(AnnotationGpu& text, QRhiResourceUpdateBatch* updates) const;
     bool createHandleShared();
     bool createHandlePipelines(QRhiRenderPassDescriptor* pass, int samples);
     bool refreshHandles(const HandleDraw& handles, QRhiResourceUpdateBatch* updates);
     void drawHandles(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
     void drawOutlines(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
+    bool createViewCubeShared();
+    bool createViewCubePipelines(QRhiRenderPassDescriptor* pass, int samples);
+    bool uploadViewCubeTexts(double ratio, QRhiResourceUpdateBatch* updates);
+    bool refreshViewCube(const ViewCubeDraw& cube, const Frame& frame, QRhiResourceUpdateBatch* updates);
+    void drawViewCube(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
     void drawFill(QRhiCommandBuffer* buffer, QRhiGraphicsPipeline* pipeline, QRhiShaderResourceBindings* bindings,
                   const Geometry& fill, const QRhiViewport& viewport) const;
     bool upload(const void* data, std::size_t bytes, std::size_t count, Geometry& geometry,
@@ -271,6 +315,8 @@ private:
     QRhi* m_rhi;
     Owned<QRhiBuffer> m_uniforms;
     Owned<QRhiBuffer> m_originUniforms;
+    Owned<QRhiBuffer> m_gridUniforms;
+    Owned<QRhiBuffer> m_outlineUniforms;
     Owned<QRhiBuffer> m_sketchUniforms;
     Owned<QRhiBuffer> m_corners;
     Owned<QRhiSampler> m_sampler;
@@ -279,7 +325,7 @@ private:
     Owned<QRhiShaderResourceBindings> m_transparentLayout;
     Owned<QRhiShaderResourceBindings> m_transparentEdgeLayout;
     std::array<Owned<QRhiGraphicsPipeline>, 4> m_faces;
-    std::array<Owned<QRhiGraphicsPipeline>, 4> m_transparentFaces;
+    std::array<Owned<QRhiGraphicsPipeline>, 8> m_transparentFaces;
     Owned<QRhiGraphicsPipeline> m_edges;
     Owned<QRhiGraphicsPipeline> m_transparentEdges;
     Owned<QRhiGraphicsPipeline> m_halo;
@@ -300,6 +346,7 @@ private:
     Owned<QRhiShaderResourceBindings> m_overlayHoverBindings;
     Owned<QRhiGraphicsPipeline> m_gridWash;
     Owned<QRhiGraphicsPipeline> m_gridLines;
+    Owned<QRhiGraphicsPipeline> m_gridText;
     Owned<QRhiGraphicsPipeline> m_datumFill;
     Owned<QRhiGraphicsPipeline> m_datumLines;
     Owned<QRhiGraphicsPipeline> m_originFill;
@@ -316,9 +363,12 @@ private:
     Owned<QRhiGraphicsPipeline> m_handleGuides;
     Owned<QRhiGraphicsPipeline> m_handleOutlines;
     HandleGpu m_handles;
+    Owned<QRhiGraphicsPipeline> m_viewCubeFills;
+    Owned<QRhiGraphicsPipeline> m_viewCubeLabels;
+    ViewCubeGpu m_viewCube;
     QString m_textFamily = QStringLiteral("Roboto");
-    std::unique_ptr<GlyphAtlas> m_atlas;
     AnnotationGpu m_annotations;
+    AnnotationGpu m_gridLabels{.onGrid = true};
     HighlightGpu m_highlight;
     GridGpu m_grid;
     DatumGpu m_datums;
@@ -360,7 +410,9 @@ private:
     bool m_biased = false;
     bool m_cornersUploaded = false;
     bool m_toldPickLimit = false;
+    std::string_view m_missing;
     bool m_annotationsFailed = false;
+    bool m_viewCubeFailed = false;
     std::uint64_t m_meshUploads = 0;
     std::uint64_t m_paletteUploads = 0;
 };

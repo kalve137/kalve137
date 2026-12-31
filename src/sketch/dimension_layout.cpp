@@ -150,20 +150,6 @@ void layOutLinear(DimensionLayout& layout, Linear linear, const std::optional<Ve
     addLine(layout, linear.second, end);
 }
 
-std::optional<std::pair<Vec2, Vec2>> lineOf(const Sketch& sketch, Id id)
-{
-    const Curve* curve = sketch.curve(id);
-    if (curve == nullptr || curve->kind != CurveKind::Line || curve->points.size() < 2) {
-        return std::nullopt;
-    }
-    const Point* a = sketch.point(curve->points[0]);
-    const Point* b = sketch.point(curve->points[1]);
-    if (a == nullptr || b == nullptr) {
-        return std::nullopt;
-    }
-    return std::pair{a->pos, b->pos};
-}
-
 std::optional<Vec2> rimAnchor(const Sketch& sketch, const Curve& curve)
 {
     const Point* center = curve.points.empty() ? nullptr : sketch.point(curve.points[0]);
@@ -213,32 +199,17 @@ bool layOutRound(DimensionLayout& layout, const Sketch& sketch, const Constraint
 bool layOutAngle(DimensionLayout& layout, const Sketch& sketch, const Constraint& constraint,
                  const std::optional<Vec2>& label, double worldPerPixel, double arrow)
 {
-    if (constraint.refs.size() != 2) {
+    const std::optional<AngleOpening> drawn = angleOpening(sketch, constraint);
+    if (!drawn || !(drawn->reach > kMinLength)) {
         return false;
     }
-    const auto first = lineOf(sketch, constraint.refs[0]);
-    const auto second = lineOf(sketch, constraint.refs[1]);
-    if (!first || !second) {
-        return false;
-    }
-    const std::optional<Vec2> meeting = lineCorner(first->first, first->second, second->first, second->second);
-    if (!meeting) {
-        return false;
-    }
-    const Vec2 corner = *meeting;
-    const Vec2 far1 = distance(first->first, corner) > distance(first->second, corner) ? first->first : first->second;
-    const Vec2 far3 =
-        distance(second->first, corner) > distance(second->second, corner) ? second->first : second->second;
-    const double reach = std::min(distance(far1, corner), distance(far3, corner));
-    if (!(reach > kMinLength)) {
-        return false;
-    }
-    const Vec2 u1 = unit(far1 - corner);
-    const Vec2 u2 = unit(far3 - corner);
+    const Vec2 corner = drawn->corner;
+    const Vec2 u1 = drawn->first;
+    const Vec2 u2 = drawn->second;
     const double sense = cross(u1, u2) < 0.0 ? -1.0 : 1.0;
     const double opening = std::acos(std::clamp(dot(u1, u2), -1.0, 1.0));
     const Vec2 bisector = unit(u1 + u2);
-    double flyout = std::min(kAngleDimensionPixels * worldPerPixel, kAngleDimensionLegShare * reach);
+    double flyout = std::min(kAngleDimensionPixels * worldPerPixel, kAngleDimensionLegShare * drawn->reach);
     Place place = Place::Fit;
     double extension = kDimensionExtension;
     if (label) {

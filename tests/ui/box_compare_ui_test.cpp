@@ -272,7 +272,7 @@ struct Band {
     QPointF to;
 };
 
-TEST_F(BoxCompareTest, DISABLED_ViewportMatchesTheOldViewsBoxSelection)
+TEST_F(BoxCompareTest, ViewportMatchesTheOldViewsBoxSelection)
 {
     const QString list = qEnvironmentVariable("KALVE137_BOX_COMPARE_DESIGNS");
     if (list.isEmpty()) {
@@ -295,6 +295,8 @@ TEST_F(BoxCompareTest, DISABLED_ViewportMatchesTheOldViewsBoxSelection)
         const std::filesystem::path copy = folder / source.filename();
         old.window().openDesignAt(copy);
         next.window().openDesignAt(copy);
+        old.window().waitUntilOpened();
+        next.window().waitUntilOpened();
         old.settle();
         next.settle();
         const std::string design = source.parent_path().filename().string();

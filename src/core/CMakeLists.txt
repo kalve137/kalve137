@@ -4,6 +4,8 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(kalve137_core STATIC
+    body_names.cpp
+    body_names.h
     document.cpp
     document.h
     expression.cpp
@@ -19,18 +21,23 @@ add_library(kalve137_core STATIC
     parameters.cpp
     parameters_expression.cpp
     parameters.h
+    pick_list.h
     project.cpp
     project.h
     projection.cpp
     projection.h
     recompute.cpp
     recompute.h
+    references.cpp
+    references.h
     serialization.cpp
     serialization.h
     shape_store.cpp
     shape_store.h
     snapshot_cache.cpp
     snapshot_cache.h
+    stored_picks.cpp
+    stored_picks.h
     undo_stack.cpp
     undo_stack.h
 )

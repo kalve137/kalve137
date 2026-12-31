@@ -11,6 +11,7 @@
 #include "app/theme/fonts.h"
 #include "app/theme/theme.h"
 
+#include "geometry/meshing.h"
 #include "render/style.h"
 #include "sketch/build.h"
 #include "sketch/dimension.h"
@@ -98,8 +99,7 @@ void SketchEditor::redraw()
     const std::optional<sketch::Constraint> pending =
         m_hasCursor ? pendingConstraint(m_cursor) : std::optional<sketch::Constraint>();
     if (pending) {
-        const Id id = shown.addConstraint(pending->kind, pending->refs, pending->value);
-        shown.constraint(id)->labelOffset = pending->labelOffset;
+        shown.insertConstraint(shown.nextId(), *pending);
     }
     if (m_viewport != nullptr) {
         drawViewConstraints(shown, m_solve);
@@ -116,6 +116,7 @@ void SketchEditor::drawSketch(const sketch::Sketch& shown, const std::set<Id>& c
     const gp_Ax3 ax = plane();
     if (m_display.profiles) {
         for (const TopoDS_Face& profile : sketch::findProfiles(shown, ax)) {
+            geometry::ensureMesh(profile);
             Handle(AIS_Shape) object = new AIS_Shape(profile);
             object->SetColor(occt(theme::palette().viewport.plane));
             object->SetTransparency(kProfileTransparency);
@@ -266,27 +267,12 @@ void SketchEditor::drawConstraints(const sketch::Sketch& s, const sketch::SolveR
                 break;
             }
             case ConstraintKind::Angle: {
-                const sketch::Curve* l1 = s.curve(constraint.refs[0]);
-                const sketch::Curve* l2 = s.curve(constraint.refs[1]);
-                const Vec2 a0 = s.point(l1->points[0])->pos;
-                const Vec2 a1 = s.point(l1->points[1])->pos;
-                const Vec2 b0 = s.point(l2->points[0])->pos;
-                const Vec2 b1 = s.point(l2->points[1])->pos;
-                const Vec2 da = a1 - a0;
-                const Vec2 db = b1 - b0;
-                const double denom = cross(da, db);
-                if (std::abs(denom) > 1e-12) {
-                    const double t = cross(b0 - a0, db) / denom;
-                    const Vec2 corner = a0 + da * t;
-                    const Vec2 far1 = sketch::distance(a0, corner) > sketch::distance(a1, corner) ? a0 : a1;
-                    const Vec2 far3 = sketch::distance(b0, corner) > sketch::distance(b1, corner) ? b0 : b1;
-                    const double reach = std::min(sketch::distance(far1, corner), sketch::distance(far3, corner));
-                    if (reach > 1e-9) {
-                        const double radius = std::min(kAngleDimensionPixels * wpp, 0.6 * reach);
-                        const Vec2 p1 = corner + unit(far1 - corner) * radius;
-                        const Vec2 p3 = corner + unit(far3 - corner) * radius;
-                        dimension = new PrsDim_AngleDimension(world(p1), world(corner), world(p3));
-                    }
+                const std::optional<sketch::AngleOpening> opening = sketch::angleOpening(s, constraint);
+                if (opening && opening->reach > 1e-9) {
+                    const double radius = std::min(kAngleDimensionPixels * wpp, 0.6 * opening->reach);
+                    dimension = new PrsDim_AngleDimension(world(opening->corner + opening->first * radius),
+                                                          world(opening->corner),
+                                                          world(opening->corner + opening->second * radius));
                 }
                 text += QString::fromUtf8("\u00B0");
                 break;

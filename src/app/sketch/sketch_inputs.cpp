@@ -3,6 +3,7 @@
 
 #include "app/sketch/sketch_inputs.h"
 
+#include "app/feature/field_names.h"
 #include "app/feature/value_edit.h"
 #include "app/theme/icons.h"
 #include "app/theme/theme.h"
@@ -62,6 +63,16 @@ core::Quantity quantityOf(SketchInputs::Kind kind)
     return core::Quantity::Length;
 }
 
+void setInvalid(QLineEdit& edit, bool invalid)
+{
+    if (edit.property("invalid").toBool() == invalid) {
+        return;
+    }
+    edit.setProperty("invalid", invalid);
+    edit.style()->unpolish(&edit);
+    edit.style()->polish(&edit);
+}
+
 } // namespace
 
 SketchInputs::SketchInputs(QWidget* view, QObject* parent) : QObject(parent), m_view(view) {}
@@ -89,11 +100,9 @@ void SketchInputs::open(const std::vector<Kind>& kinds)
                 const std::optional<double> value = empty ? std::nullopt : parseValue(text, quantityOf(b.kind));
                 b.typed = !empty;
                 setHeld(b, value);
-                const bool invalid = !empty && !value;
-                if (edit->property("invalid").toBool() != invalid) {
-                    edit->setProperty("invalid", invalid);
-                    edit->style()->unpolish(edit);
-                    edit->style()->polish(edit);
+                setInvalid(*edit, !empty && !value);
+                if (b.error != nullptr) {
+                    b.error->dismiss();
                 }
             }
             emit edited();
@@ -112,6 +121,9 @@ void SketchInputs::close()
     for (Box& box : m_boxes) {
         box.edit->hide();
         box.edit->deleteLater();
+        if (box.error != nullptr) {
+            box.error->deleteLater();
+        }
     }
     m_pendingFocus.reset();
     m_boxes.clear();
@@ -175,6 +187,20 @@ QSizeF SketchInputs::boxSize(std::size_t index) const
 std::optional<double> SketchInputs::held(std::size_t index) const
 {
     return index < m_boxes.size() ? m_boxes[index].held : std::nullopt;
+}
+
+void SketchInputs::refuse(std::size_t index, const core::ExpressionError& error)
+{
+    if (index >= m_boxes.size()) {
+        return;
+    }
+    Box& box = m_boxes[index];
+    if (box.error == nullptr) {
+        box.error = new FieldError(box.edit);
+    }
+    setInvalid(*box.edit, true);
+    box.error->showError(error);
+    focusBox(index);
 }
 
 bool SketchInputs::eventFilter(QObject* watched, QEvent* event)

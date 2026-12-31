@@ -67,6 +67,7 @@ constexpr double kSizeTolerance = 1.0;
 constexpr double kDashShareTolerance = 0.25;
 constexpr int kCameraMoves = 6;
 constexpr int kPickStep = 4;
+constexpr int kBranchSampling = 3;
 constexpr int kPickSlack = 1;
 constexpr int kAcrossPixels = 3;
 constexpr int kCurveStep = 2;
@@ -546,6 +547,7 @@ TEST_F(SketchPairTest, PicksFollowTheOldViewAcrossAGridOfPixels)
         GTEST_SKIP() << *missing;
     }
     ASSERT_TRUE(start()) << kViewportDidNotStart;
+    slowBecause("it hovers every twelfth pixel of every fourth row on both views in four pick modes");
     Design design = sketchedBlock();
     design.document.add(
         core::AxisFeature{core::AxisSource::TwoPoints, gp_Ax1(gp_Pnt(kFloorProfile.x, 0.0, 0.0), gp::DX()), "Points"});
@@ -576,6 +578,7 @@ TEST_F(SketchPairTest, PicksFollowTheOldViewAcrossAGridOfPixels)
         curves.back().push_back(
             {kTopCircleRim.x * std::cos(angle), kTopCircleRim.x * std::sin(angle), kTopCircleRim.z});
     }
+    const int sampling = fullChecks() ? 1 : kBranchSampling;
     for (const auto& [mode, name] :
          {std::pair{app::PickMode::Profiles, "profiles"}, std::pair{app::PickMode::PressPull, "press pull"},
           std::pair{app::PickMode::ProfilesAndLines, "profiles and lines"}, std::pair{app::PickMode::Faces, "faces"}}) {
@@ -584,21 +587,25 @@ TEST_F(SketchPairTest, PicksFollowTheOldViewAcrossAGridOfPixels)
         savePair(shots, m_folder, std::format("sketch picking {}", name));
         const QSize size = m_new->viewport()->size();
         std::vector<QPointF> probes;
-        for (int y = kPickStep / 2; y < size.height(); y += kPickStep) {
-            for (int x = kPickStep / 2; x < size.width(); x += kPickStep) {
+        for (int row = 0, y = kPickStep / 2; y < size.height(); ++row, y += kPickStep) {
+            for (int x = (kPickStep / 2) + ((row % sampling) * kPickStep); x < size.width();
+                 x += kPickStep * sampling) {
                 probes.emplace_back(x, y);
             }
         }
         for (const std::vector<camera::Vec3>& curve : curves) {
+            int station = 0;
             for (std::size_t i = 1; i < curve.size(); ++i) {
                 const QPointF from = screenOf(shots.camera, shots.viewport, curve[i - 1]);
                 const QPointF to = screenOf(shots.camera, shots.viewport, curve[i]);
                 const double length = std::hypot(to.x() - from.x(), to.y() - from.y());
                 const QPointF across = QPointF(from.y() - to.y(), to.x() - from.x()) / std::max(length, 1.0);
-                for (int along = 0; along < static_cast<int>(length); along += kCurveStep) {
+                for (int along = 0; along < static_cast<int>(length); ++station, along += kCurveStep) {
                     const QPointF on = from + ((to - from) * (along / length));
                     for (int offset = -kAcrossPixels; offset <= kAcrossPixels; ++offset) {
-                        probes.push_back(on + (across * offset));
+                        if ((station + offset + kAcrossPixels) % sampling == 0) {
+                            probes.push_back(on + (across * offset));
+                        }
                     }
                 }
             }
@@ -636,8 +643,8 @@ TEST_F(SketchPairTest, PicksFollowTheOldViewAcrossAGridOfPixels)
         }
         EXPECT_LE(missed, static_cast<int>(sketch * kPickMissShare))
             << name << ": " << missed << " of " << sketch << " hovers on or near a sketch differ from the old view";
-        const int bodyLimit =
-            mode == app::PickMode::PressPull ? kPressPullBodyMisses : static_cast<int>(body * kPickMissShare);
+        const int bodyLimit = mode == app::PickMode::PressPull ? (kPressPullBodyMisses + sampling - 1) / sampling
+                                                               : static_cast<int>(body * kPickMissShare);
         EXPECT_LE(bodyMissed, bodyLimit) << name << ": " << bodyMissed << " of " << body
                                          << " hovers on a body or axis differ from the old view";
     }

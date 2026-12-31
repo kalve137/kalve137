@@ -13,11 +13,13 @@ add_library(kalve137_render_rhi STATIC
     rhi_ids.cpp
     rhi_pipelines.cpp
     rhi_transparent.cpp
+    rhi_view_cube.cpp
     viewport.cpp
     viewport.h
     viewport_handles.cpp
     viewport_input.cpp
     viewport_record.cpp
+    viewport_view_cube.cpp
 )
 target_include_directories(kalve137_render_rhi PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kalve137_render_rhi
@@ -30,7 +32,7 @@ target_link_libraries(kalve137_render_rhi
         Qt6::GuiPrivate
         Qt6::Svg
 )
-qt_add_shaders(kalve137_render_rhi "kalve137_body_shaders"
+kalve137_add_shaders(kalve137_render_rhi kalve137_body_shaders
     PREFIX "/kalve137/shaders"
     BASE shaders
     # The palette lookup needs texelFetch, which GLSL ES 100 and GLSL 120 lack.
@@ -73,6 +75,8 @@ qt_add_shaders(kalve137_render_rhi "kalve137_body_shaders"
         shaders/annotation.frag
         shaders/handle.vert
         shaders/handle.frag
+        shaders/cube_label.vert
+        shaders/cube_label.frag
 )
 kalve137_set_warnings(kalve137_render_rhi)
 if(MSVC)

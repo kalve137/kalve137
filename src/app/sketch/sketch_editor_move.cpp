@@ -24,6 +24,18 @@ namespace kalve137::app {
 
 using namespace sketch_editor_detail;
 
+namespace {
+
+constexpr double kMoveSlack = 1e-4;
+
+bool reached(const sketch::Sketch& from, const sketch::Sketch& to, const std::vector<Id>& points, Vec2 delta)
+{
+    return std::ranges::all_of(
+        points, [&](Id id) { return sketch::distance(to.point(id)->pos, from.point(id)->pos + delta) < kMoveSlack; });
+}
+
+} // namespace
+
 std::vector<Id> SketchEditor::movablePoints() const
 {
     const sketch::Sketch& s = current();
@@ -142,20 +154,25 @@ void SketchEditor::placeMoveInputs(const sketch::Sketch& s)
     m_inputs->place(1, side + QPointF(0.0, half), {1.0, 0.0});
 }
 
-void SketchEditor::previewTypedMove()
+bool SketchEditor::previewTypedMove()
 {
     const Vec2 delta{m_inputs->held(0).value_or(0.0), m_inputs->held(1).value_or(0.0)};
-    if (!moveBy(delta)) {
+    const bool moved =
+        moveBy(delta) && m_dragStart && m_dragPreview && reached(*m_dragStart, *m_dragPreview, m_dragPoints, delta);
+    if (!moved) {
+        m_dragPreview.reset();
+        redraw();
         emit message(tr("The constraints don't allow that offset"));
     }
     placeMoveInputs(m_dragPreview ? *m_dragPreview : current());
+    return moved;
 }
 
 void SketchEditor::acceptTypedMove()
 {
     const bool typed = anyHeld();
-    if (typed) {
-        previewTypedMove();
+    if (typed && !previewTypedMove()) {
+        return;
     }
     std::optional<sketch::Sketch> moved = typed ? std::move(m_dragPreview) : std::nullopt;
     resetProgress();

@@ -9,8 +9,12 @@
 #include "app/theme/theme.h"
 #include "app/view/view_projection.h"
 
+#include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "viewer/grid.h"
+
+#include <gp.hxx>
+#include <gp_Vec.hxx>
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -34,6 +38,7 @@ constexpr double kShaftHalfWidth = render::kHandleShaftWidth / 2.0;
 constexpr double kHeadPixels = render::kHandleHeadPixels;
 constexpr double kHeadHalfWidth = render::kHandleHeadWidth / 2.0;
 constexpr double kHitPixels = 10.0;
+constexpr double kRingHitPixels = render::kHandleRingRadius + (kHitPixels / 2.0);
 constexpr double kBoxGapPixels = 18.0;
 constexpr int kBoxWidth = 96;
 constexpr double kArcSearchDegrees = 180.0;
@@ -93,6 +98,17 @@ QPainterPath arrowPath()
     return path;
 }
 
+QPainterPath ringPath()
+{
+    const double outer = render::kHandleRingRadius + (render::kHandleRingWidth / 2.0);
+    const double inner = render::kHandleRingRadius - (render::kHandleRingWidth / 2.0);
+    QPainterPath path;
+    path.addEllipse(QPointF(), outer, outer);
+    path.addEllipse(QPointF(), inner, inner);
+    path.addEllipse(QPointF(), render::kHandleDotRadius, render::kHandleDotRadius);
+    return path;
+}
+
 class Overlay : public QWidget {
 public:
     Overlay(QWidget* parent, std::function<void(QPainter&)> paint) : QWidget(parent), m_paint(std::move(paint))
@@ -130,6 +146,7 @@ DistanceHandle::DistanceHandle(const ViewProjection& projection, QObject* parent
     m_recentValues = new RecentValuesMenu(
         m_box, [this] { return m_box->quantity(); }, [this](double value) { m_box->chooseValue(value); });
     connect(m_box, &ValueEdit::valueChanged, this, &DistanceHandle::edited);
+    connect(m_box, &ValueEdit::textCommitted, this, &DistanceHandle::edited);
     connect(m_box, &ValueEdit::accepted, this, [this] {
         m_recentValues->commit(m_box->value());
         emit accepted();
@@ -223,6 +240,11 @@ void DistanceHandle::showBoxValue()
     }
 }
 
+void DistanceHandle::setRange(const ValueRange& range)
+{
+    m_box->setRange(range);
+}
+
 void DistanceHandle::setActive(bool active)
 {
     if (m_active == active) {
@@ -293,6 +315,25 @@ std::optional<QPointF> DistanceHandle::screenDirection() const
     return axis / pixels;
 }
 
+bool DistanceHandle::headOn() const
+{
+    const std::optional<ViewProjection::Projection> view = m_projection.projection();
+    if (!view) {
+        return false;
+    }
+    const gp_Pnt at = tip();
+    const gp_Vec axis(at, toward());
+    const camera::Vec3 eye = view->camera.eye();
+    const camera::Vec3 forward = view->camera.direction();
+    const gp_Vec sight = view->camera.isOrthographic() ? gp_Vec(forward.x, forward.y, forward.z)
+                                                       : gp_Vec(gp_Pnt(eye.x, eye.y, eye.z), at);
+    if (axis.Magnitude() <= gp::Resolution() || sight.Magnitude() <= gp::Resolution()) {
+        return false;
+    }
+    const double cosine = std::abs(axis.Normalized().Dot(sight.Normalized()));
+    return cosine >= std::cos(render::kHandleHeadOnDegrees * std::numbers::pi / 180.0);
+}
+
 std::optional<render::HandleItem> DistanceHandle::item() const
 {
     if (!m_shown) {
@@ -302,6 +343,7 @@ std::optional<render::HandleItem> DistanceHandle::item() const
     const theme::Palette& palette = theme::palette();
     render::HandleItem item{.anchor = vec(tip()),
                             .toward = vec(toward()),
+                            .headOn = headOn(),
                             .active = m_active,
                             .hovered = m_hover,
                             .dragged = m_dragOffset.has_value(),
@@ -322,6 +364,13 @@ std::optional<render::HandleItem> DistanceHandle::item() const
 
 bool DistanceHandle::hits(QPointF pos) const
 {
+    if (m_projection.viewport() != nullptr && m_projection.viewport()->isOverViewCube(pos)) {
+        return false;
+    }
+    if (m_shown && headOn()) {
+        const QPointF off = pos - m_projection.toScreen(tip());
+        return std::hypot(off.x(), off.y()) <= kRingHitPixels;
+    }
     const std::optional<QPointF> unit = m_shown ? screenDirection() : std::nullopt;
     if (!unit) {
         return false;
@@ -369,7 +418,8 @@ double DistanceHandle::valueAt(QPointF pos) const
 
 void DistanceHandle::paint(QPainter& painter) const
 {
-    const std::optional<QPointF> unit = screenDirection();
+    const bool ring = m_shown && headOn();
+    const std::optional<QPointF> unit = ring ? QPointF(1.0, 0.0) : screenDirection();
     if (!m_shown || !unit) {
         return;
     }
@@ -394,7 +444,7 @@ void DistanceHandle::paint(QPainter& painter) const
     painter.save();
     painter.translate(base);
     painter.rotate(std::atan2(unit->y(), unit->x()) * 180.0 / std::numbers::pi);
-    const QPainterPath arrow = arrowPath();
+    const QPainterPath arrow = ring ? ringPath() : arrowPath();
     const QColor fill = m_active ? theme::palette().viewport.handle : theme::palette().viewport.handleOutline;
     const QColor outline = m_active ? theme::palette().viewport.handleOutline : theme::palette().viewport.halo;
     const bool lit = m_hover || m_dragOffset;
@@ -429,7 +479,8 @@ void DistanceHandle::placeBox()
     if (!m_shown || !m_active) {
         return;
     }
-    const QPointF unit = screenDirection().value_or(QPointF(0.0, -1.0));
+    const QPointF upward(0.0, -1.0);
+    const QPointF unit = headOn() ? upward : screenDirection().value_or(upward);
     const QPointF side(-unit.y(), unit.x());
     const QSize size(m_box->width(), m_box->sizeHint().height());
     const auto extent = [&](QPointF along) {
@@ -491,7 +542,7 @@ bool DistanceHandle::eventFilter(QObject* watched, QEvent* event)
         const double increment = m_arcAxis ? m_arcIncrement : m_increment;
         const double step = increment > 0.0 ? increment : m_arcAxis ? arcSnapStep(pixels) : snapStep(pixels);
         double value = viewer::roundToIncrement(valueAt(mouse->position()) - *m_dragOffset, step);
-        if (!m_allowNegative) {
+        if (m_box->range().minimum >= 0.0) {
             value = std::max(value, step);
         }
         if (value != m_value && std::abs(value) >= step) {

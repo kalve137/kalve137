@@ -529,6 +529,7 @@ TEST_F(BadgePairTest, BadgesAndLabelsFollowTheCameraHereAndOnOpenGl)
     ASSERT_TRUE(start()) << kViewportDidNotStart;
     place();
     render::Viewport& canvas = *m_new->viewport();
+    canvas.setViewCube(std::nullopt);
     const camera::Camera start = canvas.camera();
     const auto check = [&](render::Viewport& view, const std::string& name) {
         for (int move = 0; move < kCameraMoves; ++move) {

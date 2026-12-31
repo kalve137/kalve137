@@ -92,6 +92,62 @@ TEST_F(ShapeStoreTest, RoundTripsAShape)
     EXPECT_THROW(fresh.get("missing"), std::runtime_error);
 }
 
+struct Damage {
+    std::string name;
+    std::string bytes;
+};
+
+std::vector<Damage> damagesOf(const std::string& intact)
+{
+    constexpr std::size_t kHeader = 64;
+    constexpr std::size_t kHole = 512;
+    const std::size_t middle = intact.size() / 2;
+    std::string header = intact;
+    header.replace(kHeader, kHeader, kHeader, 'x');
+    std::string hole = intact;
+    hole.replace(middle, kHole, kHole, '\0');
+    std::string flipped = intact;
+    flipped[middle] = static_cast<char>(flipped[middle] ^ 1);
+    return {{"cut in half", intact.substr(0, middle)},
+            {"empty", ""},
+            {"overwritten near the start", header},
+            {"zeros in the middle", hole},
+            {"one byte changed", flipped}};
+}
+
+TEST_F(ShapeStoreTest, DamagedShapesAreRefusedAndRepairedByTheNextSave)
+{
+    const TopoDS_Shape box = geometry::makeBox(10.0, 20.0, 30.0);
+    ShapeStore shapes(shapeFolder(m_design));
+    const std::string key = shapes.put(box);
+    const std::filesystem::path file = shapeFolder(m_design) / (key + ".brep");
+    const std::string intact = readFile(file);
+    ASSERT_GT(intact.size(), 2048u);
+
+    for (const Damage& damage : damagesOf(intact)) {
+        SCOPED_TRACE(damage.name);
+        ASSERT_NE(damage.bytes, intact);
+        writeFileAtomically(file, damage.bytes);
+        ShapeStore reopened(shapeFolder(m_design));
+        try {
+            reopened.get(key);
+            ADD_FAILURE() << "the damaged shape loaded";
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "The stored shape is damaged");
+        }
+
+        ShapeStore saving(shapeFolder(m_design));
+        EXPECT_EQ(saving.put(box), key);
+        EXPECT_EQ(saving.writes(), 1u);
+        EXPECT_EQ(readFile(file), intact);
+        EXPECT_NEAR(geometry::volume(saving.get(key)), 6000.0, 1e-6);
+    }
+
+    ShapeStore untouched(shapeFolder(m_design));
+    EXPECT_EQ(untouched.put(box), key);
+    EXPECT_EQ(untouched.writes(), 0u);
+}
+
 TEST_F(ShapeStoreTest, SavingAgainWritesNoShapes)
 {
     const Document doc = importOf(3);
@@ -177,6 +233,56 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
 }
 
+TEST_F(ShapeStoreTest, PruningKeepsShapesOfOtherDesignsInTheFolder)
+{
+    ShapeStore shapes(shapeFolder(m_design));
+    const std::filesystem::path copy = m_folder / "assembly-LAPTOP.K137";
+    saveDesign(importOf(2), copy, shapes);
+    saveDesign(importOf(1), m_design, shapes);
+    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
+    writeFileAtomically(orphan, "unused");
+    const std::filesystem::path unreadable = m_folder / "newer.k137";
+    writeFileAtomically(unreadable, "not a design");
+
+    pruneShapes(m_design);
+    EXPECT_TRUE(std::filesystem::exists(orphan)) << "A design that can't be read may use any shape";
+
+    std::filesystem::remove(unreadable);
+    pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(orphan));
+    ShapeStore reopened(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(copy, reopened))), 2000.0, 1e-6);
+}
+
+TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
+{
+    const std::filesystem::path name = u8"d\u0117\u017e\u0117-\u90e8\u54c1";
+    m_design = m_folder / name / name;
+    m_design += kDesignExtension;
+    std::filesystem::create_directories(m_design.parent_path());
+    std::filesystem::create_directories(historyFolder(m_design));
+    writeFileAtomically(historyFolder(m_design) / m_design.filename(), "not a version");
+
+    ShapeStore shapes(shapeFolder(m_design));
+    for (int count = 1; count <= 3; ++count) {
+        archiveVersion(m_design);
+        saveDesign(importOf(count), m_design, shapes);
+    }
+    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
+    writeFileAtomically(orphan, "unused");
+    writeFileAtomically(shapeFolder(m_design) / (name.native() + orphan.extension().native()), "unused");
+
+    pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(orphan));
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u);
+    const std::vector<Version> found = versions(m_design);
+    ASSERT_EQ(found.size(), 2u);
+    ShapeStore reopened(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 3000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[0].path, reopened))), 2000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[1].path, reopened))), 1000.0, 1e-6);
+}
+
 std::uintmax_t folderSize(const std::filesystem::path& folder)
 {
     std::uintmax_t size = 0;
@@ -186,7 +292,7 @@ std::uintmax_t folderSize(const std::filesystem::path& folder)
     return size;
 }
 
-TEST_F(ShapeStoreTest, DISABLED_LargeImportSave)
+TEST_F(ShapeStoreTest, LargeImportSave)
 {
     char* value = nullptr;
 #ifdef _WIN32
@@ -208,7 +314,7 @@ TEST_F(ShapeStoreTest, DISABLED_LargeImportSave)
 
     Clock::time_point start = Clock::now();
     Document doc;
-    doc.add(ImportFeature{"bench.step", geometry::readStepParts(step)});
+    doc.add(ImportFeature{"bench.step", geometry::readStep(step).parts});
     const std::size_t parts = std::get<ImportFeature>(doc.features().front().data).parts.size();
     std::cout << "read " << parts << " parts in " << seconds(start) << " s\n";
 

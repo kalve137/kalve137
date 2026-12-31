@@ -5,7 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <string_view>
+
 using kalve137::core::evaluate;
+using kalve137::core::kMaxExpressionDepth;
 using kalve137::core::Quantity;
 
 namespace {
@@ -15,6 +19,19 @@ constexpr double kTolerance = 1e-9;
 double length(std::string_view text)
 {
     return evaluate(text, Quantity::Length).value_or(-1.0);
+}
+
+std::string nested(int depth, std::string_view open, std::string_view close)
+{
+    std::string text;
+    for (int i = 0; i < depth; ++i) {
+        text += open;
+    }
+    text += "1";
+    for (int i = 0; i < depth; ++i) {
+        text += close;
+    }
+    return text;
 }
 
 } // namespace
@@ -75,4 +92,19 @@ TEST(Expression, Rejects)
     EXPECT_FALSE(evaluate("1.5.2", Quantity::Length));
     EXPECT_FALSE(evaluate("1e-", Quantity::Length));
     EXPECT_FALSE(evaluate("1e999", Quantity::Length));
+}
+
+TEST(Expression, RefusesEndlessNesting)
+{
+    struct Way {
+        std::string_view open;
+        std::string_view close;
+    };
+    for (const auto& [open, close] : {Way{"(", ")"}, Way{"-", ""}, Way{"+", ""}, Way{"1^", ""}, Way{"sqrt(", ")"}}) {
+        SCOPED_TRACE(open);
+        EXPECT_NEAR(length(nested(kMaxExpressionDepth, open, close)), 1.0, kTolerance);
+        EXPECT_FALSE(evaluate(nested(kMaxExpressionDepth + 1, open, close), Quantity::Length));
+        EXPECT_FALSE(evaluate(nested(200000, open, close), Quantity::Length));
+    }
+    EXPECT_NEAR(length(nested(20000, "1+", "")), 20001.0, kTolerance) << "A long sum isn't nested";
 }

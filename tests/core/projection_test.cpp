@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/document.h"
-#include "core/naming.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "geometry/modeling.h"
 #include "sketch/edit.h"
@@ -87,7 +87,7 @@ Part cylinder(double radius, double height)
     part.circle = base.sketch.addCircle(sketch::kOriginId, radius);
     part.base = part.doc.add(std::move(base));
     ExtrudeFeature pad;
-    pad.profiles = {part.base, {{0, 0}}};
+    pad.profiles = {part.base, {{{0, 0}}}};
     pad.distance = height;
     pad.bodyName = part.doc.takeBodyName();
     part.pad = part.doc.add(std::move(pad));
@@ -109,7 +109,7 @@ Part block(double width, double height)
     part.right = {b, c};
     part.base = part.doc.add(std::move(base));
     ExtrudeFeature pad;
-    pad.profiles = {part.base, {{1, 1}}};
+    pad.profiles = {part.base, {{{1, 1}}}};
     pad.distance = height;
     pad.bodyName = part.doc.takeBodyName();
     part.pad = part.doc.add(std::move(pad));
@@ -542,7 +542,9 @@ TEST(Projection, WarningListsEveryProblem)
     const Model model = recompute(part.doc);
     ASSERT_EQ(healthOf(model, id), FeatureHealth::Warning);
     EXPECT_FALSE(model.sketches.at(id).solve.solved);
-    EXPECT_EQ(model.status.at(id).message, brokenProjectionsMessage(1) + ". The sketch has conflicting constraints");
+    EXPECT_EQ(model.status.at(id).message, brokenProjectionsMessage(1) +
+                                               ". The sketch has conflicting constraints, so it has the size from its "
+                                               "last edit");
 }
 
 TEST(Projection, HorizontalDistanceKeepsItsSideWhenTheModelMovesPastIt)

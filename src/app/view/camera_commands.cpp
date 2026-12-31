@@ -29,14 +29,14 @@ camera::Vec3 toVec(const gp_Dir& direction)
 
 } // namespace
 
-CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* viewport,
+CameraCommands::CameraCommands(viewer::OcctViewWidget* view, render::Viewport* viewport,
                                std::function<bool()> sceneIsEmpty, QObject* parent)
-    : QObject(parent), m_view(&view), m_viewport(viewport), m_sceneIsEmpty(std::move(sceneIsEmpty))
+    : QObject(parent), m_view(view), m_viewport(viewport), m_sceneIsEmpty(std::move(sceneIsEmpty))
 {
     if (m_viewport == nullptr) {
         return;
     }
-    m_camera = m_view->currentCamera();
+    camera::homeView(m_camera);
     m_animation = new QVariantAnimation(this);
     m_animation->setStartValue(0.0);
     m_animation->setEndValue(1.0);
@@ -45,15 +45,25 @@ CameraCommands::CameraCommands(viewer::OcctViewWidget& view, render::Viewport* v
             [this](const QVariant& value) { show(m_transition.at(value.toDouble() * m_transition.seconds())); });
     m_navigation = new ViewportNavigation(*m_viewport, *this);
     connect(m_navigation, &ViewportNavigation::menuRequested, this, &CameraCommands::menuRequested);
+    connect(m_animation, &QVariantAnimation::stateChanged, m_viewport, [this](QAbstractAnimation::State state) {
+        m_viewport->setViewCubeHoverPaused(state == QAbstractAnimation::Running);
+    });
+    connect(m_viewport, &render::Viewport::viewCubePressed, this, &CameraCommands::centerOnSurface);
+    connect(m_viewport, &render::Viewport::viewCubeClicked, this, &CameraCommands::faceCube);
+    connect(m_navigation, &ViewportNavigation::tapped, this, &CameraCommands::tapped);
     connect(m_viewport, &render::Viewport::resized, this, &CameraCommands::syncViewport);
 }
 
-void CameraCommands::home(Move move)
+void CameraCommands::home(Move move, const Bnd_Box& bounds)
 {
     if (m_viewport == nullptr) {
-        const auto homeAndFit = [this] {
+        const auto homeAndFit = [this, bounds] {
             m_view->homeView();
-            fitOldView();
+            if (bounds.IsVoid()) {
+                fitOldView();
+            } else {
+                m_view->fitBox(bounds);
+            }
         };
         if (move == Move::Animate) {
             m_view->animateCamera(homeAndFit);
@@ -118,7 +128,7 @@ void CameraCommands::saveView()
         return;
     }
     if (isReady()) {
-        m_savedView = isAnimating() ? m_transition.end() : m_camera;
+        m_savedView = target();
     }
 }
 
@@ -137,16 +147,15 @@ void CameraCommands::restoreSavedView()
     if (!saved || !isReady() || !saved->isUsable()) {
         return;
     }
-    change(Move::Animate, [&saved](camera::Camera& camera) {
-        const double aspect = camera.aspect();
-        camera = *saved;
-        camera.setAspect(aspect);
-    });
+    flyTo(*saved);
 }
 
 void CameraCommands::dropSavedView()
 {
-    m_view->dropSavedView();
+    if (m_viewport == nullptr) {
+        m_view->dropSavedView();
+        return;
+    }
     m_savedView.reset();
 }
 
@@ -175,12 +184,101 @@ bool CameraCommands::isPerspective() const
 
 void CameraCommands::setNavigation(const camera::Navigation& navigation)
 {
+    const bool levels = navigation.constrainedOrbit && !m_navigationSettings.constrainedOrbit;
     m_navigationSettings = navigation;
-    m_view->setNavigation(navigation);
     m_animateTransitions = navigation.animateTransitions;
-    if (m_navigation != nullptr) {
+    if (m_viewport == nullptr) {
+        m_view->setNavigation(navigation);
+    } else {
         m_navigation->setNavigation(navigation);
     }
+    if (levels) {
+        level();
+    }
+}
+
+void CameraCommands::level()
+{
+    if (m_viewport == nullptr) {
+        if (m_view->isReady()) {
+            m_view->animateCamera([this] { m_view->levelView(); });
+        }
+        return;
+    }
+    if (!isReady()) {
+        return;
+    }
+    camera::Camera leveled = target();
+    if (!camera::level(leveled, leveled.center())) {
+        return;
+    }
+    flyTo(leveled);
+}
+
+QRectF CameraCommands::viewCubeRect() const
+{
+    return m_viewport == nullptr ? m_view->viewCubeRect() : m_viewport->viewCubeRect();
+}
+
+bool CameraCommands::facesStandardView() const
+{
+    return m_viewport == nullptr ? m_view->facesStandardView() : isReady() && camera::facesStandardView(target());
+}
+
+void CameraCommands::turnView(camera::ViewTurn way)
+{
+    if (m_viewport == nullptr) {
+        m_view->turnView(way);
+        return;
+    }
+    if (!facesStandardView()) {
+        return;
+    }
+    camera::Camera end = target();
+    camera::turn(end, way);
+    flyTo(end);
+}
+
+void CameraCommands::centerOnSurface()
+{
+    const std::optional<camera::Viewport> size = viewport();
+    if (!isReady() || !size || isAnimating() ||
+        camera::showsAll(m_camera, m_viewport->fitBounds(kEmptySceneHalfSize))) {
+        return;
+    }
+    const SnapshotNavigationScene scene(*m_viewport);
+    const std::optional<camera::Vec3> surface = scene.pick(m_camera, *size, {size->width / 2, size->height / 2}, false);
+    camera::centerAtDepthOf(m_camera, surface ? *surface : scene.gravityPoint(m_camera, *size));
+}
+
+void CameraCommands::faceCube(const camera::Vec3& back)
+{
+    if (!isReady()) {
+        return;
+    }
+    centerOnSurface();
+    const std::optional<camera::Box> bounds = m_viewport->fitBounds(kEmptySceneHalfSize);
+    camera::Camera end = target();
+    const bool overview = camera::showsAll(end, bounds);
+    camera::faceDirection(end, back);
+    if (overview || !camera::showsAny(end, bounds)) {
+        fitTo(end);
+    }
+    flyTo(end);
+}
+
+const camera::Camera& CameraCommands::target() const
+{
+    return isAnimating() ? m_transition.end() : m_camera;
+}
+
+void CameraCommands::flyTo(const camera::Camera& end)
+{
+    change(Move::Animate, [end](camera::Camera& camera) {
+        const double aspect = camera.aspect();
+        camera = end;
+        camera.setAspect(aspect);
+    });
 }
 
 bool CameraCommands::isAnimating() const
@@ -269,7 +367,6 @@ void CameraCommands::show(camera::Camera camera)
     }
     camera.fitDepth(sceneBounds());
     m_camera = camera;
-    m_view->setSyncedCamera(m_camera, size);
     m_viewport->setCamera(m_camera);
 }
 

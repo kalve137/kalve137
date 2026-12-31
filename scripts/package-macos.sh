@@ -206,8 +206,15 @@ for dir in "${lib_dirs[@]}"; do
     fi
 done
 deploy_log="$package_dir/macdeployqt.log"
-"$macdeployqt" "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
-deploy_errors="$(grep -c '^ERROR' "$deploy_log" || true)"
+rpath_miss='^ERROR: Cannot resolve rpath "@rpath/[^"]+\.dylib"$'
+rpath_search='^ERROR: +using QList\("[^"]*/Contents/Frameworks"\)$'
+if ! "$macdeployqt" "${deploy_args[@]}" > "$deploy_log" 2>&1; then
+    cat "$deploy_log"
+    exit 1
+fi
+grep -Ev "$rpath_miss|$rpath_search" "$deploy_log" || true
+echo "macdeployqt: $(grep -Ec "$rpath_miss" "$deploy_log" || true) rpath misses resolved later by bundling"
+deploy_errors="$(grep -Ev "$rpath_miss|$rpath_search" "$deploy_log" | grep -c '^ERROR' || true)"
 if [[ "$deploy_errors" -ne 0 && -n "${GITHUB_ACTIONS:-}" ]]; then
     echo "::warning title=macdeployqt::$deploy_errors ERROR lines from macdeployqt, see the Package step"
 fi
@@ -268,9 +275,20 @@ static_notices=(
 )
 
 missing=0
-for file in THIRD-PARTY-NOTICES.md samples/dodecahedron.k137; do
+for file in THIRD-PARTY-NOTICES.md samples/dodecahedron.k137 kalve137.icns; do
     if [[ ! -f "$resources/$file" ]]; then
         echo "Bundle is missing $resources/$file" >&2
+        missing=1
+    fi
+done
+design_type="137.kalve.kalve137.design"
+for entry in \
+    "CFBundleDocumentTypes:0:CFBundleTypeIconFile=kalve137.icns" \
+    "CFBundleDocumentTypes:0:LSItemContentTypes:0=$design_type" \
+    "UTExportedTypeDeclarations:0:UTTypeIdentifier=$design_type" \
+    "UTExportedTypeDeclarations:0:UTTypeTagSpecification:public.filename-extension:0=k137"; do
+    if [[ "$(/usr/libexec/PlistBuddy -c "Print :${entry%%=*}" "$app/Contents/Info.plist")" != "${entry#*=}" ]]; then
+        echo "Info.plist lacks $entry" >&2
         missing=1
     fi
 done
@@ -363,7 +381,10 @@ smoke_out="$smoke_root/out"
 mkdir -p "$smoke_out"
 unset DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES DYLD_FALLBACK_LIBRARY_PATH QT_QPA_PLATFORM
 exe="$unpacked_app/Contents/MacOS/kalve137"
-if ! "$exe" --smoke "$sample" "$smoke_out"; then
+smoke_status=0
+"$exe" --smoke "$sample" "$smoke_out" || smoke_status=$?
+cat "$smoke_out/smoke.txt" || true
+if [[ "$smoke_status" -ne 0 ]]; then
     echo "Smoke failed" >&2
     exit 1
 fi

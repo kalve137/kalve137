@@ -6,6 +6,8 @@
 #include "camera/camera.h"
 #include "camera/navigation.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -28,10 +30,16 @@ public:
     void buttons(const Pixel& pixel, unsigned buttons, unsigned modifiers);
     void move(const Pixel& pixel, unsigned buttons, unsigned modifiers);
     void wheel(const Pixel& pixel, double notches);
+    void touchDown(std::uint64_t id, const ScreenPoint& point);
+    void touchMove(std::uint64_t id, const ScreenPoint& point);
+    std::optional<Pixel> touchUp(std::uint64_t id);
+    void touchCancel();
+    std::size_t touches() const { return m_touches.size(); }
     void reset();
 
     bool hasPending() const;
     bool isGestureActive() const { return m_gesture.has_value(); }
+    const std::optional<Vec3>& orbitPivot() const { return m_orbitPivot; }
 
     bool flush(Camera& camera, const Viewport& viewport, const NavigationScene& scene);
 
@@ -58,7 +66,14 @@ private:
         std::vector<Zoom> zooms;
     };
 
+    struct Touch {
+        std::uint64_t id = 0;
+        ScreenPoint from;
+        ScreenPoint to;
+    };
+
     void addZoom(const Zoom& zoom);
+    void applyTouches();
     void panBy(Camera& camera, const Viewport& viewport, const Pixel& delta) const;
     void orbit(Camera& camera, const Viewport& viewport, const Point& to) const;
     void zoom(Camera& camera, const Viewport& viewport, const Zoom& step, const std::optional<Vec3>& point) const;
@@ -73,8 +88,17 @@ private:
     bool m_startPan = false;
     Pending m_pending;
 
+    std::vector<Touch> m_touches;
+    bool m_touchesChanged = false;
+    std::optional<ScreenPoint> m_tap;
+    bool m_touchOrbitStart = false;
+    Point m_touchOrbitFrom;
+    bool m_touchPanStart = false;
+    Pixel m_touchPanFrom;
+
     std::optional<Vec3> m_panAnchor;
     Vec3 m_pivot;
+    std::optional<Vec3> m_orbitPivot;
     Camera m_orbitStart;
     Point m_orbitFrom;
 };

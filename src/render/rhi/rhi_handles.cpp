@@ -11,7 +11,7 @@ bool RhiBackend::createHandleShared()
 {
     m_handles.arrowBindings = bindingsFor(m_layoutTexture.get());
     m_handles.guideBindings = bindingsFor(m_layoutTexture.get());
-    m_handles.outlineBindings = bindingsWith(m_layoutTexture.get(), m_sketchUniforms.get());
+    m_handles.outlineBindings = bindingsWith(m_layoutTexture.get(), m_outlineUniforms.get());
     return m_handles.arrowBindings != nullptr && m_handles.guideBindings != nullptr &&
            m_handles.outlineBindings != nullptr;
 }

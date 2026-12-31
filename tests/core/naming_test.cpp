@@ -3,10 +3,15 @@
 
 #include "core/document.h"
 #include "core/naming.h"
+#include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
+
+#include "name_designs.h"
+#include "same_document.h"
 
 #include <gtest/gtest.h>
 
@@ -24,152 +29,25 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <numbers>
 #include <string>
+#include <variant>
+#include <vector>
 
 using namespace kalve137;
 using namespace kalve137::core;
-using sketch::ConstraintKind;
+using namespace kalve137::core::test;
 
 namespace {
 
 constexpr double kPi = std::numbers::pi;
-constexpr double kDepth = 30.0;
-constexpr double kTolerance = 1e-2;
-
-struct Size {
-    double width = 60.0;
-    double height = 10.0;
-};
-
-struct Block {
-    Document doc;
-    FeatureId sketch = 0;
-    sketch::Id width = 0;
-    FeatureId pad = 0;
-};
-
-Block block()
-{
-    Block b;
-    SketchFeature base;
-    sketch::Sketch& s = base.sketch;
-    const auto p1 = s.addPoint({50, 0});
-    const auto p2 = s.addPoint({50, 25});
-    const auto p3 = s.addPoint({0, 25});
-    const auto bottom = s.addLine(sketch::kOriginId, p1);
-    const auto right = s.addLine(p1, p2);
-    const auto top = s.addLine(p2, p3);
-    const auto left = s.addLine(p3, sketch::kOriginId);
-    s.addConstraint(ConstraintKind::Horizontal, {bottom});
-    s.addConstraint(ConstraintKind::Horizontal, {top});
-    s.addConstraint(ConstraintKind::Vertical, {right});
-    s.addConstraint(ConstraintKind::Vertical, {left});
-    b.width = s.addConstraint(ConstraintKind::Distance, {bottom}, Size{}.width);
-    s.addConstraint(ConstraintKind::Distance, {left}, kDepth);
-    b.sketch = b.doc.add(std::move(base));
-    ExtrudeFeature pad;
-    pad.profiles = {b.sketch, {{5, 5}}};
-    pad.distance = Size{}.height;
-    pad.bodyName = b.doc.takeBodyName();
-    b.pad = b.doc.add(std::move(pad));
-    return b;
-}
-
-void resize(Block& b, Size size)
-{
-    std::get<ExtrudeFeature>(b.doc.find(b.pad)->data).distance = size.height;
-    std::get<SketchFeature>(b.doc.find(b.sketch)->data).sketch.constraint(b.width)->value = size.width;
-}
-
-FeatureId addRectangle(Document& doc, double x0, double y0, double x1, double y1)
-{
-    SketchFeature data;
-    sketch::Sketch& s = data.sketch;
-    const auto a = s.addPoint({x0, y0});
-    const auto b = s.addPoint({x1, y0});
-    const auto c = s.addPoint({x1, y1});
-    const auto d = s.addPoint({x0, y1});
-    s.addLine(a, b);
-    s.addLine(b, c);
-    s.addLine(c, d);
-    s.addLine(d, a);
-    return doc.add(std::move(data));
-}
-
-FeatureId addExtrude(Document& doc, FeatureId sketch, sketch::Vec2 seed, double distance, Operation op)
-{
-    ExtrudeFeature data;
-    data.profiles = {sketch, {seed}};
-    data.distance = distance;
-    data.operation = op;
-    if (op == Operation::NewBody || op == Operation::Join) {
-        data.bodyName = doc.takeBodyName();
-    }
-    return doc.add(std::move(data));
-}
-
-double totalVolume(const Model& model)
-{
-    double total = 0.0;
-    for (const Body& body : model.bodies) {
-        total += geometry::volume(body.shape);
-    }
-    return total;
-}
-
 double area(const TopoDS_Face& face)
 {
     GProp_GProps props;
     BRepGProp::SurfaceProperties(face, props);
     return props.Mass();
-}
-
-double box(Size size)
-{
-    return size.width * kDepth * size.height;
-}
-
-TopoRef edgeAt(const Model& model, const gp_Pnt& point)
-{
-    const Body& body = model.bodies.at(0);
-    const std::optional<TopoDS_Edge> edge = geometry::findEdge(body.shape, point, 1e-6);
-    if (!edge) {
-        ADD_FAILURE() << "No edge at " << point.X() << " " << point.Y() << " " << point.Z();
-        return point;
-    }
-    TopoRef ref = edgeRef(body, *edge, point);
-    EXPECT_EQ(ref.names.size(), 2u);
-    return ref;
-}
-
-TopoRef faceAt(const Model& model, const gp_Pnt& point)
-{
-    const Body& body = model.bodies.at(0);
-    const std::optional<TopoDS_Face> face = geometry::findFace(body.shape, point, 1e-6);
-    if (!face) {
-        ADD_FAILURE() << "No face at " << point.X() << " " << point.Y() << " " << point.Z();
-        return point;
-    }
-    TopoRef ref = faceRef(body, *face, point);
-    EXPECT_FALSE(ref.names.empty());
-    return ref;
-}
-
-TopoRef vertexAt(const Model& model, const gp_Pnt& point)
-{
-    const Body& body = model.bodies.at(0);
-    for (TopExp_Explorer it(body.shape, TopAbs_VERTEX); it.More(); it.Next()) {
-        const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
-        if (BRep_Tool::Pnt(vertex).Distance(point) < 1e-6) {
-            TopoRef ref = vertexRef(body, vertex);
-            EXPECT_EQ(ref.names.size(), 3u);
-            return ref;
-        }
-    }
-    ADD_FAILURE() << "No vertex at " << point.X() << " " << point.Y() << " " << point.Z();
-    return point;
 }
 
 void expectVertexAt(const Model& model, const TopoRef& ref, const gp_Pnt& expected)
@@ -235,6 +113,137 @@ void expectSameHit(const std::optional<FaceHit>& actual, const std::optional<Fac
     if (expected) {
         EXPECT_EQ(actual->body, expected->body);
         EXPECT_TRUE(actual->face.IsSame(expected->face));
+    }
+}
+
+struct Hit {
+    std::string feature;
+    BodyKey body;
+    gp_Pnt at;
+};
+
+struct Solved {
+    Model model;
+    std::vector<Hit> hits;
+};
+
+Solved solveWithHits(const Document& doc)
+{
+    Solved solved;
+    Model& model = solved.model;
+    model.keepsOldNames = holdsOlderNames(doc);
+    for (const Feature& feature : doc.features()) {
+        const auto add = [&](const auto& hit, const auto& pointOf) {
+            solved.hits.push_back(
+                {feature.name, hit ? model.bodies.at(hit->body).key() : BodyKey{}, hit ? pointOf(*hit) : gp_Pnt()});
+        };
+        const auto face = [&](const TopoRef& ref) {
+            add(resolveFace(model.bodies, ref), [](const FaceHit& hit) { return geometry::areaCentroid(hit.face); });
+        };
+        const auto edge = [&](const TopoRef& ref) {
+            add(resolveEdge(model.bodies, ref), [](const EdgeHit& hit) { return geometry::edgeMidpoint(hit.edge); });
+        };
+        const auto vertex = [&](const TopoRef& ref) {
+            add(resolveVertex(model.bodies, ref), [](const VertexHit& hit) { return BRep_Tool::Pnt(hit.vertex); });
+        };
+        std::visit(Overloaded{
+                       [&](const SketchFeature& f) {
+                           if (f.face) {
+                               face(*f.face);
+                           }
+                           for (const Projection& link : f.projections) {
+                               link.kind == ProjectionKind::Edge ? edge(link.ref) : vertex(link.ref);
+                           }
+                       },
+                       [&](const FilletFeature& f) { std::ranges::for_each(f.sets.front().edges, edge); },
+                       [&](const ChamferFeature& f) { std::ranges::for_each(f.edges, edge); },
+                       [&](const OffsetFaceFeature& f) { std::ranges::for_each(f.faces, face); },
+                       [&](const HoleFeature& f) { std::ranges::for_each(f.facePoints, face); },
+                       [&](const AppearanceFeature& f) { std::ranges::for_each(f.faces, face); },
+                       [](const auto&) {},
+                   },
+                   feature.data);
+        model = extend(model, feature);
+    }
+    return solved;
+}
+
+struct OldPicks {
+    double extrude = 10.0;
+    double post = 8.0;
+    double spacing = 20.0;
+    std::vector<Hit> hits;
+    std::vector<std::pair<BodyKey, double>> volumes;
+};
+
+const std::vector<OldPicks>& oldPicks()
+{
+    static const std::vector<OldPicks> kRecorded{
+        {10.0,
+         8.0,
+         20.0,
+         {{"Fillet1", {2, 0}, {80, 0, 10}},
+          {"Appearance1", {2, 0}, {80, 11, 10}},
+          {"Sketch2", {2, 0}, {20, 10, 10}},
+          {"Chamfer1", {2, 0}, {18, 10, 10}},
+          {"Hole2", {2, 0}, {80, 11, 10}},
+          {"Hole2", {2, 0}, {80, 11, 10}},
+          {"Appearance2", {2, 0}, {92.8269933, 12, 7.5}},
+          {"Fillet2", {11, 0}, {45, 40, 8}},
+          {"OffsetFace1", {11, 0}, {30, 45, 4}},
+          {"OffsetFace1", {11, 0}, {25, 45, 8}},
+          {"OffsetFace2", {15, 0}, {79.6821692, 10.9711063, 50}},
+          {"Chamfer2", {15, 1}, {5, 40, 48}},
+          {"Sketch4", {15, 1}, {50, 45, 40}},
+          {"Sketch4", {15, 1}, {10, 45, 40}},
+          {"Sketch4", {15, 1}, {50, 50, 40}}},
+         {{{2, 0}, 15635.1872}, {{11, 0}, 2577.85398}, {{15, 0}, 17734.5294}, {{15, 1}, 2572.85398}}},
+        {14.0,
+         11.0,
+         25.0,
+         {{"Fillet1", {2, 0}, {80, 0, 14}},
+          {"Appearance1", {2, 0}, {80, 11, 14}},
+          {"Sketch2", {2, 0}, {20, 10, 14}},
+          {"Chamfer1", {2, 0}, {18, 10, 14}},
+          {"Hole2", {2, 0}, {80, 11, 14}},
+          {"Hole2", {2, 0}, {80, 11, 14}},
+          {"Appearance2", {2, 0}, {92.8269933, 12, 11.5}},
+          {"Fillet2", {11, 0}, {55, 40, 11}},
+          {"OffsetFace1", {11, 0}, {35, 45, 5.5}},
+          {"OffsetFace1", {11, 0}, {30, 45, 11}},
+          {"OffsetFace2", {15, 0}, {79.6821692, 10.9711063, 54}},
+          {"Chamfer2", {15, 1}, {5, 40, 51}},
+          {"Sketch4", {15, 1}, {60, 45, 40}},
+          {"Sketch4", {15, 1}, {10, 45, 40}},
+          {"Sketch4", {15, 1}, {60, 50, 40}}},
+         {{{2, 0}, 22035.1872}, {{11, 0}, 3507.85398}, {{15, 0}, 24134.5294}, {{15, 1}, 3502.85398}}},
+    };
+    return kRecorded;
+}
+
+void expectOldPicks(Document doc, const char* what)
+{
+    const auto dataOf = [&doc](const char* name) -> FeatureData& { return doc.find(doc.featureNamed(name)->id)->data; };
+    for (const OldPicks& expected : oldPicks()) {
+        SCOPED_TRACE(std::string(what) + " at distance " + std::to_string(expected.extrude));
+        std::get<ExtrudeFeature>(dataOf("Extrude1")).distance = expected.extrude;
+        std::get<ExtrudeFeature>(dataOf("Extrude2")).distance = expected.post;
+        std::get<PatternFeature>(dataOf("Pattern1")).spacing = expected.spacing;
+        const Solved solved = solveWithHits(doc);
+        ASSERT_EQ(solved.hits.size(), expected.hits.size());
+        for (std::size_t i = 0; i < expected.hits.size(); ++i) {
+            const Hit& hit = solved.hits[i];
+            const Hit& before = expected.hits[i];
+            EXPECT_EQ(hit.feature, before.feature) << i;
+            EXPECT_EQ(hit.body, before.body) << i << " " << before.feature;
+            EXPECT_LT(hit.at.Distance(before.at), 1e-6) << i << " " << before.feature;
+        }
+        ASSERT_EQ(solved.model.bodies.size(), expected.volumes.size());
+        for (std::size_t i = 0; i < expected.volumes.size(); ++i) {
+            const Body& body = solved.model.bodies[i];
+            EXPECT_EQ(body.key(), expected.volumes[i].first) << i;
+            EXPECT_NEAR(geometry::volume(body.shape), expected.volumes[i].second, kTolerance) << i;
+        }
     }
 }
 
@@ -386,8 +395,8 @@ TEST(Naming, SplitFaceKeepsItsNameOnEveryPiece)
 
     const TopoRef left = faceAt(model, gp_Pnt(10, 15, 0));
     const TopoRef right = faceAt(model, gp_Pnt(50, 15, 0));
-    EXPECT_EQ(left.names, right.names);
-    EXPECT_EQ(left.names, std::vector<std::string>{namePrefix(b.pad) + "/start/p0"});
+    EXPECT_EQ(left.faces, right.faces);
+    EXPECT_EQ(left.faces, std::vector<FaceKey>{{namePrefix(b.pad) + "/p0/start"}});
 
     const std::optional<FaceHit> leftHit = resolveFace(model.bodies, left);
     const std::optional<FaceHit> rightHit = resolveFace(model.bodies, right);
@@ -415,9 +424,10 @@ TEST(Naming, MergedFaceCarriesBothNames)
     ASSERT_EQ(model.bodies.size(), 1u);
 
     const TopoRef merged = faceAt(model, gp_Pnt(70, 15, 10));
-    EXPECT_EQ(merged.names.size(), 2u);
-    EXPECT_NE(std::ranges::find(merged.names, padTop.names.front()), merged.names.end());
-    EXPECT_NE(std::ranges::find(merged.names, namePrefix(join) + "/end/p0"), merged.names.end());
+    const FaceKey& names = merged.faces.at(0);
+    EXPECT_EQ(names.size(), 2u);
+    EXPECT_NE(std::ranges::find(names, padTop.faces.at(0).front()), names.end());
+    EXPECT_NE(std::ranges::find(names, namePrefix(join) + "/p0/end"), names.end());
 
     const std::optional<FaceHit> hit = resolveFace(model.bodies, padTop);
     ASSERT_TRUE(hit.has_value());
@@ -430,7 +440,7 @@ TEST(Naming, VertexFollowsTheBoxCorner)
     const Model base = recompute(b.doc);
     const TopoRef corner = vertexAt(base, gp_Pnt(60, 30, 10));
     const TopoRef origin = vertexAt(base, gp_Pnt(0, 0, 0));
-    EXPECT_NE(corner.names, origin.names);
+    EXPECT_NE(corner.faces, origin.faces);
     expectVertexAt(base, corner, gp_Pnt(60, 30, 10));
     expectVertexAt(base, origin, gp_Pnt(0, 0, 0));
 
@@ -477,7 +487,7 @@ TEST(Naming, VertexFollowsAfterACutSplitsAFace)
     expectVertexAt(grooved, far, gp_Pnt(60, 0, 0));
     const TopoRef left = vertexAt(grooved, gp_Pnt(28, 0, 0));
     const TopoRef right = vertexAt(grooved, gp_Pnt(32, 0, 0));
-    EXPECT_NE(left.names, right.names);
+    EXPECT_NE(left.faces, right.faces);
     expectVertexAt(grooved, left, gp_Pnt(28, 0, 0));
     expectVertexAt(grooved, right, gp_Pnt(32, 0, 0));
 
@@ -503,13 +513,13 @@ TEST(Naming, RefsRoundTripAndOlderFilesLoad)
     const auto& edges = std::get<FilletFeature>(b.doc.find(fillet)->data).sets.front().edges;
     const auto& loadedEdges = std::get<FilletFeature>(loaded.find(fillet)->data).sets.front().edges;
     ASSERT_EQ(loadedEdges.size(), 1u);
-    EXPECT_EQ(loadedEdges[0].names, edges[0].names);
+    EXPECT_EQ(loadedEdges[0].faces, edges[0].faces);
     EXPECT_TRUE(loadedEdges[0].point.IsEqual(edges[0].point, 1e-12));
 
     nlohmann::json older = nlohmann::json::parse(text);
     older["version"] = 5;
     const std::function<void(nlohmann::json&)> toPoints = [&](nlohmann::json& j) {
-        if (j.is_object() && j.contains("point") && j.contains("names")) {
+        if (j.is_object() && j.contains("point") && j.contains("faces")) {
             j = nlohmann::json(j.at("point"));
             return;
         }
@@ -523,7 +533,7 @@ TEST(Naming, RefsRoundTripAndOlderFilesLoad)
     Document legacy = fromJson(older.dump(), shapes);
     const auto& legacyFaces = std::get<OffsetFaceFeature>(legacy.find(pull)->data).faces;
     ASSERT_EQ(legacyFaces.size(), 1u);
-    EXPECT_TRUE(legacyFaces[0].names.empty());
+    EXPECT_TRUE(legacyFaces[0].isOlder());
     EXPECT_TRUE(legacyFaces[0].point.IsEqual(gp_Pnt(30, 15, 10), 1e-12));
     const Model named = recompute(loaded);
     EXPECT_EQ(named.status.at(pull).health, FeatureHealth::Ok) << named.status.at(pull).message;
@@ -619,4 +629,79 @@ TEST(FaceLookup, GivesTheCurrentFaceWhenAMoveRepeatsTheSamePlace)
     ASSERT_FALSE(twice[0].shape.IsEqual(once[0].shape));
     expectSameHit(lookup.atPoint(twice, onFirst), everyFaceAt(twice, onFirst));
     expectSameHit(lookup.atPoint(twice, onSecond), everyFaceAt(twice, onSecond));
+}
+
+TEST(Naming, OlderPicksResolveAsBefore)
+{
+    ShapeStore shapes;
+    const std::string text =
+        readFile(std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "picks-v8-old.k137");
+    const Document doc = fromJson(text, shapes);
+    test::expectSameDocument(nlohmann::json::parse(text), nlohmann::json::parse(toJson(doc, shapes)), "");
+    expectOldPicks(doc, "as loaded");
+
+    Document settled = doc;
+    settle(settled, recompute(doc));
+    expectOldPicks(settled, "with numbers and new references");
+    EXPECT_FALSE(holdsOlderNames(settled));
+    for (const Feature& feature : settled.features()) {
+        forEachRef(feature.data, [&](const TopoRef& ref, RefTo) { EXPECT_FALSE(ref.isOlder()) << feature.name; });
+    }
+    EXPECT_EQ(std::get<ExtrudeFeature>(settled.featureNamed("Extrude1")->data).profiles.seeds.numbers(),
+              (std::vector<int>{0, 2, 1}));
+    EXPECT_EQ(std::get<HoleFeature>(settled.featureNamed("Hole1")->data).sketchPoints.numbers(),
+              (std::vector<int>{3, 0, 1, 2}));
+    EXPECT_EQ(std::get<MoveFeature>(settled.featureNamed("Move1")->data).bodies.numbers(), (std::vector<int>{2, 0, 1}));
+}
+
+TEST(Naming, TwoPicksInOneProfileKeepTodaysNumbers)
+{
+    Slabs slabs = threeSlabs();
+    slabs.picks() = PickList<ProfilePick>::withoutNumbers({{{10, 5}}, {{15, 5}}, {{50, 5}}});
+    const auto capNames = [&](double x) { return faceAt(recompute(slabs.doc), gp_Pnt(x, 5, 8)).faces.at(0); };
+    const auto cap = [&](int number) { return pickPrefix(slabs.pad, 'p', number) + "/end"; };
+    EXPECT_EQ(capNames(10), std::vector<std::string>{cap(0)});
+    EXPECT_EQ(capNames(50), std::vector<std::string>{cap(1)});
+
+    settle(slabs.doc, recompute(slabs.doc));
+    EXPECT_EQ(slabs.picks().numbers(), (std::vector<int>{0, 2, 1}));
+    EXPECT_EQ(capNames(10), (std::vector<std::string>{cap(0), cap(2)}));
+    EXPECT_EQ(capNames(50), std::vector<std::string>{cap(1)});
+    slabs.picks().eraseAt(0);
+    EXPECT_EQ(capNames(10), std::vector<std::string>{cap(2)});
+    EXPECT_EQ(capNames(50), std::vector<std::string>{cap(1)});
+}
+
+TEST(Naming, ALostProfileInAnOlderListKeepsThePlacesOfTheOthers)
+{
+    Slabs slabs = threeSlabs();
+    const FeatureId pull = slabs.doc.add(OffsetFaceFeature{{faceAt(recompute(slabs.doc), gp_Pnt(50, 5, 8))}, 2.0});
+    std::vector<ProfilePick> older = slabs.picks().items();
+    older.front().curves = {999};
+    slabs.picks() = PickList<ProfilePick>::withoutNumbers(older);
+    const Model broken = recompute(slabs.doc);
+    EXPECT_EQ(broken.status.at(slabs.pad).health, FeatureHealth::Failed);
+
+    settle(slabs.doc, broken);
+    slabs.picks().eraseAt(0);
+    const Model model = recompute(slabs.doc);
+    EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Ok) << model.status.at(pull).message;
+    EXPECT_TRUE(geometry::findFace(model.bodies.at(0).shape, gp_Pnt(50, 5, 10), 1e-6)) << "Second slab stays pulled";
+}
+
+TEST(Naming, ALaterPressPullStaysWhenAnEarlierProfileLeaves)
+{
+    Slabs slabs = threeSlabs();
+    const FeatureId pull = slabs.doc.add(OffsetFaceFeature{{faceAt(recompute(slabs.doc), gp_Pnt(50, 5, 8))}, 2.0});
+    slabs.picks().eraseAt(0);
+    Model model = recompute(slabs.doc);
+    EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Ok) << model.status.at(pull).message;
+    EXPECT_NEAR(totalVolume(model), 2.0 * 1600.0 + 400.0, kTolerance);
+    EXPECT_TRUE(geometry::findFace(model.bodies.at(0).shape, gp_Pnt(50, 5, 10), 1e-6)) << "Second slab stays pulled";
+
+    slabs.picks().eraseAt(0);
+    model = recompute(slabs.doc);
+    EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Failed);
+    EXPECT_EQ(model.status.at(pull).message, "The faces this feature uses no longer exist");
+    EXPECT_NEAR(totalVolume(model), 1600.0, kTolerance);
 }

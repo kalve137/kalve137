@@ -6,6 +6,7 @@
 layout(location = 0) in vec4 linearColor;
 layout(location = 1) in vec2 local;
 layout(location = 2) flat in vec4 shape;
+layout(location = 3) flat in float rimShade;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -73,6 +74,7 @@ void main()
     float len = length(local);
     float kind = shape.x;
     float cover = 0.0;
+    float rim = 0.0;
     if (kind < 0.5) {
         cover = disc(ring * 0.5, len);
     } else if (kind < 1.5) {
@@ -82,15 +84,19 @@ void main()
     } else if (kind < 3.5) {
         float plus = max(bar(local, vec2(1.0, 0.0), cross, stroke), bar(local, vec2(0.0, 1.0), cross, stroke));
         cover = max(circle(ring, stroke, len), plus);
-    } else {
+    } else if (kind < 4.5) {
         float diagonal = ring / cos(sixth) - 1.0;
         float star = bar(local, vec2(0.0, 1.0), cross, stroke);
         star = max(star, bar(local, vec2(cos(sixth), sin(sixth)), diagonal, stroke));
         star = max(star, bar(local, vec2(cos(sixth), -sin(sixth)), diagonal, stroke));
         cover = max(circle(ring, stroke, len), star);
+    } else {
+        cover = disc(ring * 0.5, len);
+        rim = circle(ring, stroke, len);
     }
     if (cover <= 0.0) {
         discard;
     }
-    fragColor = vec4(toSrgb(linearColor.rgb), linearColor.a * cover);
+    vec3 tone = mix(linearColor.rgb, linearColor.rgb * rimShade, rim);
+    fragColor = vec4(toSrgb(tone), linearColor.a * cover);
 }

@@ -4,43 +4,19 @@
 #include "app/session/design_session.h"
 
 #include "app/session/paths.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
 
 #include "log/log.h"
 
 #include <QElapsedTimer>
 
+#include <set>
 #include <utility>
-#include <variant>
 
 namespace kalve137::app {
 
 namespace {
-
-bool usesSketch(const core::FeatureData& data, core::FeatureId sketch)
-{
-    return std::visit(core::Overloaded{
-                          [](const core::SketchFeature&) { return false; },
-                          [&](const core::ExtrudeFeature& f) { return f.profiles.sketch == sketch; },
-                          [&](const core::RevolveFeature& f) {
-                              return f.profiles.sketch == sketch ||
-                                     (f.axis.kind == core::AxisKind::SketchLine && f.axis.sketch == sketch);
-                          },
-                          [](const core::FilletFeature&) { return false; },
-                          [](const core::ChamferFeature&) { return false; },
-                          [](const core::ShellFeature&) { return false; },
-                          [](const core::PatternFeature&) { return false; },
-                          [](const core::ImportFeature&) { return false; },
-                          [](const core::PlaneFeature&) { return false; },
-                          [](const core::OffsetFaceFeature&) { return false; },
-                          [&](const core::HoleFeature& f) { return f.sketch == sketch; },
-                          [](const core::MoveFeature&) { return false; },
-                          [](const core::AxisFeature&) { return false; },
-                          [](const core::PointFeature&) { return false; },
-                          [](const core::AppearanceFeature&) { return false; },
-                      },
-                      data);
-}
 
 bool isActive(const core::Document& document, const core::Feature& feature)
 {
@@ -86,6 +62,7 @@ DesignSession::tryEdit(const QString& label,
                        const std::function<std::optional<core::ExpressionError>(core::Document&)>& change)
 {
     core::Document candidate = m_document;
+    core::settle(candidate, m_model);
     std::optional<core::ExpressionError> error = change(candidate);
     if (!error) {
         core::reconcileExpressions(m_document, candidate);
@@ -96,9 +73,18 @@ DesignSession::tryEdit(const QString& label,
         return error;
     }
     const core::Document before = std::exchange(m_document, std::move(candidate));
+    core::Visibility& visibility = m_document.visibility() = before.visibility();
+    const auto isUndone = [&before](core::FeatureId id) { return id >= before.nextId(); };
+    const auto isUndoneCopy = [&before](const core::BodyKey& key) {
+        const core::Feature* feature = before.find(key.feature);
+        const auto* move = feature != nullptr ? std::get_if<core::MoveFeature>(&feature->data) : nullptr;
+        return move != nullptr && key.part >= move->bodies.next();
+    };
+    std::erase_if(visibility.features, [&](const auto& item) { return isUndone(item.first); });
+    std::erase_if(visibility.hiddenBodies,
+                  [&](const core::BodyKey& key) { return isUndone(key.feature) || isUndoneCopy(key); });
     K137_INFO(App, "Edit: {}", label.toStdString());
     m_undo.push(label.toStdString(), before);
-    m_dirty = true;
     if (movesTimeline(before, m_document)) {
         jump();
     }
@@ -124,7 +110,6 @@ void DesignSession::undo()
     }
     K137_INFO(App, "Undo: {}", m_undo.undoLabel().value_or(std::string{}));
     m_undo.undo(m_document);
-    m_dirty = true;
     jump();
     rebuild();
     emit fileStateChanged();
@@ -137,7 +122,6 @@ void DesignSession::redo()
     }
     K137_INFO(App, "Redo: {}", m_undo.redoLabel().value_or(std::string{}));
     m_undo.redo(m_document);
-    m_dirty = true;
     jump();
     rebuild();
     emit fileStateChanged();
@@ -147,30 +131,53 @@ void DesignSession::reset(core::Document document, std::filesystem::path path)
 {
     m_document = std::move(document);
     m_path = std::move(path);
+    m_onDisk = core::stampOf(m_path);
     K137_INFO(App, "Design reset to {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
     m_undo.clear();
-    m_dirty = false;
-    m_visibility.clear();
-    m_hiddenBodies.clear();
+    m_undo.markSaved();
+    m_visibilityUnsaved = false;
     jump();
     rebuild();
     emit fileStateChanged();
     emit visibilityChanged();
 }
 
-void DesignSession::recover(core::Document document, std::filesystem::path path)
+void DesignSession::adopt(LoadedDesign& design, bool dirty)
 {
-    reset(std::move(document), std::move(path));
-    m_dirty = true;
+    m_document = std::move(design.document);
+    m_path = std::move(design.path);
+    m_onDisk = design.onDisk;
+    K137_INFO(App, "Design replaced by {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
+              m_document.features().size());
+    m_undo.clear();
+    if (!dirty) {
+        m_undo.markSaved();
+    }
+    m_visibilityUnsaved = false;
+    jump();
+    m_faces = std::move(design.faces);
+    m_snapshots = std::move(design.snapshots);
+    m_model = std::move(design.model);
+    m_recomputeMs = design.recomputeMs;
+    publish();
     emit fileStateChanged();
+    emit visibilityChanged();
 }
 
 void DesignSession::markSaved(std::filesystem::path path)
 {
     m_path = std::move(path);
-    m_dirty = false;
+    m_onDisk = core::stampOf(m_path);
+    m_undo.markSaved();
+    m_visibilityUnsaved = false;
     emit fileStateChanged();
+}
+
+bool DesignSession::isChangedOutside() const
+{
+    const std::optional<core::FileStamp> now = core::stampOf(m_path);
+    return now && now != m_onDisk;
 }
 
 QString DesignSession::displayName() const
@@ -191,33 +198,14 @@ gp_Ax3 DesignSession::sketchPlane(core::FeatureId sketch) const
     return data != nullptr ? data->plane : core::originPlane(core::OriginPlane::XY);
 }
 
-bool DesignSession::isVisible(core::FeatureId id) const
-{
-    if (auto it = m_visibility.find(id); it != m_visibility.end()) {
-        return it->second;
-    }
-    const core::Feature* feature = m_document.find(id);
-    if (feature == nullptr || !std::holds_alternative<core::SketchFeature>(feature->data)) {
-        return true;
-    }
-    for (const core::Feature& other : m_document.features()) {
-        if (other.id == id || other.suppressed || m_document.isRolledBack(other.id)) {
-            continue;
-        }
-        if (m_document.indexOf(other.id) > m_document.indexOf(id) && usesSketch(other.data, id)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 void DesignSession::setVisible(core::FeatureId id, bool visible)
 {
     if (isVisible(id) == visible) {
         return;
     }
-    m_visibility[id] = visible;
+    m_document.visibility().features[id] = visible;
     emit visibilityChanged();
+    markVisibilityUnsaved();
 }
 
 void DesignSession::setBodyVisible(core::BodyKey key, bool visible)
@@ -227,30 +215,39 @@ void DesignSession::setBodyVisible(core::BodyKey key, bool visible)
 
 void DesignSession::setBodiesVisible(const std::vector<core::BodyKey>& keys, bool visible)
 {
+    std::set<core::BodyKey>& hidden = m_document.visibility().hiddenBodies;
     std::vector<core::BodyKey> changed;
     for (const core::BodyKey& key : keys) {
         if (isBodyVisible(key) == visible) {
             continue;
         }
         if (visible) {
-            m_hiddenBodies.erase(key);
+            hidden.erase(key);
         } else {
-            m_hiddenBodies.insert(key);
+            hidden.insert(key);
         }
         changed.push_back(key);
     }
     if (!changed.empty()) {
         emit bodiesVisibilityChanged(changed, visible);
+        markVisibilityUnsaved();
     }
 }
 
 void DesignSession::setOriginVisible(bool visible)
 {
-    if (m_originVisible == visible) {
+    if (isOriginVisible() == visible) {
         return;
     }
-    m_originVisible = visible;
+    m_document.visibility().origin = visible;
     emit visibilityChanged();
+    markVisibilityUnsaved();
+}
+
+void DesignSession::markVisibilityUnsaved()
+{
+    m_visibilityUnsaved = true;
+    emit fileStateChanged();
 }
 
 void DesignSession::jump()
@@ -266,6 +263,11 @@ void DesignSession::rebuild()
     timer.start();
     m_model = core::recompute(m_document, &m_faces);
     m_recomputeMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    publish();
+}
+
+void DesignSession::publish()
+{
     for (const core::Feature& feature : m_document.features()) {
         const core::FeatureStatus& status = m_model.status.at(feature.id);
         if (status.health == core::FeatureHealth::Failed) {

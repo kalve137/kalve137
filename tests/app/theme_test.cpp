@@ -166,6 +166,12 @@ TEST(PaletteContrast, PreviewCutReadsRedOverBase)
     }
 }
 
+TEST(PaletteContrast, BodyEdgesShareTheDarkThemesNearBlack)
+{
+    EXPECT_EQ(kLightPalette.viewport.bodyEdge, kDarkPalette.viewport.bodyEdge)
+        << kLightPalette.viewport.bodyEdge.name().toStdString();
+}
+
 TEST(ThemeStyleSheet, IconsMatchTheirPalette)
 {
     const std::vector<std::pair<QString, Role>> icons = {

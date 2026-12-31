@@ -53,7 +53,8 @@ BrowserPanel::BrowserPanel(DesignSession& session, QWidget* parent) : QTreeWidge
         }
     });
     connect(&session, &DesignSession::changed, this, &BrowserPanel::queueRebuild);
-    connect(&session, &DesignSession::fileStateChanged, this, &BrowserPanel::queueRebuild);
+    connect(&session, &DesignSession::fileStateChanged, this,
+            [this] { topLevelItem(0)->setText(0, m_session.displayName()); });
     connect(&session, &DesignSession::visibilityChanged, this, &BrowserPanel::syncVisibility);
     connect(&session, &DesignSession::bodiesVisibilityChanged, this, &BrowserPanel::syncVisibility);
     connect(theme::notifier(), &theme::Notifier::changed, this, &BrowserPanel::rebuild);

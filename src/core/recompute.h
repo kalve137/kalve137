@@ -14,13 +14,23 @@
 #include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Quaternion.hxx>
 
+#include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kalve137::core {
+
+struct NameTurns {
+    int made = 0;
+    int split = 0;
+    int changed = 0;
+};
 
 struct Body {
     FeatureId id = 0;
@@ -31,6 +41,12 @@ struct Body {
     int part = 0;
     std::vector<std::string> path;
     geometry::FaceNames faceNames;
+    geometry::FaceNames oldNames;
+    gp_Quaternion turn;
+    int turns = 0;
+    std::map<std::string, NameTurns> nameTurns;
+    std::set<BodyKey> joined;
+    std::map<std::pair<FeatureId, BodyKey>, std::set<BodyKey>> joinedBeforeCut;
 
     BodyKey key() const { return {id, part}; }
 };
@@ -63,16 +79,21 @@ struct Model {
     std::map<FeatureId, gp_Ax1> axes;
     std::map<FeatureId, gp_Pnt> points;
     std::map<FeatureId, FeatureStatus> status;
+    std::map<FeatureId, std::vector<int>> placeNumbers;
+    std::map<FeatureId, std::vector<std::optional<TopoRef>>> refsNow;
+    std::set<FeatureId> foundByPlace;
+    bool keepsOldNames = false;
     FeatureTool tool;
 
-    const Body* body(BodyKey key) const;
+    const Body* body(BodyKey key) const&;
+    const Body* body(BodyKey key) const&& = delete;
     std::vector<TopoDS_Shape> shapes() const;
     std::vector<geometry::StepPart> stepParts() const;
 };
 
 class FaceLookup;
 
-Model recompute(const Document& document, FaceLookup* lookup = nullptr);
+Model recompute(const Document& document, FaceLookup* lookup = nullptr, const std::function<bool()>& stopped = {});
 
 Model extend(const Model& base, const Feature& feature);
 

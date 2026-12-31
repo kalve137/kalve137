@@ -3,7 +3,7 @@
 
 #include "core/projection.h"
 
-#include "core/naming.h"
+#include "core/references.h"
 #include "log/log.h"
 #include "sketch/profiles.h"
 
@@ -279,33 +279,49 @@ bool placeProjection(sketch::Sketch& sketch, const Projection& link, const Proje
 
 namespace {
 
-std::optional<ProjectedEdge> follow(ShapeAncestors& ancestors, const Projection& link, const gp_Ax3& plane)
+struct Followed {
+    std::optional<ProjectedEdge> projected;
+    TopoRef ref;
+    bool placeOnly = false;
+};
+
+Followed follow(ShapeAncestors& ancestors, const Projection& link, const gp_Ax3& plane)
 {
+    Followed result;
     if (link.kind == ProjectionKind::Vertex) {
-        const std::optional<VertexHit> hit = resolveVertex(ancestors, link.ref);
-        const std::optional<sketch::Vec2> at = hit ? projectVertex(hit->vertex, plane) : std::nullopt;
-        return at ? std::optional(ProjectedEdge{ProjectedShape::Point, {*at}, 0.0}) : std::nullopt;
+        if (const std::optional<VertexHit> hit = resolveVertex(ancestors, link.ref, &result.ref)) {
+            result.placeOnly = hit->placeOnly;
+            if (const std::optional<sketch::Vec2> at = projectVertex(hit->vertex, plane)) {
+                result.projected = ProjectedEdge{ProjectedShape::Point, {*at}, 0.0};
+            }
+        }
+        return result;
     }
-    const std::optional<EdgeHit> hit = resolveEdge(ancestors, link.ref);
-    return hit ? projectEdge(hit->edge, plane) : std::nullopt;
+    if (const std::optional<EdgeHit> hit = resolveEdge(ancestors, link.ref, &result.ref)) {
+        result.placeOnly = hit->placeOnly;
+        result.projected = projectEdge(hit->edge, plane);
+    }
+    return result;
 }
 
 } // namespace
 
 std::vector<sketch::Id> followProjections(sketch::Sketch& sketch, const std::vector<Projection>& links,
-                                          const std::vector<Body>& bodies, const gp_Ax3& plane)
+                                          const std::vector<Body>& bodies, const gp_Ax3& plane, RefNotes* notes)
 {
     std::vector<sketch::Id> broken;
     ShapeAncestors ancestors(bodies);
     for (const Projection& link : links) {
-        std::optional<ProjectedEdge> projected;
+        Followed followed;
         try {
-            projected = follow(ancestors, link, plane);
+            followed = follow(ancestors, link, plane);
         } catch (const Standard_Failure& failure) {
             K137_DEBUG(Core, "Projection lost its model edge: {}", failure.what() != nullptr ? failure.what() : "");
         }
-        if (!projected || !placeProjection(sketch, link, *projected)) {
+        if (!followed.projected || !placeProjection(sketch, link, *followed.projected)) {
             broken.push_back(link.curve != 0 ? link.curve : link.point);
+        } else if (notes != nullptr) {
+            notes->add(link.ref, std::move(followed.ref), followed.placeOnly);
         }
     }
     return broken;

@@ -5,28 +5,52 @@
 #include "ui_test.h"
 
 #include "app/shell/main_window.h"
+#include "app/theme/icons.h"
 #include "app/theme/theme.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QAbstractButton>
+#include <QAction>
+#include <QDockWidget>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPointF>
 #include <QScreen>
 #include <QScrollArea>
 #include <QString>
+#include <QStringList>
 #include <QToolBar>
 #include <QToolButton>
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
 #include <string>
 
 namespace kalve137::uitest {
 namespace {
 
 constexpr QSize kFloor{1280, 640};
+constexpr int kFirstWindowWidth = kFloor.width() - 2 * app::theme::kSpaceXxl;
+constexpr std::array kNarrowWidths{960, 640};
+constexpr int kExpandMs = 400;
 constexpr int kVisibleItems = 5;
 constexpr double kBoxPadding = 20.0;
 constexpr int kZoomOutNotches = -4;
+
+std::string screenConditions()
+{
+    const QScreen* screen = QGuiApplication::primaryScreen();
+    const QSize whole = screen->size();
+    const QSize room = screen->availableGeometry().size();
+    return QStringLiteral("Screen %1x%2, available %3x%4, scale %5")
+        .arg(whole.width())
+        .arg(whole.height())
+        .arg(room.width())
+        .arg(room.height())
+        .arg(screen->devicePixelRatio())
+        .toStdString();
+}
 
 class ScreenTest : public UiTest {
 protected:
@@ -36,6 +60,9 @@ protected:
         ui->window().resize(kFloor);
         ui->settle(50);
     }
+
+private:
+    testing::ScopedTrace m_conditions{__FILE__, __LINE__, screenConditions()};
 };
 
 QToolBar* bar(UiDriver& ui, const char* name)
@@ -43,14 +70,27 @@ QToolBar* bar(UiDriver& ui, const char* name)
     return ui.window().findChild<QToolBar*>(name);
 }
 
+QToolButton* overflowButton(const QToolBar& toolBar)
+{
+    return toolBar.findChild<QToolButton*>("qt_toolbar_ext_button");
+}
+
 bool overflows(const QToolBar& toolBar)
 {
-    for (const QToolButton* button : toolBar.findChildren<QToolButton*>("qt_toolbar_ext_button")) {
-        if (button->isVisible()) {
-            return true;
+    return overflowButton(toolBar)->isVisible();
+}
+
+QStringList hiddenTools(const QToolBar& toolBar)
+{
+    QStringList names;
+    for (QAction* action : toolBar.actions()) {
+        const QWidget* item = toolBar.widgetForAction(action);
+        if (!action->isSeparator() && (!item->isVisible() || !toolBar.rect().contains(item->geometry()))) {
+            const auto* button = qobject_cast<const QToolButton*>(item);
+            names << (button != nullptr ? button->text() : action->text());
         }
     }
-    return false;
+    return names;
 }
 
 bool labeled(const QToolBar& toolBar)
@@ -102,10 +142,50 @@ TEST_F(ScreenTest, FloorFitsTheWindowAndBothToolbars)
     EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
     saveInBothThemes(*ui, "floor-sketch");
 
+    ui->window().resize(kFirstWindowWidth, kFloor.height());
+    ui->settle(50);
+    EXPECT_FALSE(overflows(*sketch)) << "Sketch tools spill in the first window on a small screen, "
+                                     << sketch->sizeHint().width() << " wide in " << sketch->width();
+    EXPECT_TRUE(finish->isVisible());
+    EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+    saveInBothThemes(*ui, "first-window-sketch");
+
+    for (const int width : kNarrowWidths) {
+        SCOPED_TRACE(width);
+        ui->window().resize(width, kFloor.height());
+        ui->settle(50);
+        ASSERT_EQ(ui->window().width(), width);
+        EXPECT_TRUE(finish->isVisible());
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+        EXPECT_FALSE(overflows(*bar(*ui, "finishBar")));
+        EXPECT_FALSE(hiddenTools(*sketch).isEmpty());
+        saveInBothThemes(*ui, "narrow-sketch-" + std::to_string(width));
+
+        QToolButton* overflow = overflowButton(*sketch);
+        ASSERT_TRUE(overflow->isVisible());
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *overflow)));
+        EXPECT_EQ(overflow->height(), finish->height()) << "The overflow button does not fill its row";
+        ui->click(overflow);
+        ui->settle(kExpandMs);
+        EXPECT_EQ(hiddenTools(*sketch), QStringList()) << "Tools the overflow button does not show";
+        EXPECT_TRUE(ui->window().rect().contains(inWindow(*ui, *finish)));
+        saveInBothThemes(*ui, "narrow-sketch-open-" + std::to_string(width));
+        ui->click(overflow);
+        ui->settle(kExpandMs);
+        EXPECT_FALSE(hiddenTools(*sketch).isEmpty());
+    }
+
     ui->window().resize(1920, 1000);
     ui->settle(50);
     EXPECT_FALSE(overflows(*sketch));
     EXPECT_TRUE(labeled(*sketch)) << "Sketch bar kept icons only at full width";
+
+    ui->window().resize(kNarrowWidths.back(), kFloor.height());
+    ui->settle(50);
+    ui->click(finish);
+    EXPECT_FALSE(finish->isVisible());
+    EXPECT_FALSE(sketch->isVisible());
+    EXPECT_EQ(ui->state()["sketch"], 0);
 }
 
 TEST_F(ScreenTest, DialogsFitTheFloorAndTheScreen)
@@ -162,6 +242,38 @@ TEST_F(ScreenTest, LongSelectionKeepsPanelButtonsInView)
     EXPECT_TRUE(inWindow(*ui, *ui->canvas()).contains(inWindow(*ui, *ok)));
     ui->save("fillet-nine-edges");
     ui->key(Qt::Key_Escape);
+}
+
+TEST_F(ScreenTest, IconWithoutRoomIsEmpty)
+{
+    const QIcon icon = app::icons::tinted("show_grid");
+    EXPECT_TRUE(icon.pixmap(QSize(-1, 24), 1.0).isNull());
+    EXPECT_TRUE(icon.pixmap(QSize(0, 24), 1.0).isNull());
+    EXPECT_TRUE(icon.pixmap(QSize(1, 1), 0.25).isNull()) << "Scaled size rounds to zero";
+    EXPECT_FALSE(icon.pixmap(QSize(24, 24), 1.0).isNull());
+}
+
+TEST_F(ScreenTest, HalfScreenWindowStaysWithinTheScreenHeight)
+{
+    app::MainWindow& window = ui->window();
+    const QSize room = window.screen()->availableGeometry().size();
+    window.openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" / "dodecahedron.k137");
+    ASSERT_TRUE(window.waitUntilOpened());
+    window.resize(room.width() / 2, room.height());
+    ui->settle(50);
+
+    auto* browser = window.findChild<QDockWidget*>("browserDock");
+    ASSERT_NE(browser, nullptr);
+    browser->widget()->setMinimumHeight(2 * room.height());
+    ui->settle(50);
+    EXPECT_LE(window.minimumHeight(), room.height());
+    window.resize(room.width() / 2, room.height());
+    ui->settle(50);
+    EXPECT_LE(window.height(), room.height());
+
+    browser->widget()->setMinimumHeight(0);
+    ui->settle(50);
+    EXPECT_LT(window.minimumHeight(), kFloor.height()) << "The minimum stopped following the panels";
 }
 
 } // namespace

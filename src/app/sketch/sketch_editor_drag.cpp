@@ -79,6 +79,9 @@ void SketchEditor::dragLabel(QPointF pos, Vec2 at)
     if (!anchor) {
         return;
     }
+    if (const std::optional<sketch::AngleOpening> opening = sketch::angleOpening(candidate, *c)) {
+        c->sides = opening->sides;
+    }
     c->labelOffset = m_dragLabelStart + (at - m_dragLabelGrab) - *anchor;
     m_dragPreview = std::move(candidate);
     redraw();

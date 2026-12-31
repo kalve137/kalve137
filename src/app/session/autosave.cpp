@@ -17,9 +17,13 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <exception>
+#include <functional>
 #include <system_error>
+#include <utility>
 
 namespace kalve137::app {
 
@@ -29,6 +33,9 @@ constexpr int kIntervalMs = 30000;
 constexpr int kBusyRetryMs = 2000;
 const char* const kSourceKey = "source";
 const char* const kNameKey = "name";
+const char* const kSourceSizeKey = "sourceSize";
+const char* const kSourceTimeKey = "sourceTime";
+const char* const kUnreadableFolder = "unreadable";
 
 std::filesystem::path recoveryFolder()
 {
@@ -55,16 +62,55 @@ void removeFiles(const std::filesystem::path& file)
     std::filesystem::remove_all(withExtension(file, ".shapes"), error);
 }
 
+QJsonObject noteOf(const DesignSession& session)
+{
+    QJsonObject note{{kSourceKey, toQString(session.path())}, {kNameKey, session.displayName()}};
+    if (const std::optional<core::FileStamp>& stamp = session.onDisk()) {
+        note[kSourceSizeKey] = static_cast<qint64>(stamp->size);
+        note[kSourceTimeKey] = static_cast<qint64>(stamp->time.time_since_epoch().count());
+    }
+    return note;
+}
+
+std::optional<core::FileStamp> stampIn(const QJsonObject& note)
+{
+    using Time = std::filesystem::file_time_type;
+    if (!note.contains(kSourceTimeKey)) {
+        return std::nullopt;
+    }
+    return core::FileStamp{static_cast<std::uintmax_t>(note.value(kSourceSizeKey).toInteger()),
+                           Time(Time::duration(note.value(kSourceTimeKey).toInteger()))};
+}
+
+std::filesystem::path setAside(const std::filesystem::path& file)
+{
+    std::filesystem::path kept = file.parent_path() / kUnreadableFolder / file.filename();
+    const std::filesystem::path shapes = withExtension(file, ".shapes");
+    const std::filesystem::path keptShapes = core::shapeFolder(kept);
+    std::error_code error;
+    std::filesystem::create_directories(keptShapes.parent_path(), error);
+    if (std::filesystem::exists(shapes, error)) {
+        std::filesystem::rename(shapes, keptShapes, error);
+        if (error) {
+            return file;
+        }
+    }
+    std::filesystem::rename(file, kept, error);
+    if (error) {
+        std::filesystem::rename(keptShapes, shapes, error);
+        return file;
+    }
+    std::filesystem::rename(withExtension(file, ".json"), withExtension(kept, ".json"), error);
+    return kept;
+}
+
 } // namespace
 
 Autosave::Autosave(DesignSession& session, QObject* parent) : QObject(parent), m_session(session)
 {
-    const std::filesystem::path folder = recoveryFolder();
-    std::error_code error;
-    std::filesystem::create_directories(folder, error);
-    m_file = folder / toPath(QUuid::createUuid().toString(QUuid::WithoutBraces) + core::kDesignExtension);
+    m_file = recoveryFolder() / toPath(QUuid::createUuid().toString(QUuid::WithoutBraces) + core::kDesignExtension);
     m_lock = makeLock(m_file);
-    m_lock->tryLock(0);
+    claimFile();
     m_shapes.setFolder(withExtension(m_file, ".shapes"));
 
     m_timer = new QTimer(this);
@@ -80,6 +126,15 @@ Autosave::Autosave(DesignSession& session, QObject* parent) : QObject(parent), m
     });
 }
 
+void Autosave::claimFile()
+{
+    std::error_code error;
+    std::filesystem::create_directories(m_file.parent_path(), error);
+    if (!m_lock->isLocked()) {
+        m_lock->tryLock(0);
+    }
+}
+
 Autosave::~Autosave()
 {
     waitForWrite();
@@ -92,11 +147,26 @@ void Autosave::discard()
     removeFiles(m_file);
 }
 
+void Autosave::takeOver(Recovery& recovery)
+{
+    discard();
+    m_file = recovery.file;
+    m_lock = std::move(recovery.lock);
+    m_shapes.setFolder(withExtension(m_file, ".shapes"));
+}
+
 void Autosave::waitForWrite()
 {
     if (m_writing.valid()) {
         m_writing.wait();
     }
+}
+
+void Autosave::writeNow()
+{
+    waitForWrite();
+    write();
+    waitForWrite();
 }
 
 void Autosave::write()
@@ -110,25 +180,53 @@ void Autosave::write()
         m_timer->start(kBusyRetryMs);
         return;
     }
-    m_writing = std::async(std::launch::async, [this, document = m_session.document(),
-                                                meta = QJsonObject{{kSourceKey, toQString(m_session.path())},
-                                                                   {kNameKey, m_session.displayName()}}] {
+    claimFile();
+    m_writing = std::async(std::launch::async, [this, document = m_session.document(), note = noteOf(m_session)] {
+        bool complete = false;
         try {
             core::saveDesign(document, m_file, m_shapes);
             m_shapes.prune(core::peekDesign(m_file).shapes);
-            QFile file(toQString(withExtension(m_file, ".json")));
-            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                file.write(QJsonDocument(meta).toJson());
-            }
+            core::writeFileAtomically(withExtension(m_file, ".json"), QJsonDocument(note).toJson().toStdString());
+            complete = true;
         } catch (const std::exception& error) {
             K137_WARN(Io, "Autosave failed: {}", error.what());
         }
+        QMetaObject::invokeMethod(this, [this, complete] { onWritten(complete); }, Qt::QueuedConnection);
     });
 }
 
-std::optional<Recovery> Autosave::findRecovery()
+void Autosave::onWritten(bool complete)
 {
-    std::optional<Recovery> newest;
+    if (complete) {
+        m_failing = false;
+        return;
+    }
+    if (!m_session.isDirty()) {
+        return;
+    }
+    if (!m_timer->isActive()) {
+        m_timer->start();
+    }
+    if (!std::exchange(m_failing, true)) {
+        emit failed();
+    }
+}
+
+std::shared_future<void> Autosave::writeCopy(const std::filesystem::path& file)
+{
+    m_writing = std::async(std::launch::async, [previous = m_writing, document = m_session.document(), file] {
+        if (previous.valid()) {
+            previous.wait();
+        }
+        core::ShapeStore shapes(core::shapeFolder(file));
+        core::saveDesign(document, file, shapes);
+    });
+    return m_writing;
+}
+
+FoundRecoveries Autosave::findRecoveries()
+{
+    FoundRecoveries found;
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(recoveryFolder(), error)) {
         if (!entry.is_regular_file(error)) {
@@ -143,34 +241,43 @@ std::optional<Recovery> Autosave::findRecovery()
         if (entry.path().extension() != core::kDesignExtension) {
             continue;
         }
-        std::shared_ptr<QLockFile> lock = makeLock(entry.path());
+        std::unique_ptr<QLockFile> lock = makeLock(entry.path());
         if (!lock->tryLock(0)) {
             continue;
         }
-        const QDateTime savedAt = QFileInfo(toQString(entry.path())).lastModified();
-        if (newest && newest->savedAt >= savedAt) {
+        const QFileInfo info(toQString(entry.path()));
+        if (!info.exists()) {
             continue;
         }
         Recovery recovery;
+        QFile file(toQString(withExtension(entry.path(), ".json")));
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonObject note = QJsonDocument::fromJson(file.readAll()).object();
+            recovery.source = toPath(note.value(kSourceKey).toString());
+            recovery.name = note.value(kNameKey).toString();
+            recovery.onDisk = stampIn(note);
+        }
+        if (recovery.name.isEmpty()) {
+            recovery.name = tr("Untitled");
+        }
+        file.close();
         try {
             core::ShapeStore shapes(withExtension(entry.path(), ".shapes"));
             recovery.document = core::loadDesign(entry.path(), shapes);
-        } catch (const std::exception&) {
-            removeFiles(entry.path());
+        } catch (const std::exception& failure) {
+            const std::filesystem::path kept = setAside(entry.path());
+            K137_WARN(Io, "Recovery {} could not be read and is kept in {}: {}", log::utf8(entry.path().filename()),
+                      log::utf8(kept), failure.what());
+            found.unreadable.push_back({recovery.name, kept});
             continue;
         }
-        QFile file(toQString(withExtension(entry.path(), ".json")));
-        if (file.open(QIODevice::ReadOnly)) {
-            const QJsonObject meta = QJsonDocument::fromJson(file.readAll()).object();
-            recovery.source = toPath(meta.value(kSourceKey).toString());
-            recovery.name = meta.value(kNameKey).toString();
-        }
-        recovery.savedAt = savedAt;
+        recovery.savedAt = info.lastModified();
         recovery.lock = std::move(lock);
         recovery.file = entry.path();
-        newest = std::move(recovery);
+        found.newestFirst.push_back(std::move(recovery));
     }
-    return newest;
+    std::ranges::sort(found.newestFirst, std::ranges::greater{}, &Recovery::savedAt);
+    return found;
 }
 
 void Autosave::remove(const Recovery& recovery)

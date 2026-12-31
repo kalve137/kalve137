@@ -166,6 +166,7 @@ TEST_F(ShadingPairTest, EveryVisibleFaceMatchesTheOldView)
     if (const std::optional<std::string> missing = viewportMissing()) {
         GTEST_SKIP() << *missing;
     }
+    slowBecause("it screenshots both views for three designs in both themes");
     const std::filesystem::path folder = shotFolder();
     std::filesystem::create_directories(folder);
     std::ofstream faces(folder / "shading-pairs.tsv");
@@ -181,6 +182,7 @@ TEST_F(ShadingPairTest, EveryVisibleFaceMatchesTheOldView)
              [](app::MainWindow& window) {
                  window.openDesignAt(std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples" /
                                      "dodecahedron.k137");
+                 window.waitUntilOpened();
              }},
         {.name = "cylinder",
          .load =

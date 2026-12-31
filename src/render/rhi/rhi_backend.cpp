@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 namespace kalve137::render {
@@ -78,19 +79,21 @@ bool RhiBackend::createShared()
     }
     m_uniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_originUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
+    m_gridUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
+    m_outlineUniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Uniforms)));
     m_corners.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, sizeof(kCorners)));
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_layoutTexture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
-    if (!m_uniforms->create() || !m_originUniforms->create() || !m_corners->create() || !m_sampler->create() ||
-        !m_layoutTexture->create()) {
+    if (!m_uniforms->create() || !m_originUniforms->create() || !m_gridUniforms->create() ||
+        !m_outlineUniforms->create() || !m_corners->create() || !m_sampler->create() || !m_layoutTexture->create()) {
         return false;
     }
     m_cornersUploaded = false;
     Owned<QRhiShaderResourceBindings> layout = bindingsFor(m_layoutTexture.get());
     m_idLayout = idBindingsFor(m_layoutTexture.get(), m_uniforms.get());
-    m_grid.washBindings = bindingsFor(m_layoutTexture.get());
-    m_grid.lineBindings = bindingsFor(m_layoutTexture.get());
+    m_grid.washBindings = bindingsWith(m_layoutTexture.get(), m_gridUniforms.get());
+    m_grid.lineBindings = bindingsWith(m_layoutTexture.get(), m_gridUniforms.get());
     m_haloBindings = bindingsFor(m_layoutTexture.get());
     m_maskBindings = bindingsFor(m_layoutTexture.get());
     m_goldBindings = bindingsFor(m_layoutTexture.get());
@@ -123,7 +126,7 @@ bool RhiBackend::createShared()
     }
     m_markers.idBindings = idBindingsFor(m_layoutTexture.get(), m_markers.pick.get());
     const bool complete =
-        createSketchShared() && createHandleShared() && m_markers.depthBindings != nullptr &&
+        createSketchShared() && createHandleShared() && createViewCubeShared() && m_markers.depthBindings != nullptr &&
         m_markers.topBindings != nullptr && m_markers.idBindings != nullptr && layout != nullptr &&
         m_idLayout != nullptr && m_grid.washBindings != nullptr && m_grid.lineBindings != nullptr &&
         m_haloBindings != nullptr && m_maskBindings != nullptr && m_goldBindings != nullptr &&
@@ -212,6 +215,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayHoverFill.reset();
     m_gridWash.reset();
     m_gridLines.reset();
+    m_gridText.reset();
     m_datumFill.reset();
     m_datumLines.reset();
     m_originFill.reset();
@@ -227,13 +231,14 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_handleArrows.reset();
     m_handleGuides.reset();
     m_handleOutlines.reset();
+    m_viewCubeFills.reset();
+    m_viewCubeLabels.reset();
+    m_missing = "its pipelines";
     if (!createShared()) {
-        K137_ERROR(Viewer, "Viewport could not create its shared GPU resources");
-        return false;
+        return lacks("every pipeline");
     }
     for (int i = 0; i < static_cast<int>(m_faces.size()); ++i) {
-        m_faces.at(static_cast<std::size_t>(i)) =
-            facePipeline(pass, samples, (i & kCulled) != 0, (i & kBiased) != 0, false);
+        m_faces.at(static_cast<std::size_t>(i)) = facePipeline(pass, samples, i, false);
         if (m_faces.at(static_cast<std::size_t>(i)) == nullptr) {
             return false;
         }
@@ -274,8 +279,8 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_sketchCurves =
         pipelineFor({"datum_line.vert", "datum.frag", Input::DatumLines, Depth::Write, 0, 0.0F, Blend::Alpha}, pass,
                     samples, m_sketches.curveBindings.get());
-    m_sketchProfiles =
-        make({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha, false, 1, clamped});
+    m_sketchProfiles = make({"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha,
+                             false, 1, clamped, true});
     m_activeFills = pipelineFor(
         {"grid_fill.vert", "grid.frag", Input::OverlayFill, Depth::Off, 0, 0.0F, Blend::Alpha, false, 1, clamped}, pass,
         samples, m_active.fillBindings.get());
@@ -283,7 +288,10 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
                                 pass, samples, m_active.lineBindings.get());
     m_annotationQuads =
         make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::Off, 0, 0.0F, Blend::Alpha});
-    return createHandlePipelines(pass, samples) && m_annotationQuads != nullptr && m_activeFills != nullptr &&
+    m_gridText =
+        make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::LessOrEqual, 0, 0.0F, Blend::Alpha});
+    return createHandlePipelines(pass, samples) && createViewCubePipelines(pass, samples) &&
+           m_annotationQuads != nullptr && m_gridText != nullptr && m_activeFills != nullptr &&
            m_activeLines != nullptr && m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr &&
            m_halo != nullptr && m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
            m_hiddenFaces.at(1) != nullptr && m_hiddenEdges != nullptr && m_overlayFill != nullptr &&
@@ -447,9 +455,15 @@ void RhiBackend::writeUniforms(const DrawList& list, QRhiResourceUpdateBatch* up
                                  static_cast<float>((*onPlane)[2]), 1.0F};
     }
     updates->updateDynamicBuffer(m_uniforms.get(), 0, sizeof(Uniforms), &uniforms);
+    Uniforms grid = uniforms;
+    grid.grid = {list.grid.behind ? 1.0F : 0.0F, 1.0F, 0.0F, 0.0F};
+    updates->updateDynamicBuffer(m_gridUniforms.get(), 0, sizeof(Uniforms), &grid);
     Uniforms sketch = uniforms;
     sketch.overlayBias = {};
     updates->updateDynamicBuffer(m_sketchUniforms.get(), 0, sizeof(Uniforms), &sketch);
+    Uniforms outline = uniforms;
+    outline.overlayBias = {kOutlineBiasSlope, static_cast<float>(kOutlineBiasUnits) * kWindowDepthUnit, 0.0F, 0.0F};
+    updates->updateDynamicBuffer(m_outlineUniforms.get(), 0, sizeof(Uniforms), &outline);
     Uniforms origin = uniforms;
     origin.viewProjection = uniforms.wideViewProjection;
     origin.overlayBias = {};
@@ -624,6 +638,12 @@ void RhiBackend::drawActiveSketch(QRhiCommandBuffer* buffer, const QRhiViewport&
     drawFill(buffer, m_activeFills.get(), m_active.fillBindings.get(), m_active.arrows, viewport);
 }
 
+bool RhiBackend::lacks(std::string_view part)
+{
+    m_missing = part;
+    return false;
+}
+
 bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
 {
     m_calls.clear();
@@ -633,44 +653,43 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     const auto missing = [](const auto& face) { return face == nullptr; };
     if (m_edges == nullptr || m_transparentEdges == nullptr || std::ranges::any_of(m_faces, missing) ||
         std::ranges::any_of(m_transparentFaces, missing)) {
-        return false;
+        return lacks("its pipelines");
     }
     writeUniforms(list, updates);
     if (!refreshHighlight(list.highlight, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its highlight");
-        return false;
+        return lacks("its highlight");
     }
     if (!refreshGrid(list.grid, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its grid");
-        return false;
+        return lacks("its grid");
     }
     if (!refreshDatums(list.datums, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its planes and axes");
-        return false;
+        return lacks("its planes and axes");
     }
     if (!refreshMarkers(list.markers, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its points");
-        return false;
+        return lacks("its points");
     }
     if (!refreshSketches(list.sketches, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its sketches");
-        return false;
+        return lacks("its sketches");
     }
     if (!refreshActiveSketch(list.activeSketch, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for the sketch being edited");
-        return false;
+        return lacks("the sketch being edited");
     }
     if (!refreshHandles(list.handles, updates)) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for its drag handles");
-        return false;
+        return lacks("its drag handles");
     }
-    if (m_annotationsFailed) {
-        m_annotations.quads.count = 0;
-    } else if (!refreshAnnotations(list.annotations, list.frame.pixelRatio, updates)) {
+    const AnnotationDraw gridLabels{.revision = list.grid.revision, .badges = {}, .labels = list.grid.labels};
+    if (!m_annotationsFailed && (!refreshAnnotations(list.annotations, list.frame.pixelRatio, m_annotations, updates) ||
+                                 !refreshAnnotations(gridLabels, list.frame.pixelRatio, m_gridLabels, updates))) {
         m_annotationsFailed = true;
         m_annotations.quads.count = 0;
+        m_gridLabels.quads.count = 0;
         K137_ERROR(Viewer, "Viewport could not create GPU resources for its badges and labels, it draws "
                            "without them");
+    }
+    if (!m_viewCubeFailed && !refreshViewCube(list.viewCube, list.frame, updates)) {
+        m_viewCubeFailed = true;
+        m_viewCube.layers = {};
+        K137_ERROR(Viewer, "Viewport could not create GPU resources for its view cube, it draws without it");
     }
     m_hiddenPass = list.highlight.hidden;
     m_wireFill = list.highlight.wireFill;
@@ -708,10 +727,7 @@ bool RhiBackend::prepare(const DrawList& list, QRhiResourceUpdateBatch* updates)
     std::ranges::stable_partition(m_calls, [](const Call& call) { return call.cull; });
     prepareTransparent(list, placed);
     m_biased = list.edges || m_sketches.curves.count > 0;
-    if (!complete) {
-        K137_ERROR(Viewer, "Viewport could not create GPU resources for every chunk");
-    }
-    return complete;
+    return complete || lacks("every chunk");
 }
 
 void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
@@ -753,13 +769,13 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
             buffer->draw(kEdgeCorners, gpu->segmentCount);
         }
     }
+    drawGrid(buffer, viewport);
     drawTriangles(buffer, m_overlayFill.get(), m_overlayFillBindings.get(), m_highlight.overlayFaces, viewport,
                   kSelectedMix);
     drawTriangles(buffer, m_overlayHoverFill.get(), m_overlayHoverBindings.get(), m_highlight.overlayHoverFaces,
                   viewport, kHoverStep);
     drawLines(buffer, m_overlayLines.get(), m_overlayLineBindings.get(), m_highlight.overlayEdges, viewport);
     drawOutlines(buffer, viewport);
-    drawGrid(buffer, viewport);
     drawFill(buffer, m_sketchProfiles.get(), m_sketches.profileBindings.get(), m_sketches.profiles, viewport);
     drawTransparent(buffer, viewport);
     drawDatums(buffer, viewport);
@@ -776,12 +792,14 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
     drawLines(buffer, m_markerTop.get(), m_markers.topBindings.get(), m_markers.top, viewport);
     drawLines(buffer, m_annotationQuads.get(), m_annotations.bindings.get(), m_annotations.quads, viewport);
     drawHandles(buffer, viewport);
+    drawViewCube(buffer, viewport);
 }
 
 void RhiBackend::drawGrid(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const
 {
     drawFill(buffer, m_gridWash.get(), m_grid.washBindings.get(), m_grid.wash, viewport);
     drawLines(buffer, m_gridLines.get(), m_grid.lineBindings.get(), m_grid.lines, viewport);
+    drawLines(buffer, m_gridText.get(), m_gridLabels.bindings.get(), m_gridLabels.quads, viewport);
 }
 
 void RhiBackend::drawFill(QRhiCommandBuffer* buffer, QRhiGraphicsPipeline* pipeline,

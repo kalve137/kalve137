@@ -10,6 +10,8 @@ namespace kalve137::core {
 
 enum class Quantity { Length, Angle, Count };
 
+inline constexpr int kMaxExpressionDepth = 100;
+
 std::optional<double> evaluate(std::string_view text, Quantity quantity);
 
 } // namespace kalve137::core

@@ -10,12 +10,11 @@
 #include "app/view/view_projection.h"
 #include "core/document.h"
 #include "core/feature.h"
-#include "core/naming.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "log/log.h"
 #include "render/handles.h"
-#include "render/rhi/viewport.h"
 #include "render/style.h"
 #include "sketch/sketch.h"
 #include "viewer/occt_view_widget.h"
@@ -104,7 +103,9 @@ std::optional<FilletPlan> filletPlan(const core::Model& model, core::FeatureId t
     std::vector<const core::Body*> bodies;
     bodies.reserve(model.bodies.size());
     for (const core::Body& body : model.bodies) {
-        bodies.push_back(&body);
+        if (geometry::holdsSolid(body.shape)) {
+            bodies.push_back(&body);
+        }
     }
     std::ranges::stable_sort(bodies, std::greater{},
                              [](const core::Body* body) { return countOf(body->shape, TopAbs_FACE); });
@@ -133,16 +134,6 @@ std::optional<FilletPlan> filletPlan(const core::Model& model, core::FeatureId t
     }
     K137_ERROR(App, "Drag bench found no {} edges to fillet in {} tries", kFilletEdges, tries);
     return std::nullopt;
-}
-
-std::optional<double> drawFrame(MainWindow& window)
-{
-    if (render::Viewport* view = window.viewport()) {
-        return view->benchFrame();
-    }
-    viewer::OcctViewWidget* view = window.oldView();
-    view->repaint();
-    return view->lastFrameMs();
 }
 
 struct DragTimes {
@@ -310,7 +301,7 @@ bool openGhostExtrude(MainWindow& window)
     session->edit(QStringLiteral("Bench ghost"), [&](core::Document& document) {
         const core::FeatureId sketchId = document.add(std::move(profile));
         core::ExtrudeFeature data;
-        data.profiles = {.sketch = sketchId, .seeds = {{cx, cy}}};
+        data.profiles = {.sketch = sketchId, .seeds = {{{cx, cy}}}};
         data.extent = core::ExtrudeExtent::Symmetric;
         data.distance = std::max({2.0 * std::abs(zmin), 2.0 * std::abs(zmax), kMinGhostDepth});
         extrude = document.add(std::move(data));
@@ -337,6 +328,7 @@ int runBenchDrag(const StartupOptions& options, const std::filesystem::path& des
         return 1;
     }
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     auto* session = window.findChild<DesignSession*>();
     auto* panel = window.findChild<FeaturePanel*>();

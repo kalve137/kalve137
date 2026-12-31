@@ -58,6 +58,7 @@ struct ViewportColors {
     QColor cubeSide;
     QColor cubeEdge;
     QColor cubeCorner;
+    QColor cubeLine;
     QColor cubeLabel;
     QColor plane;
     QColor originPlane;
@@ -96,6 +97,7 @@ Notifier* notifier();
 
 inline constexpr double kTextBody = 9.0;
 inline constexpr double kTextTitle = 11.0;
+inline constexpr double kTextValue = 16.0;
 
 inline constexpr int kSpaceXs = 2;
 inline constexpr int kSpaceS = 4;
@@ -124,6 +126,7 @@ inline constexpr int kRowIconSize = 16;
 inline constexpr int kWidthNarrow = 320;
 inline constexpr int kWidthRegular = 480;
 inline constexpr int kWidthWide = 640;
+inline constexpr int kWidthStatusProgress = kWidthNarrow / 2;
 
 QSize onScreen(const QWidget& window, QSize wanted);
 

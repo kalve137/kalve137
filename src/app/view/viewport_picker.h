@@ -54,6 +54,7 @@ public:
     void setHighlightedBodies(std::vector<core::BodyKey> keys);
     void setPanelPicks(PanelPicks picks);
     const PanelItems& panelItems() const { return m_panelItems; }
+    void setDrawnPicks(std::set<render::PickedItem> items);
 
     void hoverAt(QPointF position);
     void clickAt(QPointF position, Qt::KeyboardModifiers modifiers);
@@ -108,6 +109,7 @@ private:
     std::vector<core::BodyKey> m_highlightedBodies;
     PanelPicks m_panelPicks;
     PanelItems m_panelItems;
+    std::set<render::PickedItem> m_drawnPicks;
     std::optional<Found> m_hovered;
     std::vector<Found> m_selected;
     std::optional<QPointF> m_pressed;

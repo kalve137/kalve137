@@ -32,6 +32,8 @@ struct Pixel {
 struct ScreenPoint {
     double x = 0.0;
     double y = 0.0;
+
+    bool operator==(const ScreenPoint&) const = default;
 };
 
 struct Ray {

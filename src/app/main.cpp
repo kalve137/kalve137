@@ -117,6 +117,9 @@ int main(int argc, char** argv)
     QApplication::setApplicationName("Kalve 137");
     QApplication::setOrganizationName(headless ? kalve137::app::kSmokeOrganization : "Kalve 137");
     QApplication::setApplicationVersion(KALVE137_VERSION);
+#ifdef Q_OS_LINUX
+    QApplication::setDesktopFileName("kalve137");
+#endif
     if (headless) {
         kalve137::app::prepareSmoke();
     }
@@ -129,7 +132,7 @@ int main(int argc, char** argv)
     if (smoke) {
         constexpr qsizetype kSmokeArguments = 4;
         result = arguments.size() == kSmokeArguments
-                     ? kalve137::app::runSmoke(std::filesystem::path(arguments.at(2).toStdU16String()),
+                     ? kalve137::app::runSmoke(startup.options, std::filesystem::path(arguments.at(2).toStdU16String()),
                                                std::filesystem::path(arguments.at(3).toStdU16String()))
                      : 2;
     } else if (importBatch) {
@@ -159,7 +162,10 @@ int main(int argc, char** argv)
                            std::filesystem::path(arguments.at(3).toStdU16String()), arguments.at(4))
                      : 2;
     } else {
-        kalve137::app::MainWindow window(startup.options);
+        kalve137::app::StartupOptions options = startup.options;
+        options.capture = options.capture ||
+                          kalve137::app::captureFromVariable(qEnvironmentVariable(kalve137::app::kCaptureVariable));
+        kalve137::app::MainWindow window(options);
         window.show();
         if (arguments.size() > 1) {
             window.openDesignWhenShown(std::filesystem::path(arguments.at(1).toStdU16String()));

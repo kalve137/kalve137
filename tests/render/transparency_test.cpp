@@ -73,7 +73,7 @@ TEST(Transparency, SortsOverlappingBodiesFarToNearFromEitherEye)
     }
 }
 
-TEST(Transparency, AnOpacityChangeKeepsTheMeshAndMovesTheBodyToItsOwnChunk)
+TEST(Transparency, ALookChangeKeepsTheMeshAndMovesTheBodyToItsOwnChunk)
 {
     const auto solid = ghostBox(0, 0.0, 1.0F);
     const auto other = ghostBox(1, 4.0, 1.0F);
@@ -101,6 +101,16 @@ TEST(Transparency, AnOpacityChangeKeepsTheMeshAndMovesTheBodyToItsOwnChunk)
     const DrawList picks = chunks.pickList(frame);
     EXPECT_EQ(picks.chunks.size(), 2U) << "half transparent model body stays pickable";
     EXPECT_TRUE(picks.transparent.empty());
+
+    snapshot::Body masked = *ghost;
+    masked.underProfiles = true;
+    chunks.update({.bodies = {test::shared(std::move(masked)), other}, .origin = {}, .hidden = {}}, shaded());
+    const DrawList under = chunks.draw(frame);
+    ASSERT_EQ(under.transparent.size(), 1U);
+    const Chunk& beneath = under.chunks.at(under.transparent[0].chunk);
+    EXPECT_TRUE(beneath.underProfiles);
+    EXPECT_FALSE(seeThrough.underProfiles);
+    EXPECT_NE(beneath.id, seeThrough.id) << "a body under profiles draws from its own chunk";
 }
 
 TEST(Transparency, HiddenBodiesDrawNoTransparentPass)

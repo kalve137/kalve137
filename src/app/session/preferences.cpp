@@ -4,6 +4,7 @@
 #include "app/session/preferences.h"
 
 #include <QCoreApplication>
+#include <QKeySequence>
 #include <QSettings>
 
 #include <array>
@@ -87,6 +88,15 @@ QString tr(const char* text)
     return QCoreApplication::translate("Preferences", text);
 }
 
+QString nativeName(Qt::Modifier modifier)
+{
+    QString name = QKeySequence(modifier).toString(QKeySequence::NativeText);
+    if (name.endsWith('+')) {
+        name.chop(1);
+    }
+    return name;
+}
+
 } // namespace
 
 Preferences Preferences::load()
@@ -131,54 +141,63 @@ Preferences Preferences::load()
     return p;
 }
 
-void Preferences::save() const
+void Preferences::save(const Preferences& before) const
 {
     QSettings settings;
+    settings.sync();
     settings.beginGroup("preferences");
-    settings.setValue("reopenLastProject", reopenLastProject);
-    settings.setValue("appearance/theme", QString::fromLatin1(keyOf(colorScheme)));
+    const auto write = [&settings](const char* key, const auto& value, const auto& old) {
+        if (value != old) {
+            settings.setValue(key, value);
+        }
+    };
+    const auto writeEnum = [&write](const char* key, auto value, auto old) {
+        write(key, QString::fromLatin1(keyOf(value)), QString::fromLatin1(keyOf(old)));
+    };
+    write("reopenLastProject", reopenLastProject, before.reopenLastProject);
+    writeEnum("appearance/theme", colorScheme, before.colorScheme);
 
     settings.remove("navigation/preset");
-    settings.setValue("navigation/mouseScheme", QString::fromLatin1(keyOf(navigation.preset)));
-    settings.setValue("navigation/reverseZoom", navigation.reverseZoom);
-    settings.setValue("navigation/zoomToCursor", navigation.zoomToCursor);
-    settings.setValue("navigation/orbitAroundCursor", navigation.orbitAroundCursor);
-    settings.setValue("navigation/constrainedOrbit", navigation.constrainedOrbit);
-    settings.setValue("navigation/animateTransitions", navigation.animateTransitions);
+    writeEnum("navigation/mouseScheme", navigation.preset, before.navigation.preset);
+    write("navigation/reverseZoom", navigation.reverseZoom, before.navigation.reverseZoom);
+    write("navigation/zoomToCursor", navigation.zoomToCursor, before.navigation.zoomToCursor);
+    write("navigation/orbitAroundCursor", navigation.orbitAroundCursor, before.navigation.orbitAroundCursor);
+    write("navigation/constrainedOrbit", navigation.constrainedOrbit, before.navigation.constrainedOrbit);
+    write("navigation/animateTransitions", navigation.animateTransitions, before.navigation.animateTransitions);
 
-    settings.setValue("display/visualStyle", QString::fromLatin1(keyOf(visualStyle)));
-    settings.setValue("display/perspective", perspective);
-    settings.setValue("display/showGrid", showGrid);
+    writeEnum("display/visualStyle", visualStyle, before.visualStyle);
+    write("display/perspective", perspective, before.perspective);
+    write("display/showGrid", showGrid, before.showGrid);
 
-    settings.setValue("sketch/lookAt", lookAtSketch);
-    settings.setValue("sketch/profiles", sketchProfiles);
-    settings.setValue("sketch/points", sketchPoints);
-    settings.setValue("sketch/dimensions", sketchDimensions);
-    settings.setValue("sketch/constraintGlyphs", constraintGlyphs);
-    settings.setValue("sketch/construction", sketchConstruction);
-    settings.setValue("sketch/gridLabels", sketchGridLabels);
-    settings.setValue("sketch/gridSnap", sketchGridSnap);
+    write("sketch/lookAt", lookAtSketch, before.lookAtSketch);
+    write("sketch/profiles", sketchProfiles, before.sketchProfiles);
+    write("sketch/points", sketchPoints, before.sketchPoints);
+    write("sketch/dimensions", sketchDimensions, before.sketchDimensions);
+    write("sketch/constraintGlyphs", constraintGlyphs, before.constraintGlyphs);
+    write("sketch/construction", sketchConstruction, before.sketchConstruction);
+    write("sketch/gridLabels", sketchGridLabels, before.sketchGridLabels);
+    write("sketch/gridSnap", sketchGridSnap, before.sketchGridSnap);
 
-    settings.setValue("grid/adaptive", gridAdaptive);
-    settings.setValue("grid/spacing", gridSpacing);
-    settings.setValue("grid/incrementalMove", incrementalMove);
-    settings.setValue("grid/moveIncrement", moveIncrement);
-    settings.setValue("grid/angleIncrement", angleIncrement);
+    write("grid/adaptive", gridAdaptive, before.gridAdaptive);
+    write("grid/spacing", gridSpacing, before.gridSpacing);
+    write("grid/incrementalMove", incrementalMove, before.incrementalMove);
+    write("grid/moveIncrement", moveIncrement, before.moveIncrement);
+    write("grid/angleIncrement", angleIncrement, before.angleIncrement);
 
-    settings.setValue("diagnostics/logLevels", logLevels);
+    write("diagnostics/logLevels", logLevels, before.logLevels);
 }
 
 QString displayName(NavigationPreset preset)
 {
     switch (preset) {
     case NavigationPreset::MiddleOrbitsCtrlPans:
-        return tr("Middle Orbits, Ctrl Pans");
+        return tr("Middle Orbits, %1 Pans").arg(nativeName(Qt::CTRL));
     case NavigationPreset::MiddlePansShiftOrbits:
-        return tr("Middle Pans, Shift Orbits");
+        return tr("Middle Pans, %1 Orbits").arg(nativeName(Qt::SHIFT));
     case NavigationPreset::MiddleOrbitsShiftPans:
-        return tr("Middle Orbits, Shift Pans");
+        return tr("Middle Orbits, %1 Pans").arg(nativeName(Qt::SHIFT));
     case NavigationPreset::RightOrbitsCtrlPans:
-        return tr("Right Orbits, Ctrl Pans");
+        return tr("Right Orbits, %1 Pans").arg(nativeName(Qt::CTRL));
     }
     return {};
 }
@@ -213,17 +232,22 @@ QString displayName(theme::Scheme scheme)
 
 QString navigationHint(NavigationPreset preset)
 {
+    const QString ctrl = nativeName(Qt::CTRL);
+    const QString shift = nativeName(Qt::SHIFT);
     switch (preset) {
     case NavigationPreset::MiddleOrbitsCtrlPans:
-        return tr("Orbit: middle drag   Pan: Ctrl + middle drag   Zoom: wheel or Shift + middle drag   Fit: F6");
+        return tr("Orbit: middle drag   Pan: %1 + middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(ctrl, shift);
     case NavigationPreset::MiddlePansShiftOrbits:
-        return tr("Orbit: Shift + middle drag   Pan: middle drag   Zoom: wheel or Ctrl + middle drag   Fit: F6");
+        return tr("Orbit: %1 + middle drag   Pan: middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(shift, ctrl);
     case NavigationPreset::MiddleOrbitsShiftPans:
-        return tr("Orbit: middle drag   Pan: Shift + middle drag   Zoom: wheel or Ctrl + middle drag   Fit: F6");
+        return tr("Orbit: middle drag   Pan: %1 + middle drag   Zoom: wheel or %2 + middle drag   Fit: F6")
+            .arg(shift, ctrl);
     case NavigationPreset::RightOrbitsCtrlPans:
-        return tr(
-            "Orbit: right drag   Pan: Ctrl + right drag   Zoom: wheel or Shift + right drag   Menu: middle click   "
-            "Fit: F6");
+        return tr("Orbit: right drag   Pan: %1 + right drag   Zoom: wheel or %2 + right drag   Menu: middle click   "
+                  "Fit: F6")
+            .arg(ctrl, shift);
     }
     return {};
 }

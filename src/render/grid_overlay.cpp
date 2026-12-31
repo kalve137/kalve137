@@ -81,7 +81,7 @@ void GridOverlay::update(const camera::Camera& camera, const camera::Viewport& v
 
 GridDraw GridOverlay::draw(const camera::Camera& camera, const camera::Viewport& viewport) const
 {
-    GridDraw grid{.revision = m_revision, .wash = m_wash, .lines = m_lines, .shift = {}};
+    GridDraw grid{.revision = m_revision, .wash = m_wash, .lines = m_lines, .labels = m_labels, .shift = {}};
     if (m_lines.empty() || !viewport.isValid()) {
         return grid;
     }
@@ -89,6 +89,7 @@ GridDraw GridOverlay::draw(const camera::Camera& camera, const camera::Viewport&
     shown.setAspect(viewport.aspect());
     const camera::Vec3& normal = m_settings.plane.normal;
     const double away = camera::dot(normal, shown.direction()) < 0.0 ? -1.0 : 1.0;
+    grid.behind = away > 0.0;
     const camera::Vec3 shift = normal * (away * kGridDepthPixels * shown.worldPerPixel(viewport));
     grid.shift = {static_cast<float>(shift.x), static_cast<float>(shift.y), static_cast<float>(shift.z)};
     const camera::Vec3 through = m_settings.plane.origin - camera::Vec3{m_origin[0], m_origin[1], m_origin[2]} + shift;
@@ -116,6 +117,7 @@ void GridOverlay::clear()
     }
     m_lines.clear();
     m_wash.clear();
+    m_labels.clear();
     ++m_revision;
 }
 
@@ -124,6 +126,7 @@ void GridOverlay::rebuild()
     ++m_revision;
     m_lines.clear();
     m_wash.clear();
+    m_labels.clear();
     const GridPlane& plane = m_settings.plane;
     const GridColors& colors = m_settings.colors;
     const LinearColor background = linearColor(colors.background);
@@ -154,6 +157,14 @@ void GridOverlay::rebuild()
                                .startColor = faded(color, background, gridFade(m_layout, u0, v0)),
                                .endColor = faded(color, background, gridFade(m_layout, u1, v1)),
                                .width = width});
+        }
+    }
+    if (m_settings.labels) {
+        for (const GridLabel& label : gridLabels(m_layout)) {
+            m_labels.push_back({.position = at(label.at.u, label.at.v),
+                                .glyphs = {label.text.begin(), label.text.end()},
+                                .color = vertexColor(colors.label),
+                                .hold = label.alongV ? LabelHold::Right : LabelHold::Top});
         }
     }
     if (m_settings.extent || m_lines.empty()) {

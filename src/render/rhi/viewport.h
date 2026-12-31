@@ -15,14 +15,19 @@
 #include "render/pick_id.h"
 #include "render/sketches.h"
 #include "render/style.h"
+#include "render/view_cube.h"
 #include "snapshot/body.h"
 #include "snapshot/sketch.h"
 
+#include <QEventPoint>
+#include <QList>
 #include <QPointF>
 #include <QRect>
+#include <QRectF>
 #include <QRhiWidget>
 #include <QString>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -32,6 +37,7 @@
 class QLabel;
 class QRhiCommandBuffer;
 class QRhiRenderTarget;
+class QTouchEvent;
 
 namespace kalve137::render {
 
@@ -60,6 +66,7 @@ struct IdPick {
 StartProblem startProblem(const DeviceProbe& probe);
 StartProblem checkStart(GraphicsApi api);
 bool canStart(GraphicsApi api);
+bool isSoftwareDevice(bool cpuDevice, const QString& name);
 QLabel* makeFailureNotice(GraphicsApi api, StartProblem problem, QWidget* parent);
 
 class Viewport : public QRhiWidget {
@@ -86,6 +93,8 @@ public:
     const std::vector<MarkerItem>& markers() const { return m_markers; }
     void setVertexMarks(std::vector<MarkerItem> marks);
     const std::vector<MarkerItem>& vertexMarks() const { return m_vertexMarks; }
+    void setOrbitPivot(std::optional<camera::Vec3> pivot);
+    const std::optional<camera::Vec3>& orbitPivot() const { return m_orbitPivot; }
     MarkerDraw markerDraw() const;
     std::optional<camera::Box> fitBounds(double emptyHalfSize) const;
     void setScene(snapshot::Scene scene);
@@ -117,6 +126,14 @@ public:
     const std::vector<OutlineItem>& outlines() const { return m_outlines; }
     void setPreviewEdges(std::vector<OutlineItem> edges);
     const std::vector<OutlineItem>& previewEdges() const { return m_previewEdges; }
+    void setViewCube(const std::optional<ViewCubeStyle>& style);
+    const std::optional<ViewCubeStyle>& viewCube() const { return m_cubeStyle; }
+    void setNavBarArea(const QRectF& area);
+    QRectF viewCubeRect() const;
+    bool isOverViewCube(QPointF position) const { return viewCubeFacetAt(position).has_value(); }
+    bool tapViewCube(QPointF position);
+    void setViewCubeHoverPaused(bool paused);
+    ViewCubeDraw viewCubeDraw() const;
     void setTextFamily(const QString& family);
     void setHighlight(Highlight highlight);
     void setHover(std::set<PickedItem> hovered, std::set<PickedItem> hoveredOutline,
@@ -129,9 +146,10 @@ public:
     Frame frame() const;
 
     bool isReady() const { return m_ready; }
-    bool hasFailed() const { return m_failed; }
+    bool hasFailed() const { return m_failure != Failure::None; }
     QString backendName() const { return m_backend; }
     QString deviceName() const { return m_device; }
+    bool isSoftware() const { return m_software; }
     const ChunkSet& chunks() const { return m_chunks; }
     const RhiBackend* backend() const { return m_bodies.get(); }
     std::optional<double> benchFrame();
@@ -146,6 +164,7 @@ public:
 
 signals:
     void ready();
+    void deviceChanged();
     void resized();
     void sceneChanged();
     void cameraChanged();
@@ -156,15 +175,20 @@ signals:
                        Qt::KeyboardModifiers modifiers);
     void mouseMoved(QPointF position, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
     void wheelTurned(QPointF position, double notches);
+    void touched(const QList<QEventPoint>& points);
+    void touchCanceled();
     void capturedPress(QPointF position, Qt::KeyboardModifiers modifiers);
     void capturedRelease(QPointF position);
     void capturedDoubleClick(QPointF position);
+    void viewCubePressed();
+    void viewCubeClicked(camera::Vec3 back);
 
 protected:
     void initialize(QRhiCommandBuffer* buffer) override;
     void render(QRhiCommandBuffer* buffer) override;
     void releaseResources() override;
     void resizeEvent(QResizeEvent* event) override;
+    bool event(QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
@@ -174,9 +198,16 @@ protected:
 
 private:
     struct IdTargets;
+    enum class Failure { None, Device, Memory };
+    struct CubePress {
+        CubeView view;
+        std::optional<std::size_t> facet;
+        bool held = true;
+    };
 
     void updateChunks();
     const ChunkSet& pickChunks() const { return m_pickScene ? m_pickChunks : m_chunks; }
+    void refreshBounds();
     void refreshDatums();
     void refreshMarkers();
     void refreshPreview();
@@ -185,11 +216,24 @@ private:
     void refreshAnnotations();
     void refreshHandles();
     void refreshActiveSketch();
+    void refreshViewCube();
+    CubeView shownViewCube() const;
+    std::optional<std::size_t> viewCubeFacetAt(QPointF position) const;
+    bool hoverViewCube(std::optional<QPointF> pointer);
+    bool pressViewCube(QPointF position, bool again);
+    bool releaseViewCube(QPointF position);
+    Qt::MouseButtons buttonsPastViewCube(Qt::MouseButtons buttons) const;
     void record(QRhiCommandBuffer* buffer, QRhiRenderTarget* target);
     bool ensureIdTargets(QSize size);
     QRhiTexture* resolvedTexture() const;
-    void fail();
+    void createBackend();
+    void setTargets();
+    void fail(Failure failure);
+    void recover();
+    void retry();
     void placeMessage();
+    bool takesTouch(const QTouchEvent& event) const;
+    bool fromTouch(const QMouseEvent& event) const;
 
     GraphicsApi m_api;
     ViewportStyle m_style;
@@ -217,6 +261,7 @@ private:
     std::uint64_t m_datumRevision = 0;
     std::vector<MarkerItem> m_markers;
     std::vector<MarkerItem> m_vertexMarks;
+    std::optional<camera::Vec3> m_orbitPivot;
     std::vector<Marker> m_markerGeometry;
     std::uint64_t m_markerRevision = 0;
     Annotations m_annotations;
@@ -228,6 +273,14 @@ private:
     MeasureItems m_measure;
     std::vector<OutlineItem> m_outlines;
     std::vector<OutlineItem> m_previewEdges;
+    std::optional<ViewCubeStyle> m_cubeStyle;
+    std::optional<ScreenBox> m_navBar;
+    std::optional<QPointF> m_cubePointer;
+    std::optional<std::size_t> m_cubeHovered;
+    std::optional<CubePress> m_cubePress;
+    bool m_cubeHoverPaused = false;
+    ViewCubeGeometry m_cubeGeometry;
+    std::uint64_t m_cubeRevision = 0;
     QString m_textFamily = QStringLiteral("Roboto");
     ChunkSet m_chunks;
     std::optional<snapshot::Scene> m_pickScene;
@@ -243,9 +296,13 @@ private:
     QString m_device;
     QLabel* m_message = nullptr;
     double m_updateMs = 0.0;
+    bool m_software = false;
     bool m_ready = false;
-    bool m_failed = false;
+    Failure m_failure = Failure::None;
+    bool m_blocked = false;
     bool m_leftCaptured = false;
+    bool m_overCube = false;
+    bool m_touchSeen = false;
 };
 
 } // namespace kalve137::render

@@ -8,7 +8,7 @@ function(kalve137_use_build_options target)
 endfunction()
 
 if(MSVC)
-    target_compile_options(kalve137_build_options INTERFACE /guard:cf)
+    target_compile_options(kalve137_build_options INTERFACE /guard:cf /Zc:inline $<$<NOT:$<CONFIG:Debug>>:/Gw>)
     target_link_options(kalve137_build_options INTERFACE /guard:cf)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
         target_link_options(kalve137_build_options INTERFACE /CETCOMPAT)

@@ -6,8 +6,38 @@
 #include <algorithm>
 #include <cctype>
 #include <utility>
+#include <variant>
 
 namespace kalve137::core {
+
+namespace {
+
+bool usesSketch(const FeatureData& data, FeatureId sketch)
+{
+    return std::visit(Overloaded{
+                          [](const SketchFeature&) { return false; },
+                          [&](const ExtrudeFeature& f) { return f.profiles.sketch == sketch; },
+                          [&](const RevolveFeature& f) {
+                              return f.profiles.sketch == sketch ||
+                                     (f.axis.kind == AxisKind::SketchLine && f.axis.sketch == sketch);
+                          },
+                          [](const FilletFeature&) { return false; },
+                          [](const ChamferFeature&) { return false; },
+                          [](const ShellFeature&) { return false; },
+                          [](const PatternFeature&) { return false; },
+                          [](const ImportFeature&) { return false; },
+                          [](const PlaneFeature&) { return false; },
+                          [](const OffsetFaceFeature&) { return false; },
+                          [&](const HoleFeature& f) { return f.sketch == sketch; },
+                          [](const MoveFeature&) { return false; },
+                          [](const AxisFeature&) { return false; },
+                          [](const PointFeature&) { return false; },
+                          [](const AppearanceFeature&) { return false; },
+                      },
+                      data);
+}
+
+} // namespace
 
 const Feature* Document::find(FeatureId id) const
 {
@@ -89,6 +119,29 @@ const Feature* Document::featureNamed(std::string_view name) const
 {
     auto it = std::ranges::find(m_features, name, &Feature::name);
     return it == m_features.end() ? nullptr : &*it;
+}
+
+bool Document::isVisible(FeatureId id) const
+{
+    const auto it = m_visibility.features.find(id);
+    return it != m_visibility.features.end() ? it->second : isVisibleByDefault(id);
+}
+
+bool Document::isVisibleByDefault(FeatureId id) const
+{
+    const Feature* feature = find(id);
+    if (feature == nullptr || !std::holds_alternative<SketchFeature>(feature->data)) {
+        return true;
+    }
+    for (const Feature& other : m_features) {
+        if (other.id == id || other.suppressed || isRolledBack(other.id)) {
+            continue;
+        }
+        if (indexOf(other.id) > indexOf(id) && usesSketch(other.data, id)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::string Document::defaultName(const FeatureData& data)

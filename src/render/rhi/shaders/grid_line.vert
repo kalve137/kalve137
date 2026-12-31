@@ -32,6 +32,7 @@ layout(std140, binding = 0) uniform Frame {
     vec4 overlayBias;
     vec4 overlayScale;
     vec4 overlayPlane;
+    vec4 grid;
 };
 
 const float shortest = 1e-9;
@@ -94,5 +95,9 @@ void main()
     }
     if (overlayScale.z > 0.5) {
         gl_Position.z = depthAndW.x / depthAndW.y * gl_Position.w;
+    }
+    if (grid.x > 0.5) {
+        depthAndW = vec2(1.0, 1.0);
+        gl_Position.z = gl_Position.w;
     }
 }

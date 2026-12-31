@@ -167,20 +167,27 @@ TEST_F(MenuTest, TimelineHoverHighlightsTheBody)
 
 TEST_F(MenuTest, BrowserHidesAndShowsABody)
 {
+    const bool drawsBodies = ui->viewport() == nullptr;
     const auto displayed = [this] {
         NCollection_List<Handle(AIS_InteractiveObject)> shown;
-        ui->window().oldView()->aisContext()->DisplayedObjects(shown);
+        ui->view().aisContext()->DisplayedObjects(shown);
         return shown.Size();
     };
-    const auto before = displayed();
-    const auto erased = ui->viewport() == nullptr ? 1 : 0;
+    const auto before = drawsBodies ? displayed() : 0;
+    const auto* browser = ui->window().findChild<app::BrowserPanel*>();
+    const std::size_t rebuilds = browser->rebuilds();
     ui->contextMenu(ui->browserItem("Body1"), "Hide");
     EXPECT_FALSE(ui->state()["bodies"][0]["visible"]) << ui->state().dump(2);
-    EXPECT_EQ(displayed(), before - erased) << "old view erases only the body";
+    if (drawsBodies) {
+        EXPECT_EQ(displayed(), before - 1) << "old view erases only the body";
+    }
     ui->save("hidden");
     ui->contextMenu(ui->browserItem("Body1"), "Show");
     EXPECT_TRUE(ui->state()["bodies"][0]["visible"]) << ui->state().dump(2);
-    EXPECT_EQ(displayed(), before);
+    if (drawsBodies) {
+        EXPECT_EQ(displayed(), before);
+    }
+    EXPECT_EQ(browser->rebuilds(), rebuilds) << "a visibility change keeps the tree and its expansion";
 }
 
 TEST_F(MenuTest, BrowserRebuildsOncePerEditUndoAndRedo)

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 1999-2014 OPEN CASCADE SAS
 // SPDX-License-Identifier: GPL-3.0-or-later AND LGPL-2.1-only WITH OCCT-exception-1.0
 
+#include "camera/views.h"
 #include "viewer/camera_sync.h"
 #include "viewer/occt_view_widget.h"
 
@@ -86,6 +87,28 @@ std::optional<camera::Viewport> OcctViewWidget::viewport() const
 camera::Camera OcctViewWidget::currentCamera() const
 {
     return readCamera(m_view->Camera());
+}
+
+void OcctViewWidget::levelView()
+{
+    camera::Camera leveled = currentCamera();
+    if (!camera::level(leveled, leveled.center())) {
+        return;
+    }
+    applyCamera(leveled, *m_view->Camera());
+    m_view->Invalidate();
+    updateView();
+}
+
+void OcctViewWidget::handleOrbitRotation(const Handle(V3d_View)& view, const gp_Pnt& pivot, bool lockZUp)
+{
+    if (lockZUp && myGL.OrbitRotation.ToStart) {
+        camera::Camera leveled = readCamera(view->Camera());
+        if (camera::level(leveled, {pivot.X(), pivot.Y(), pivot.Z()})) {
+            applyCamera(leveled, *view->Camera());
+        }
+    }
+    AIS_ViewController::handleOrbitRotation(view, pivot, lockZUp);
 }
 
 std::optional<gp_Pnt> OcctViewWidget::pickPoint(const camera::Pixel& pixel, bool onRay)

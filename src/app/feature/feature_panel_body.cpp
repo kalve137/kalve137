@@ -7,7 +7,7 @@
 #include "app/feature/value_edit.h"
 #include "app/theme/theme.h"
 
-#include "core/naming.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
@@ -16,6 +16,7 @@
 
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
+#include <TopoDS.hxx>
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -32,14 +33,13 @@
 
 namespace kalve137::app {
 
-using feature_panel_detail::kMatchTolerance;
 using feature_panel_detail::kMaxLength;
+using feature_panel_detail::kMinLength;
 using feature_panel_detail::makeAngleBox;
 using feature_panel_detail::makeLengthBox;
 
 namespace {
 
-constexpr double kMinSize = 0.001;
 constexpr double kMinConeAngle = 1.0;
 constexpr double kMaxConeAngle = 179.0;
 
@@ -84,7 +84,6 @@ bool FeaturePanel::handOffPressPull(const Pick& pick)
     switch (pick.kind) {
     case Pick::Kind::Profile: {
         core::ExtrudeFeature extrude;
-        extrude.operation = m_baseModel.bodies.empty() ? core::Operation::NewBody : core::Operation::Join;
         toggleProfile(extrude.profiles, pick);
         if (!extrude.profiles.seeds.empty()) {
             K137_DEBUG(Input, "Press Pull on a profile extrudes");
@@ -125,45 +124,35 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
     switch (pick.kind) {
     case Pick::Kind::SketchPoint: {
         if (hole.sketch != pick.feature) {
-            hole.sketch = pick.feature;
-            hole.sketchPoints.clear();
+            hole.sketchPoints.changeSketch(hole.sketch, pick.feature);
             hole.facePoints.clear();
+            hole.sketch = pick.feature;
         }
         const auto id = static_cast<sketch::Id>(pick.index);
-        if (auto existing = std::ranges::find(hole.sketchPoints, id); existing != hole.sketchPoints.end()) {
-            hole.sketchPoints.erase(existing);
-        } else {
-            hole.sketchPoints.push_back(id);
-        }
+        hole.sketchPoints.toggle(id, [id](sketch::Id picked) { return picked == id; });
         return;
     }
     case Pick::Kind::Face: {
         if (!pick.point) {
             return;
         }
-        std::optional<core::TopoRef> ref;
-        for (const core::Body& body : m_baseModel.bodies) {
-            if (const auto face = geometry::findFace(body.shape, *pick.point, kMatchTolerance)) {
-                ref = core::faceRef(body, *face, *pick.point);
-                break;
-            }
-        }
         auto existing = std::ranges::find_if(hole.facePoints, [&](const core::TopoRef& placed) {
             return placed.point.Distance(*pick.point) <= hole.diameter;
         });
         if (hole.sketch == 0 && existing != hole.facePoints.end()) {
-            hole.facePoints.erase(existing);
+            hole.facePoints.eraseAt(static_cast<std::size_t>(existing - hole.facePoints.begin()));
             return;
         }
-        if (!ref) {
+        const std::optional<BodyPick> base = pickedInBase(pick, *pick.point);
+        if (!base) {
             emit message(tr("Click a face of the original body"));
             return;
         }
         if (hole.sketch != 0) {
+            hole.sketchPoints.changeSketch(hole.sketch, 0);
             hole.sketch = 0;
-            hole.sketchPoints.clear();
         }
-        hole.facePoints.push_back(std::move(*ref));
+        hole.facePoints.add(core::faceRef(m_baseModel.bodies[base->body], TopoDS::Face(base->shape), *pick.point));
         return;
     }
     case Pick::Kind::OriginPlane:
@@ -189,14 +178,10 @@ void FeaturePanel::toggleBody(core::MoveFeature& move, const Pick& pick)
         emit message(tr("Pick a body that exists before this move, not a copy it makes"));
         return;
     }
-    if (auto existing = std::ranges::find(move.bodies, key); existing != move.bodies.end()) {
-        move.bodies.erase(existing);
-    } else {
-        move.bodies.push_back(key);
-    }
+    move.bodies.toggle(key, [&key](const core::MovedBody& moved) { return moved.key == key; });
     Bnd_Box box;
-    for (const core::BodyKey& selected : move.bodies) {
-        if (const core::Body* body = m_baseModel.body(selected)) {
+    for (const core::MovedBody& moved : move.bodies) {
+        if (const core::Body* body = m_baseModel.body(moved.key)) {
             BRepBndLib::Add(body->shape, box);
         }
     }
@@ -216,7 +201,7 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
         const gp_Ax3& plane = state->second.plane;
         const gp_Dir drill = hole.flip ? plane.Direction() : plane.Direction().Reversed();
         for (std::size_t i = 0; i < hole.sketchPoints.size(); ++i) {
-            if (const sketch::Point* point = state->second.solved.point(hole.sketchPoints[i])) {
+            if (const sketch::Point* point = state->second.solved.point(hole.sketchPoints.items()[i])) {
                 resolved.holeAxes.emplace_back(sketch::toWorld(plane, point->pos), drill);
                 resolved.items.push_back(tr("Sketch point %1").arg(i + 1));
             } else {
@@ -224,8 +209,13 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
             }
         }
     } else {
+        core::ShapeAncestors shapes(m_baseModel.bodies);
         for (std::size_t i = 0; i < hole.facePoints.size(); ++i) {
-            if (const std::optional<gp_Ax1> axis = core::holeAxis(m_baseModel.bodies, hole.facePoints[i])) {
+            const core::TopoRef& position = hole.facePoints.items()[i];
+            const std::optional<core::FaceHit> hit =
+                core::resolveFace(shapes, position, nullptr, nullptr, core::Take::Drilled);
+            const std::optional<gp_Ax1> axis = hit ? core::holeAxis(hit->face, position.point) : std::nullopt;
+            if (axis) {
                 resolved.holeAxes.push_back(*axis);
                 resolved.items.push_back(tr("Hole %1").arg(i + 1));
             } else {
@@ -239,16 +229,15 @@ void FeaturePanel::resolveHole(const core::HoleFeature& hole, Resolved& resolved
 void FeaturePanel::buildOffsetFaceForm(core::OffsetFaceFeature& f, QFormLayout* fields)
 {
     m_size = makeLengthBox(f.distance, -kMaxLength, m_form);
+    m_size->setRange({.minimum = -kMaxLength, .maximum = kMaxLength, .smallest = kMinLength});
     m_size->setToolTip(tr("Negative distances remove material"));
     bindField(m_size, "distance");
     auto* clear = new QPushButton(tr("Clear faces"), m_form);
     fields->addRow(tr("Distance"), m_size);
     fields->addRow(QString(), clear);
     connect(m_size, &ValueEdit::valueChanged, this, [this](double value) {
-        if (std::abs(value) >= kMinSize) {
-            std::get<core::OffsetFaceFeature>(*m_data).distance = value;
-            updatePreview();
-        }
+        std::get<core::OffsetFaceFeature>(*m_data).distance = value;
+        updatePreview();
     });
     connect(m_size, &ValueEdit::accepted, this, &FeaturePanel::accept);
     connect(clear, &QPushButton::clicked, this, [this] {
@@ -262,12 +251,12 @@ void FeaturePanel::buildHoleForm(core::HoleFeature& f, QFormLayout* fields)
     auto* kind = new QComboBox(m_form);
     kind->addItems({tr("Simple"), tr("Counterbore"), tr("Countersink")});
     kind->setCurrentIndex(static_cast<int>(f.kind));
-    auto* diameter = makeLengthBox(f.diameter, kMinSize, m_form);
-    m_size = makeLengthBox(f.depth, kMinSize, m_form);
+    auto* diameter = makeLengthBox(f.diameter, kMinLength, m_form);
+    m_size = makeLengthBox(f.depth, kMinLength, m_form);
     auto* through = new QCheckBox(tr("Through all"), m_form);
     through->setChecked(f.throughAll);
-    auto* headDiameter = makeLengthBox(f.headDiameter, kMinSize, m_form);
-    auto* headDepth = makeLengthBox(f.headDepth, kMinSize, m_form);
+    auto* headDiameter = makeLengthBox(f.headDiameter, kMinLength, m_form);
+    auto* headDepth = makeLengthBox(f.headDepth, kMinLength, m_form);
     auto* sinkAngle = makeAngleBox(f.countersinkAngle, kMinConeAngle, kMaxConeAngle, m_form);
     auto* tipAngle = makeAngleBox(f.tipAngle, 0.0, kMaxConeAngle, m_form);
     tipAngle->setToolTip(tr("0 for flat bottom"));

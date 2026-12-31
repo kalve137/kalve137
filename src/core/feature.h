@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "core/pick_list.h"
 #include "geometry/exchange.h"
 #include "sketch/sketch.h"
 
@@ -14,8 +15,10 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -35,13 +38,30 @@ enum class OriginPlane { XY, XZ, YZ };
 gp_Ax3 originPlane(OriginPlane plane);
 std::string_view toString(OriginPlane plane);
 
+using FaceKey = std::vector<std::string>;
+
+struct Twin {
+    int of = 0;
+    gp_Vec fromMiddle;
+    gp_Vec fromMiddleInBody;
+    double apart = 0.0;
+    bool merged = false;
+    bool lost = false;
+    std::set<std::string> beside;
+};
+
 struct TopoRef {
     TopoRef() = default;
     TopoRef(const gp_Pnt& at) : point(at) {} // NOLINT(google-explicit-constructor) point-only refs match by geometry
     TopoRef(const gp_Pnt& at, std::vector<std::string> faceNames) : point(at), names(std::move(faceNames)) {}
 
+    bool isOlder() const { return faces.empty(); }
+
     gp_Pnt point;
     std::vector<std::string> names;
+    std::vector<FaceKey> faces;
+    std::string kind;
+    std::optional<Twin> twin;
 };
 
 enum class ProjectionKind { Edge, Vertex };
@@ -108,9 +128,18 @@ enum class Operation { NewBody, Join, Cut, Intersect };
 std::string_view toString(Operation op);
 std::optional<Operation> operationFromString(std::string_view name);
 
+struct ProfilePick {
+    ProfilePick() = default;
+    ProfilePick(sketch::Vec2 at) : point(at) {}
+    ProfilePick(sketch::Vec2 at, std::vector<sketch::Id> outer) : point(at), curves(std::move(outer)) {}
+
+    sketch::Vec2 point;
+    std::vector<sketch::Id> curves;
+};
+
 struct ProfileRef {
     FeatureId sketch = 0;
-    std::vector<sketch::Vec2> seeds;
+    PickList<ProfilePick> seeds;
 };
 
 enum class ExtrudeExtent { OneSide, Symmetric, TwoSides };
@@ -203,9 +232,9 @@ std::optional<HoleKind> holeKindFromString(std::string_view name);
 
 struct HoleFeature {
     HoleKind kind = HoleKind::Simple;
-    std::vector<TopoRef> facePoints;
+    PickList<TopoRef> facePoints;
     FeatureId sketch = 0;
-    std::vector<sketch::Id> sketchPoints;
+    PickList<sketch::Id> sketchPoints;
     double diameter = 5.0;
     double depth = 10.0;
     bool throughAll = false;
@@ -216,14 +245,21 @@ struct HoleFeature {
     bool flip = false;
 };
 
+struct MovedBody {
+    MovedBody(const BodyKey& moved) : key(moved) {} // NOLINT(google-explicit-constructor) a body alone has no name yet
+    MovedBody(FeatureId feature, int part) : key{feature, part} {}
+
+    BodyKey key;
+    std::string copyName;
+};
+
 struct MoveFeature {
-    std::vector<BodyKey> bodies;
+    PickList<MovedBody> bodies;
     gp_Vec translation{0.0, 0.0, 0.0};
     AxisKind rotateAxis = AxisKind::Z;
     double angleDegrees = 0.0;
     gp_Pnt pivot;
     bool copy = false;
-    std::vector<std::string> copyNames;
 };
 
 struct AppearanceFeature {
@@ -252,5 +288,78 @@ template <typename... Ts>
 struct Overloaded : Ts... {
     using Ts::operator()...;
 };
+
+template <typename Source, typename Target>
+using LikeConst = std::conditional_t<std::is_const_v<Source>, const Target, Target>;
+
+template <typename Visit>
+void forEachPickList(FeatureData& data, Visit&& visit)
+{
+    std::visit(Overloaded{
+                   [](SketchFeature&) {},
+                   [&](ExtrudeFeature& f) { visit(f.profiles.seeds); },
+                   [&](RevolveFeature& f) { visit(f.profiles.seeds); },
+                   [](FilletFeature&) {},
+                   [](ChamferFeature&) {},
+                   [](ShellFeature&) {},
+                   [](PatternFeature&) {},
+                   [](ImportFeature&) {},
+                   [](PlaneFeature&) {},
+                   [](OffsetFaceFeature&) {},
+                   [&](HoleFeature& f) {
+                       visit(f.facePoints);
+                       visit(f.sketchPoints);
+                   },
+                   [&](MoveFeature& f) { visit(f.bodies); },
+                   [](AxisFeature&) {},
+                   [](PointFeature&) {},
+                   [](AppearanceFeature&) {},
+               },
+               data);
+}
+
+enum class RefTo { Face, Edge, Vertex };
+
+template <typename Data, typename Visit>
+void forEachRef(Data& data, Visit&& visit)
+{
+    const auto visitAll = [&](auto& refs, RefTo to) {
+        for (auto& ref : refs) {
+            visit(ref, to);
+        }
+    };
+    const auto visitFace = [&](auto& ref) {
+        if (ref) {
+            visit(*ref, RefTo::Face);
+        }
+    };
+    std::visit(Overloaded{
+                   [&](LikeConst<Data, SketchFeature>& f) {
+                       visitFace(f.face);
+                       for (auto& link : f.projections) {
+                           visit(link.ref, link.kind == ProjectionKind::Vertex ? RefTo::Vertex : RefTo::Edge);
+                       }
+                   },
+                   [&](LikeConst<Data, ExtrudeFeature>& f) { visitFace(f.toFace); },
+                   [](LikeConst<Data, RevolveFeature>&) {},
+                   [&](LikeConst<Data, FilletFeature>& f) {
+                       for (auto& set : f.sets) {
+                           visitAll(set.edges, RefTo::Edge);
+                       }
+                   },
+                   [&](LikeConst<Data, ChamferFeature>& f) { visitAll(f.edges, RefTo::Edge); },
+                   [&](LikeConst<Data, ShellFeature>& f) { visitAll(f.faces, RefTo::Face); },
+                   [](LikeConst<Data, PatternFeature>&) {},
+                   [](LikeConst<Data, ImportFeature>&) {},
+                   [](LikeConst<Data, PlaneFeature>&) {},
+                   [&](LikeConst<Data, OffsetFaceFeature>& f) { visitAll(f.faces, RefTo::Face); },
+                   [&](LikeConst<Data, HoleFeature>& f) { visitAll(f.facePoints, RefTo::Face); },
+                   [](LikeConst<Data, MoveFeature>&) {},
+                   [](LikeConst<Data, AxisFeature>&) {},
+                   [](LikeConst<Data, PointFeature>&) {},
+                   [&](LikeConst<Data, AppearanceFeature>& f) { visitAll(f.faces, RefTo::Face); },
+               },
+               data);
+}
 
 } // namespace kalve137::core

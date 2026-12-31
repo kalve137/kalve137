@@ -16,13 +16,17 @@
 #include "sketch/sketch.h"
 #include "ui_test.h"
 
+#include <QApplication>
 #include <QColor>
+#include <QEvent>
 #include <QImage>
+#include <QLineEdit>
 #include <QPoint>
 #include <QPointF>
 #include <QRect>
 #include <QRectF>
 #include <QSignalSpy>
+#include <QString>
 #include <QWidget>
 
 #include <gtest/gtest.h>
@@ -42,7 +46,14 @@ namespace {
 using SketchInputTest = UiTest;
 using Hit = app::SketchEditor::Hit;
 
-constexpr int kStride = 3;
+struct Lattice {
+    int rows;
+    int columns;
+    int shear;
+};
+
+constexpr Lattice kEveryThirdPixel{.rows = 3, .columns = 3, .shear = 0};
+constexpr Lattice kGoldenLattice{.rows = 1, .columns = 55, .shear = 21};
 constexpr double kMargin = 40.0;
 constexpr int kRescaleSettleMs = 300;
 constexpr double kEditorSlack = 2.0;
@@ -133,11 +144,12 @@ QRectF sketchBox(UiDriver& ui, double margin)
 Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& name, std::ofstream& record)
 {
     Counts counts;
-    const bool oldView = ui.viewport() == nullptr;
     const QRectF box = sketchBox(ui, kMargin);
+    const Lattice lattice = fullChecks() ? kEveryThirdPixel : kGoldenLattice;
     int listed = 0;
-    for (int y = static_cast<int>(box.top()); y < static_cast<int>(box.bottom()); y += kStride) {
-        for (int x = static_cast<int>(box.left()); x < static_cast<int>(box.right()); x += kStride) {
+    for (int row = 0, y = static_cast<int>(box.top()); y < static_cast<int>(box.bottom()); ++row, y += lattice.rows) {
+        for (int x = static_cast<int>(box.left()) + ((row * lattice.shear) % lattice.columns);
+             x < static_cast<int>(box.right()); x += lattice.columns) {
             const QPointF pos(x, y);
             editor.setCameraInput(false);
             const Hit view = editor.hitAt(pos);
@@ -157,17 +169,19 @@ Counts compareHits(UiDriver& ui, app::SketchEditor& editor, const std::string& n
             }
         }
     }
-    editor.setCameraInput(!oldView);
+    editor.setCameraInput(false);
     return counts;
 }
 
 TEST_F(SketchInputTest, HitsThroughTheCameraMatchTheView)
 {
+    if (ui->viewport() != nullptr) {
+        GTEST_SKIP() << "Compares with the old view's hits";
+    }
     sketch::Vec2 label;
     app::SketchEditor* editor = openInputSketch(*ui, label);
     ASSERT_NE(editor, nullptr);
-    ASSERT_EQ(editor->hasCameraInput(), ui->viewport() != nullptr);
-    const bool oldView = ui->viewport() == nullptr;
+    ASSERT_FALSE(editor->hasCameraInput());
     std::ofstream record(ui->save("sketch input").parent_path() / "sketch-input.tsv");
     record << "case\tx\ty\tview_kind\tview_id\tcamera_kind\tcamera_id\n";
     std::map<std::string, Counts> results;
@@ -186,9 +200,7 @@ TEST_F(SketchInputTest, HitsThroughTheCameraMatchTheView)
                                          counts.geometry, counts.constraint));
         EXPECT_GT(counts.pixels, 0) << name;
         EXPECT_EQ(counts.geometry, 0) << name;
-        if (oldView) {
-            EXPECT_LT(counts.constraint, counts.pixels * kConstraintShare) << name;
-        }
+        EXPECT_LT(counts.constraint, counts.pixels * kConstraintShare) << name;
     }
 }
 
@@ -197,6 +209,8 @@ TEST_F(SketchInputTest, DrawsAndEditsWithoutTheOldView)
     sketch::Vec2 label;
     app::SketchEditor* editor = openInputSketch(*ui, label);
     ASSERT_NE(editor, nullptr);
+    editor->setCameraInput(false);
+    ASSERT_EQ(editor->hasCameraInput(), ui->viewport() != nullptr) << "no old view to project through";
     ui->trigger("Top");
     ui->trigger("Fit All");
     ui->settle(kRescaleSettleMs);
@@ -285,13 +299,19 @@ bool paintsNear(UiDriver& ui, const gp_Pnt& world, const QColor& color)
 
 bool drawsStroke(UiDriver& ui, const gp_Pnt& from, const gp_Pnt& to)
 {
-    const auto near = [](const snapshot::Point& p, const gp_Pnt& q) {
+    const auto meets = [](const snapshot::Point& p, const gp_Pnt& q) {
         return std::hypot(p[0] - q.X(), p[1] - q.Y(), p[2] - q.Z()) < kStrokeSlack;
     };
     return std::ranges::any_of(ui.viewport()->activeSketch().strokes, [&](const render::SketchStroke& stroke) {
-        return stroke.points.size() == 2 && ((near(stroke.points.front(), from) && near(stroke.points.back(), to)) ||
-                                             (near(stroke.points.front(), to) && near(stroke.points.back(), from)));
+        return stroke.points.size() == 2 && ((meets(stroke.points.front(), from) && meets(stroke.points.back(), to)) ||
+                                             (meets(stroke.points.front(), to) && meets(stroke.points.back(), from)));
     });
+}
+
+void leaveCanvas(UiDriver& ui)
+{
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(ui.canvas(), &leave);
 }
 
 QColor hoverColor()
@@ -314,6 +334,74 @@ TEST_F(SketchInputTest, HoverColorsTheLineUnderTheCursorAndDropsItOnLeave)
     EXPECT_TRUE(paintsNear(*ui, line, hoverColor()));
     ui->move(ui->at(empty));
     EXPECT_FALSE(paintsNear(*ui, line, hoverColor()));
+    if (ui->viewport() == nullptr) {
+        return;
+    }
+    ui->move(ui->at(line));
+    ui->move(ui->viewCubeRect().center());
+    EXPECT_FALSE(paintsNear(*ui, line, hoverColor())) << "straight onto the cube";
+    ui->move(ui->at(line));
+    EXPECT_TRUE(paintsNear(*ui, line, hoverColor()));
+    leaveCanvas(*ui);
+    EXPECT_FALSE(paintsNear(*ui, line, hoverColor())) << "out of the canvas";
+}
+
+TEST_F(SketchInputTest, LeavingTheCanvasKeepsAPreviewADragAndADimensionEdit)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketch::Vec2 label;
+    app::SketchEditor* editor = openInputSketch(*ui, label);
+    ASSERT_NE(editor, nullptr);
+    ui->trigger("Top");
+    ui->trigger("Fit All");
+    ui->settle(kRescaleSettleMs);
+    const gp_Pnt line(10.0, -15.0, 0.0);
+
+    ui->trigger("Line");
+    ui->click(gp_Pnt(-20.0, 30.0, 0.0));
+    ui->move(ui->at(line));
+    const render::SketchPreview preview = ui->viewport()->sketchPreview();
+    ASSERT_FALSE(preview.strokes.empty());
+    const QString hint = editor->hint();
+    leaveCanvas(*ui);
+    EXPECT_EQ(ui->viewport()->sketchPreview(), preview);
+    EXPECT_EQ(editor->hint(), hint) << "line keeps its first point";
+    ui->key(Qt::Key_Escape);
+    ui->key(Qt::Key_Escape);
+
+    const auto pinCenter = [&] {
+        const sketch::Sketch& shown = editor->shownSketch();
+        for (const auto& [id, curve] : shown.curves()) {
+            if (curve.kind == sketch::CurveKind::Circle && std::abs(curve.radius - 5.0) < 1e-6) {
+                return shown.point(curve.points[0])->pos;
+            }
+        }
+        return sketch::Vec2{};
+    };
+    const gp_Pnt pin(50.0, 0.0, 0.0);
+    ui->move(ui->at(pin));
+    ui->press(ui->at(pin));
+    ui->move(ui->at(gp_Pnt(54.0, 6.0, 0.0)), Qt::LeftButton);
+    const render::ActiveSketch dragged = ui->viewport()->activeSketch();
+    leaveCanvas(*ui);
+    EXPECT_EQ(ui->viewport()->activeSketch().strokes.size(), dragged.strokes.size());
+    const gp_Pnt target(56.0, 12.0, 0.0);
+    ui->move(ui->at(target), Qt::LeftButton);
+    ui->release(ui->at(target));
+    EXPECT_NEAR(pinCenter().x, target.X(), 1.0) << "drag goes on after the pointer left";
+    EXPECT_NEAR(pinCenter().y, target.Y(), 1.0);
+
+    ui->doubleClick(ui->at(gp_Pnt(label.x, label.y, 0.0)));
+    ASSERT_EQ(ui->focused()->objectName(), "dimensionEditor");
+    ui->type("44");
+    ui->move(ui->at(line));
+    leaveCanvas(*ui);
+    auto* field = dynamic_cast<QLineEdit*>(ui->focused());
+    ASSERT_NE(field, nullptr) << "editor stays open";
+    EXPECT_EQ(field->text(), QStringLiteral("44"));
+    ui->key(Qt::Key_Escape);
 }
 
 TEST_F(SketchInputTest, AHoverAfterAnEditOrUndoDrawsTheSketchAsItIsNow)
@@ -414,6 +502,45 @@ TEST_F(SketchInputTest, ActiveSketchFollowsTheCameraHereAndOnOpenGl)
     view.setViewportStyle(canvas.viewportStyle());
     view.setScene(canvas.scene());
     check(view, "opengl");
+}
+
+TEST_F(SketchInputTest, CubeClickTurnsTheViewAndLeavesTheSketchAlone)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Runs with KALVE137_VIEW=new";
+    }
+    sketch::Vec2 label;
+    app::SketchEditor* editor = openInputSketch(*ui, label);
+    ASSERT_NE(editor, nullptr);
+    ui->settle();
+    const std::size_t points = editor->shownSketch().points().size();
+    const std::size_t curves = editor->shownSketch().curves().size();
+    for (const char* tool : {"Line", "Circle"}) {
+        ui->trigger(tool);
+        const QString hint = editor->hint();
+        const QPointF cube = ui->viewCubeRect().center() + QPointF(0.0, -30.0);
+        for (const bool byTouch : {false, true}) {
+            ui->trigger("Home");
+            ui->settle();
+            const camera::Vec3 before = ui->viewport()->camera().direction();
+            if (byTouch) {
+                ui->tap(cube);
+            } else {
+                ui->click(cube);
+                ui->settle();
+            }
+            EXPECT_GT(camera::distance(before, ui->viewport()->camera().direction()), 0.1)
+                << tool << (byTouch ? " tap" : " click");
+        }
+        ui->doubleClick(ui->viewCubeRect().center());
+        ui->settle();
+        ui->tap(ui->centerOf(ui->canvas()));
+        EXPECT_EQ(editor->shownSketch().points().size(), points) << tool;
+        EXPECT_EQ(editor->shownSketch().curves().size(), curves) << tool;
+        EXPECT_EQ(editor->hint(), hint) << tool << " got no first point";
+        EXPECT_EQ(ui->state()["sketch"], 1) << tool;
+        ui->key(Qt::Key_Escape);
+    }
 }
 
 } // namespace

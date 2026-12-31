@@ -3,6 +3,7 @@
 
 #include "core/document.h"
 #include "core/feature.h"
+#include "core/naming.h"
 #include "core/parameter_table.h"
 #include "core/recompute.h"
 #include "core/serialization.h"
@@ -17,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <functional>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,7 +61,7 @@ Rectangle addBlock(Document& doc, double width, double height, double depth)
     result.height = s.addConstraint(sketch::ConstraintKind::VerticalDistance, {b, c}, height);
     result.sketch = doc.add(std::move(data));
     ExtrudeFeature extrude;
-    extrude.profiles = {result.sketch, {{1.0, 1.0}}};
+    extrude.profiles = {result.sketch, {{{1.0, 1.0}}}};
     extrude.distance = depth;
     result.extrude = doc.add(std::move(extrude));
     return result;
@@ -135,6 +137,38 @@ TEST(Parameters, OneParameterDrivesADimensionAndAnExtrude)
     ASSERT_EQ(model.status.at(block.extrude).health, FeatureHealth::Ok) << model.status.at(block.extrude).message;
     expectSize(model, 100.0, 20.0, 50.0);
     EXPECT_NEAR(geometry::volume(model.bodies.front().shape), 100.0 * 20.0 * 50.0, 1e-3);
+}
+
+TEST(Parameters, AMovedSmallProfileKeepsItsFeature)
+{
+    Document doc;
+    const Rectangle block = addBlock(doc, 100.0, 20.0, 10.0);
+    SketchFeature hole;
+    const sketch::Id center = hole.sketch.addPoint({44, 10});
+    hole.sketch.addCircle(center, 1.7);
+    const sketch::Id across =
+        hole.sketch.addConstraint(sketch::ConstraintKind::HorizontalDistance, {sketch::kOriginId, center}, 44.0);
+    hole.sketch.addConstraint(sketch::ConstraintKind::VerticalDistance, {sketch::kOriginId, center}, 10.0);
+    ExtrudeFeature cut;
+    cut.profiles = {doc.add(std::move(hole)), {{{44, 10}}}};
+    cut.operation = Operation::Cut;
+    const FeatureId sketch = cut.profiles.sketch;
+    const FeatureId holes = doc.add(std::move(cut));
+    ASSERT_FALSE(addParameter(doc, "length", "100 mm"));
+    ASSERT_FALSE(setFieldExpression(doc, {block.sketch, {}, block.width}, "length"));
+    ASSERT_FALSE(setFieldExpression(doc, {sketch, {}, across}, "length / 2 - 6 mm"));
+
+    Document byPoint = doc;
+    ASSERT_FALSE(setParameterExpression(byPoint, "length", "120 mm"));
+    const Model lost = recompute(byPoint);
+    EXPECT_EQ(lost.status.at(holes).message, "A profile this feature uses no longer exists");
+
+    keyProfiles(doc, recompute(doc));
+    ASSERT_FALSE(setParameterExpression(doc, "length", "120 mm"));
+    const Model model = recompute(doc);
+    ASSERT_EQ(model.status.at(holes).health, FeatureHealth::Ok) << model.status.at(holes).message;
+    EXPECT_NEAR(geometry::volume(model.bodies.front().shape), (120.0 * 20.0 - std::numbers::pi * 1.7 * 1.7) * 10.0,
+                1e-3);
 }
 
 TEST(Parameters, EvaluateTopToBottom)
@@ -239,7 +273,7 @@ TEST(Parameters, ReconcileDropsExpressionsOfValuesWrittenAnotherWay)
 
     Document added = before;
     ExtrudeFeature cut;
-    cut.profiles = {block.sketch, {{1.0, 1.0}}};
+    cut.profiles = {block.sketch, {{{1.0, 1.0}}}};
     cut.distance = 12.0;
     const FeatureId typed = added.add(cut);
     added.find(typed)->expressions["distance"] = "w / 2";
@@ -571,6 +605,75 @@ TEST(Parameters, InvalidStampsAreRefusedWithTheFieldAndValue)
     EXPECT_EQ(steep->message, "Extrude1 taper can't be 120 deg");
 }
 
+TEST(Parameters, AnAngleBetweenLinesStaysBelowAHalfTurn)
+{
+    Document doc;
+    ASSERT_FALSE(addParameter(doc, "A", "40 deg"));
+    SketchFeature data;
+    sketch::Sketch& s = data.sketch;
+    const sketch::Id corner = s.addPoint({0, 0});
+    const sketch::Id flat = s.addLine(corner, s.addPoint({10, 0}));
+    const sketch::Id slant = s.addLine(corner, s.addPoint({10, 10}));
+    const sketch::Id angle = s.addConstraint(sketch::ConstraintKind::Angle, {flat, slant}, 45.0);
+    const FeatureId sketchId = doc.add(std::move(data));
+    ASSERT_FALSE(setFieldExpression(doc, {sketchId, {}, angle}, "A"));
+    for (const char* refused : {"0 deg", "-30 deg", "180 deg", "200 deg"}) {
+        const std::optional<ExpressionError> error = setParameterExpression(doc, "A", refused);
+        ASSERT_TRUE(error) << refused;
+        EXPECT_EQ(error->message, "Sketch1 angle 40 deg can't be " + std::string(refused));
+        EXPECT_EQ(error->hint, "Angles go from above 0 to below 180");
+    }
+    EXPECT_FALSE(setParameterExpression(doc, "A", "179 deg"));
+}
+
+std::string repeated(int times, std::string_view open, std::string_view inner, std::string_view close = {})
+{
+    std::string text;
+    for (int i = 0; i < times; ++i) {
+        text += open;
+    }
+    text += inner;
+    for (int i = 0; i < times; ++i) {
+        text += close;
+    }
+    return text;
+}
+
+TEST(Parameters, EndlessNestingIsRefused)
+{
+    constexpr int kEndless = 100000;
+    const ParameterValues values{{"w", {2.0, kLengthDim}}};
+    const ExpressionScope scope{&values, {}};
+    struct Way {
+        std::string_view open;
+        std::string_view inner;
+        std::string_view close;
+    };
+    for (const auto& [open, inner, close] :
+         {Way{"(", "w", ")"}, Way{"-", "w", ""}, Way{"w + ", "w", ""}, Way{"w / w * ", "w", ""}, Way{"w - (", "w", ")"},
+          Way{"-(w + ", "w", ")"}}) {
+        SCOPED_TRACE(open);
+        const bool twoSteps = open == "w / w * " || open == "-(w + ";
+        const int most = twoSteps ? kMaxExpressionDepth / 2 : kMaxExpressionDepth;
+        const ExpressionResult deepest = evaluateParameter(repeated(most, open, inner, close), scope);
+        ASSERT_TRUE(deepest.ok()) << deepest.error->message;
+        const ExpressionResult again = evaluateParameter(deepest.canonical, scope);
+        ASSERT_TRUE(again.ok()) << "Stored text reads back: " << again.error->message;
+        EXPECT_EQ(again.canonical, deepest.canonical);
+        EXPECT_EQ(again.value, deepest.value);
+        for (const int times : {most + 1, kEndless}) {
+            const std::string text = repeated(times, open, inner, close);
+            const ExpressionResult result = evaluateField(text, Quantity::Length, scope);
+            ASSERT_FALSE(result.ok()) << times;
+            EXPECT_EQ(result.error->message, "This value has too many steps") << times;
+            EXPECT_EQ(renameInExpression(text, "w", "v"), text) << times;
+        }
+    }
+    EXPECT_EQ(evaluateParameter(repeated(kEndless, "f(", "w", ")"), scope).error->message,
+              "This value has too many steps");
+    EXPECT_FALSE(evaluateField(repeated(kEndless, "(", "1", ")"), Quantity::Length, scope).ok());
+}
+
 TEST(ParameterFiles, RoundTripWritesOnlyWhatIsSet)
 {
     Rectangle block;
@@ -673,6 +776,11 @@ TEST(ParameterFiles, RejectsDamagedTables)
         d["parameters"] = nlohmann::json::array({parameter("h", "w / 2"), parameter("w", "40 mm")});
     });
     rejects("expression does not parse", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = "40 +"; });
+    rejects("endless parameter",
+            [&](nlohmann::json& d) { d["parameters"][0]["expression"] = repeated(100000, "(", "40 mm", ")"); });
+    rejects("endless field expression", [&](nlohmann::json& d) {
+        d["features"][1]["data"]["expressions"]["distance"] = repeated(100000, "-", "w");
+    });
     rejects("empty expression", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = ""; });
     rejects("expression not text", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = 40; });
     rejects("table not a list", [&](nlohmann::json& d) { d["parameters"] = parameter("w", "40 mm"); });

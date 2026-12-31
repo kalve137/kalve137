@@ -48,6 +48,7 @@ Tokens styleTokens(const QString& fontFamily, int lineHeight)
         {QStringLiteral("fontFamily"), QStringLiteral("\"%1\"").arg(fontFamily)},
         {QStringLiteral("scheme"), isDark() ? QStringLiteral("dark") : QStringLiteral("light")},
         {QStringLiteral("textTitle"), pt(kTextTitle)},
+        {QStringLiteral("textValue"), pt(kTextValue)},
         {QStringLiteral("controlPadY"), px(controlPadding)},
         {QStringLiteral("rowPadY"), px(rowPadding)},
         {QStringLiteral("itemPadY"), px(itemPadding)},

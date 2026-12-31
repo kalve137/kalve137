@@ -40,6 +40,7 @@ struct Highlight {
     std::set<PickedItem> selected;
     std::set<PickedItem> hoveredOutline;
     std::set<PickedItem> selectedOutline;
+    std::set<PickedItem> selectedDrawn;
     std::set<std::pair<int, int>> tinted;
 
     bool operator==(const Highlight&) const = default;
@@ -100,6 +101,7 @@ private:
         std::uint64_t paletteRevision = 0;
         bool closed = false;
         float opacity = 1.0F;
+        bool underProfiles = false;
         std::map<Key, Slot> members;
         std::vector<BodyRange> ranges;
         std::vector<Vertex> vertices;
@@ -115,6 +117,8 @@ private:
         std::size_t pointEntryCount = 0;
         bool meshDirty = false;
         bool paletteDirty = false;
+
+        bool drawsLike(const snapshot::Body& body) const;
     };
     struct Shown {
         std::shared_ptr<const snapshot::Body> body;

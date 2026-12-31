@@ -26,6 +26,7 @@ struct Body {
     Appearance appearance;
     float opacity = 1.0F;
     bool ghost = false;
+    bool underProfiles = false;
 };
 
 struct Scene {

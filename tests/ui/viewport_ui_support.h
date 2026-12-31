@@ -5,11 +5,13 @@
 
 #include "ui_test.h"
 
+#include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
 #include "camera/camera.h"
 #include "render/cpu_backend.h"
 #include "render/graphics_api.h"
 #include "render/rhi/viewport.h"
+#include "render/view_cube.h"
 #include "snapshot/mesh.h"
 
 #include <QColor>
@@ -19,6 +21,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 
 namespace kalve137::uitest {
@@ -56,9 +59,32 @@ private:
     render::GridSettings m_original;
 };
 
+class ViewCubeHidden {
+public:
+    explicit ViewCubeHidden(render::Viewport& canvas) : m_canvas(canvas), m_original(canvas.viewCube())
+    {
+        m_canvas.setViewCube(std::nullopt);
+    }
+    ViewCubeHidden(const ViewCubeHidden&) = delete;
+    ViewCubeHidden& operator=(const ViewCubeHidden&) = delete;
+    ~ViewCubeHidden() { m_canvas.setViewCube(m_original); }
+
+private:
+    render::Viewport& m_canvas;
+    std::optional<render::ViewCubeStyle> m_original;
+};
+
+class SchemeReset {
+public:
+    SchemeReset() = default;
+    ~SchemeReset() { app::theme::setScheme(app::theme::Scheme::Dark); }
+    SchemeReset(const SchemeReset&) = delete;
+    SchemeReset& operator=(const SchemeReset&) = delete;
+};
+
+QPointF onCube(UiDriver& ui, const camera::Vec3& normal);
 void waitForCamera(app::CameraCommands& commands);
 void expectSameMatrix(const camera::Mat4& ours, const camera::Mat4& theirs, const std::string& what);
-void expectFollowed(UiDriver& ui, const std::string& step);
 void expectDirection(const camera::Camera& camera, const camera::Vec3& direction, const std::string& step);
 void sendMouse(render::Viewport& canvas, QEvent::Type type, QPointF pos, Qt::MouseButton button,
                Qt::MouseButtons buttons);

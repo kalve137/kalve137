@@ -14,15 +14,10 @@
 
 namespace kalve137::viewer {
 
-struct GridExtent {
-    gp_Pnt center;
-    double radius = 0.0;
-};
-
 double roundToIncrement(double value, double increment);
 
 render::GridPlane gridPlaneOf(const gp_Ax3& plane);
-render::GridExtent gridExtentOf(const GridExtent& extent);
+gp_Ax3 axesOf(const render::GridPlane& plane);
 
 struct GridStyle {
     Quantity_Color background;

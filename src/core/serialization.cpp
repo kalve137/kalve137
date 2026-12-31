@@ -5,11 +5,13 @@
 
 #include "core/parameter_table.h"
 #include "core/projection.h"
+#include "core/stored_picks.h"
 #include "geometry/exchange.h"
 #include "log/log.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <optional>
@@ -22,6 +24,7 @@ namespace kalve137::core {
 
 namespace {
 
+using core::toJson;
 using nlohmann::json;
 
 std::string utf8(const std::filesystem::path& path)
@@ -30,19 +33,9 @@ std::string utf8(const std::filesystem::path& path)
     return {text.begin(), text.end()};
 }
 
-json toJson(const gp_Pnt& p)
-{
-    return json::array({p.X(), p.Y(), p.Z()});
-}
-
 json toJson(const gp_Dir& d)
 {
     return json::array({d.X(), d.Y(), d.Z()});
-}
-
-gp_Pnt pointFrom(const json& j)
-{
-    return gp_Pnt(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>());
 }
 
 gp_Dir dirFrom(const json& j)
@@ -60,6 +53,20 @@ json planeToJson(const gp_Ax3& plane)
 gp_Ax3 planeFrom(const json& j)
 {
     return gp_Ax3(pointFrom(j.at("origin")), dirFrom(j.at("normal")), dirFrom(j.at("x_dir")));
+}
+
+sketch::Id highestId(const sketch::Sketch& s)
+{
+    sketch::Id highest = 0;
+    const auto include = [&highest](const auto& items) {
+        if (!items.empty()) {
+            highest = std::max(highest, items.rbegin()->first);
+        }
+    };
+    include(s.points());
+    include(s.curves());
+    include(s.constraints());
+    return highest;
 }
 
 json sketchToJson(const sketch::Sketch& s)
@@ -87,8 +94,10 @@ json sketchToJson(const sketch::Sketch& s)
         if (c.labelOffset) {
             constraint["label"] = {c.labelOffset->x, c.labelOffset->y};
         }
-        if (c.kind == sketch::ConstraintKind::Offset) {
+        if (!c.sides.empty()) {
             constraint["sides"] = c.sides;
+        }
+        if (c.kind == sketch::ConstraintKind::Offset) {
             json joints = json::array();
             for (const sketch::OffsetJoint& joint : c.joints) {
                 joints.push_back({{"point", joint.point}, {"tangent", joint.tangent}});
@@ -100,7 +109,11 @@ json sketchToJson(const sketch::Sketch& s)
         }
         constraints.push_back(std::move(constraint));
     }
-    return {{"points", points}, {"curves", curves}, {"constraints", constraints}};
+    json result = {{"points", points}, {"curves", curves}, {"constraints", constraints}};
+    if (s.nextId() > highestId(s) + 1) {
+        result["next_id"] = s.nextId();
+    }
+    return result;
 }
 
 sketch::Sketch sketchFrom(const json& j)
@@ -144,29 +157,11 @@ sketch::Sketch sketchFrom(const json& j)
         constraint.expression = c.value("expression", std::string());
         s.insertConstraint(c.at("id").get<int>(), std::move(constraint));
     }
+    s.raiseNextId(j.value("next_id", 0));
     if (const std::optional<std::string> problem = sketch::validate(s)) {
         throw std::runtime_error("A sketch in the design is damaged: " + *problem);
     }
     return s;
-}
-
-json profilesToJson(const ProfileRef& ref)
-{
-    json seeds = json::array();
-    for (const sketch::Vec2& seed : ref.seeds) {
-        seeds.push_back(json::array({seed.x, seed.y}));
-    }
-    return {{"sketch", ref.sketch}, {"seeds", seeds}};
-}
-
-ProfileRef profilesFrom(const json& j)
-{
-    ProfileRef ref;
-    ref.sketch = j.at("sketch").get<int>();
-    for (const json& seed : j.at("seeds")) {
-        ref.seeds.push_back({seed.at(0).get<double>(), seed.at(1).get<double>()});
-    }
-    return ref;
 }
 
 template <typename Parse>
@@ -185,33 +180,11 @@ Operation operationFrom(const json& j)
     return enumFrom(j, operationFromString, "operation");
 }
 
-json refsToJson(const std::vector<TopoRef>& refs)
-{
-    json result = json::array();
-    for (const TopoRef& ref : refs) {
-        result.push_back({{"point", toJson(ref.point)}, {"names", ref.names}});
-    }
-    return result;
-}
-
-std::vector<TopoRef> refsFrom(const json& j)
-{
-    std::vector<TopoRef> result;
-    for (const json& ref : j) {
-        if (ref.is_array()) {
-            result.push_back({pointFrom(ref), {}});
-            continue;
-        }
-        result.push_back({pointFrom(ref.at("point")), ref.value("names", std::vector<std::string>())});
-    }
-    return result;
-}
-
 json projectionsToJson(const std::vector<Projection>& projections)
 {
     json result = json::array();
     for (const Projection& link : projections) {
-        json entry = {{"kind", toString(link.kind)}, {"ref", refsToJson({link.ref}).front()}};
+        json entry = {{"kind", toString(link.kind)}, {"ref", refToJson(link.ref)}};
         if (link.curve != 0) {
             entry["curve"] = link.curve;
         }
@@ -221,14 +194,6 @@ json projectionsToJson(const std::vector<Projection>& projections)
         result.push_back(std::move(entry));
     }
     return result;
-}
-
-TopoRef projectionRefFrom(const json& j)
-{
-    if (!j.is_object()) {
-        throw std::runtime_error("The design file is damaged: a projection ref is not an object");
-    }
-    return {pointFrom(j.at("point")), j.at("names").get<std::vector<std::string>>()};
 }
 
 std::vector<Projection> projectionsFrom(const json& j)
@@ -264,16 +229,6 @@ json lineToJson(const gp_Ax1& line)
 gp_Ax1 lineFrom(const json& j)
 {
     return gp_Ax1(pointFrom(j.at("origin")), dirFrom(j.at("direction")));
-}
-
-json vecToJson(const gp_Vec& v)
-{
-    return json::array({v.X(), v.Y(), v.Z()});
-}
-
-gp_Vec vecFrom(const json& j)
-{
-    return gp_Vec(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>());
 }
 
 json planeFeatureToJson(const PlaneFeature& f)
@@ -321,21 +276,24 @@ PlaneFeature planeFeatureFrom(const json& j)
 
 json holeToJson(const HoleFeature& f)
 {
-    return {{"kind", toString(f.kind)},    {"face_points", refsToJson(f.facePoints)},
-            {"sketch", f.sketch},          {"sketch_points", f.sketchPoints},
-            {"diameter", f.diameter},      {"depth", f.depth},
-            {"through_all", f.throughAll}, {"head_diameter", f.headDiameter},
-            {"head_depth", f.headDepth},   {"countersink_angle", f.countersinkAngle},
-            {"tip_angle", f.tipAngle},     {"flip", f.flip}};
+    json result = {{"kind", toString(f.kind)},    {"face_points", refsToJson(f.facePoints.items())},
+                   {"sketch", f.sketch},          {"sketch_points", f.sketchPoints.items()},
+                   {"diameter", f.diameter},      {"depth", f.depth},
+                   {"through_all", f.throughAll}, {"head_diameter", f.headDiameter},
+                   {"head_depth", f.headDepth},   {"countersink_angle", f.countersinkAngle},
+                   {"tip_angle", f.tipAngle},     {"flip", f.flip}};
+    putNumbers(result, "face_points", f.facePoints);
+    putNumbers(result, "sketch_points", f.sketchPoints);
+    return result;
 }
 
 HoleFeature holeFrom(const json& j)
 {
     HoleFeature f;
     f.kind = enumFrom(j.at("kind"), holeKindFromString, "hole kind");
-    f.facePoints = refsFrom(j.at("face_points"));
+    f.facePoints = pickListFrom(j, "face_points", refsFrom(j.at("face_points")));
     f.sketch = j.value("sketch", 0);
-    f.sketchPoints = j.value("sketch_points", std::vector<sketch::Id>());
+    f.sketchPoints = pickListFrom(j, "sketch_points", j.value("sketch_points", std::vector<sketch::Id>()));
     f.diameter = j.at("diameter").get<double>();
     f.depth = j.at("depth").get<double>();
     f.throughAll = j.value("through_all", false);
@@ -350,30 +308,42 @@ HoleFeature holeFrom(const json& j)
 json moveToJson(const MoveFeature& f)
 {
     json bodies = json::array();
-    for (const BodyKey& key : f.bodies) {
-        bodies.push_back(json::array({key.feature, key.part}));
+    std::vector<std::string> copyNames;
+    for (const MovedBody& moved : f.bodies) {
+        bodies.push_back(json::array({moved.key.feature, moved.key.part}));
+        copyNames.push_back(moved.copyName);
     }
-    return {{"bodies", std::move(bodies)},
-            {"translation", vecToJson(f.translation)},
-            {"rotate_axis", toString(f.rotateAxis)},
-            {"angle", f.angleDegrees},
-            {"pivot", toJson(f.pivot)},
-            {"copy", f.copy},
-            {"copy_names", f.copyNames}};
+    while (!copyNames.empty() && copyNames.back().empty()) {
+        copyNames.pop_back();
+    }
+    json result = {{"bodies", std::move(bodies)},
+                   {"translation", toJson(f.translation)},
+                   {"rotate_axis", toString(f.rotateAxis)},
+                   {"angle", f.angleDegrees},
+                   {"pivot", toJson(f.pivot)},
+                   {"copy", f.copy},
+                   {"copy_names", std::move(copyNames)}};
+    putNumbers(result, "bodies", f.bodies);
+    return result;
 }
 
 MoveFeature moveFrom(const json& j)
 {
     MoveFeature f;
+    std::vector<MovedBody> bodies;
     for (const json& key : j.at("bodies")) {
-        f.bodies.push_back({key.at(0).get<int>(), key.at(1).get<int>()});
+        bodies.emplace_back(key.at(0).get<int>(), key.at(1).get<int>());
     }
+    const auto copyNames = j.value("copy_names", std::vector<std::string>());
+    for (std::size_t i = 0; i < std::min(bodies.size(), copyNames.size()); ++i) {
+        bodies[i].copyName = copyNames[i];
+    }
+    f.bodies = pickListFrom(j, "bodies", std::move(bodies));
     f.translation = vecFrom(j.at("translation"));
     f.rotateAxis = enumFrom(j.at("rotate_axis"), axisKindFromString, "axis");
     f.angleDegrees = j.value("angle", 0.0);
     f.pivot = pointFrom(j.at("pivot"));
     f.copy = j.value("copy", false);
-    f.copyNames = j.value("copy_names", std::vector<std::string>());
     return f;
 }
 
@@ -655,6 +625,54 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
     throw std::runtime_error("Unknown feature type " + type);
 }
 
+json visibilityToJson(const Document& document)
+{
+    const Visibility& visibility = document.visibility();
+    json result = json::object();
+    if (visibility.origin) {
+        result["origin"] = true;
+    }
+    json features = json::array();
+    for (const auto& [id, visible] : visibility.features) {
+        if (document.find(id) != nullptr && visible != document.isVisibleByDefault(id)) {
+            features.push_back({{"id", id}, {"visible", visible}});
+        }
+    }
+    if (!features.empty()) {
+        result["features"] = std::move(features);
+    }
+    json bodies = json::array();
+    for (const BodyKey& key : visibility.hiddenBodies) {
+        if (document.find(key.feature) != nullptr) {
+            bodies.push_back(json::array({key.feature, key.part}));
+        }
+    }
+    if (!bodies.empty()) {
+        result["hidden_bodies"] = std::move(bodies);
+    }
+    return result;
+}
+
+Visibility visibilityFrom(const json& j, const Document& document)
+{
+    Visibility visibility;
+    visibility.origin = j.value("origin", false);
+    for (const json& item : j.value("features", json::array())) {
+        const FeatureId id = item.at("id").get<int>();
+        const bool visible = item.at("visible").get<bool>();
+        if (document.find(id) != nullptr) {
+            visibility.features[id] = visible;
+        }
+    }
+    for (const json& item : j.value("hidden_bodies", json::array())) {
+        const BodyKey key{item.at(0).get<int>(), item.at(1).get<int>()};
+        if (document.find(key.feature) != nullptr) {
+            visibility.hiddenBodies.insert(key);
+        }
+    }
+    return visibility;
+}
+
 json parseDesign(const std::string& text)
 {
     json root = json::parse(text);
@@ -670,6 +688,16 @@ json parseDesign(const std::string& text)
 }
 
 } // namespace
+
+bool savesTheSame(const FeatureData& a, const FeatureData& b)
+{
+    ShapeStore shapes;
+    const auto stored = [&shapes](FeatureData data) {
+        forEachPickList(data, [](auto& list) { list.forgetUnusedNumbers(); });
+        return dataToJson(data, shapes);
+    };
+    return a.index() == b.index() && stored(a) == stored(b);
+}
 
 std::string toJson(const Document& document, ShapeStore& shapes)
 {
@@ -694,6 +722,9 @@ std::string toJson(const Document& document, ShapeStore& shapes)
             parameters.push_back({{"name", parameter.name}, {"expression", parameter.expression}});
         }
         root["parameters"] = std::move(parameters);
+    }
+    if (json visibility = visibilityToJson(document); !visibility.empty()) {
+        root["visibility"] = std::move(visibility);
     }
     return root.dump(2) + "\n";
 }
@@ -727,6 +758,9 @@ Document fromJson(const std::string& text, ShapeStore& shapes)
                 parameters.push_back({p.at("name").get<std::string>(), p.at("expression").get<std::string>()});
             }
             document.setParameters(std::move(parameters));
+        }
+        if (const auto visibility = root.find("visibility"); visibility != root.end()) {
+            document.visibility() = visibilityFrom(*visibility, document);
         }
         if (const std::optional<ExpressionError> error = applyStoredParameters(document)) {
             throw std::runtime_error("The design file is damaged: " + error->message);

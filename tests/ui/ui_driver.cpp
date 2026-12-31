@@ -52,8 +52,10 @@
 #include <QStatusBar>
 #include <QTest>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QTreeWidget>
 #include <QWheelEvent>
+#include <QtGui/private/qeventpoint_p.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -62,6 +64,7 @@
 #include <deque>
 #include <format>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <numbers>
 #include <optional>
@@ -85,6 +88,16 @@ constexpr int kAccentTolerance = 24;
 constexpr int kReferenceOpenGlMajor = 3;
 constexpr int kReferenceOpenGlMinor = 2;
 constexpr std::string_view kDisplayProfileCategory = "qt.gui.icc";
+
+QPointingDevice* touchDevice(QInputDevice::DeviceType type)
+{
+    static std::map<QInputDevice::DeviceType, QPointingDevice*> devices;
+    QPointingDevice*& device = devices[type];
+    if (device == nullptr) {
+        device = QTest::createTouchDevice(type);
+    }
+    return device;
+}
 
 struct Problems {
     std::mutex mutex;
@@ -203,6 +216,8 @@ protected:
             widget->setAttribute(Qt::WA_DontShowOnScreen, !m_onScreen);
         } else if (auto* menu = qobject_cast<QMenu*>(widget); menu != nullptr && event->type() == QEvent::Show) {
             answerMenu(*menu);
+        } else if (widget->objectName() == QStringLiteral("importProgress")) {
+            return false;
         } else if (event->type() == QEvent::Show && widget->isModal() && !answers().empty()) {
             DialogAnswer answer = std::move(answers().front());
             answers().pop_front();
@@ -410,6 +425,7 @@ void answerDialog(DialogAnswer answer)
 
 void answerFile(const std::filesystem::path& path)
 {
+    allowProblem("QFileSystemWatcher: FindNextChangeNotification failed");
     answerDialog([path](QWidget& widget) {
         auto* dialog = qobject_cast<QFileDialog*>(&widget);
         if (dialog == nullptr) {
@@ -455,6 +471,16 @@ void chooseFromMenu(const QString& item)
     menuChoices().push_back(item);
 }
 
+QWidget* openMarkingMenu()
+{
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        if (widget->isVisible() && widget->inherits("kalve137::app::MarkingMenu")) {
+            return widget;
+        }
+    }
+    return nullptr;
+}
+
 std::size_t pendingAnswers()
 {
     const std::size_t count = answers().size() + menuChoices().size();
@@ -493,6 +519,16 @@ qint64 timeBudgetMs(qint64 baseMs)
         return baseMs;
     }
     return std::llround(static_cast<double>(baseMs) * scale);
+}
+
+bool fullChecks()
+{
+    return qEnvironmentVariable("KALVE137_FULL_CHECKS") == QLatin1String("1");
+}
+
+void slowBecause(const char* reason)
+{
+    std::printf("Slow because %s\n", reason);
 }
 
 UiDriver::UiDriver() : UiDriver(app::startupFromEnvironment()) {}
@@ -655,6 +691,27 @@ QImage UiDriver::canvasImage()
 {
     settle();
     return m_view != nullptr ? m_view->grabFramebuffer() : m_viewport->grabFramebuffer();
+}
+
+QRectF UiDriver::viewCubeRect() const
+{
+    return m_view != nullptr ? m_view->viewCubeRect() : m_viewport->viewCubeRect();
+}
+
+void UiDriver::moveCamera(const std::function<void(camera::Camera&)>& edit)
+{
+    if (m_viewport != nullptr) {
+        m_window->cameraCommands()->navigate([&edit](camera::Camera& camera, const camera::Viewport&) {
+            edit(camera);
+            return true;
+        });
+        return;
+    }
+    const std::optional<camera::Viewport> viewport = m_view->viewport();
+    ASSERT_TRUE(viewport);
+    camera::Camera camera = m_view->currentCamera();
+    edit(camera);
+    m_view->setSyncedCamera(camera, *viewport);
 }
 
 void UiDriver::sendMouse(QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons,
@@ -910,6 +967,108 @@ void UiDriver::wheel(QPointF pos, int notches)
 {
     QWheelEvent event(pos, canvas()->mapToGlobal(pos), QPoint(), QPoint(0, kWheelStep * notches), m_buttons, {},
                       Qt::NoScrollPhase, false);
+    QApplication::sendEvent(canvas(), &event);
+    settle();
+}
+
+TouchSequence::TouchSequence(QWidget& target, const QPointingDevice& device) : m_target(&target), m_device(&device) {}
+
+TouchSequence& TouchSequence::press(int id, QPointF pos)
+{
+    return add(id, QEventPoint::Pressed, pos);
+}
+
+TouchSequence& TouchSequence::move(int id, QPointF pos)
+{
+    return add(id, QEventPoint::Updated, pos);
+}
+
+TouchSequence& TouchSequence::release(int id, QPointF pos)
+{
+    return add(id, QEventPoint::Released, pos);
+}
+
+TouchSequence& TouchSequence::add(int id, QEventPoint::State state, QPointF pos)
+{
+    m_changes[id] = {state, pos};
+    return *this;
+}
+
+bool TouchSequence::commit()
+{
+    if (m_changes.empty()) {
+        return false;
+    }
+    const bool begins = m_active.empty();
+    std::map<int, std::pair<QEventPoint::State, QPointF>> points;
+    for (const auto& [id, pos] : m_active) {
+        points[id] = {QEventPoint::Stationary, pos};
+    }
+    for (const auto& [id, change] : std::exchange(m_changes, {})) {
+        points[id] = change;
+        if (change.first == QEventPoint::Released) {
+            m_active.erase(id);
+        } else {
+            m_active[id] = change.second;
+        }
+    }
+    ++m_timestamp;
+    QList<QEventPoint> list;
+    for (const auto& [id, change] : points) {
+        const auto& [state, pos] = change;
+        QEventPoint point =
+            QMutableEventPoint::withTimeStamp(m_timestamp, id, state, pos, pos, m_target->mapToGlobal(pos));
+        QMutableEventPoint::setDevice(point, m_device);
+        list.push_back(point);
+    }
+    const QEvent::Type type = begins ? QEvent::TouchBegin : m_active.empty() ? QEvent::TouchEnd : QEvent::TouchUpdate;
+    QTouchEvent event(type, m_device, Qt::NoModifier, list);
+    QApplication::sendEvent(m_target, &event);
+    return event.isAccepted();
+}
+
+void TouchSequence::cancel()
+{
+    m_active.clear();
+    m_changes.clear();
+    QTouchEvent event(QEvent::TouchCancel, m_device);
+    QApplication::sendEvent(m_target, &event);
+}
+
+TouchSequence UiDriver::touch(QInputDevice::DeviceType type)
+{
+    keepActive();
+    return {*canvas(), *touchDevice(type)};
+}
+
+TouchSequence UiDriver::touch(QWidget& target)
+{
+    keepActive();
+    return {target, *touchDevice(QInputDevice::DeviceType::TouchScreen)};
+}
+
+void UiDriver::tap(QPointF pos)
+{
+    TouchSequence sequence = touch();
+    sequence.press(0, pos).commit();
+    frame();
+    sequence.release(0, pos).commit();
+    settle();
+}
+
+void UiDriver::scroll(QPointF pos, QPoint angleDelta, QPoint pixelDelta, Qt::ScrollPhase phase, bool inverted,
+                      Qt::KeyboardModifiers modifiers)
+{
+    QWheelEvent event(pos, canvas()->mapToGlobal(pos), pixelDelta, angleDelta, Qt::NoButton, modifiers, phase, inverted,
+                      Qt::MouseEventNotSynthesized, touchDevice(QInputDevice::DeviceType::TouchPad));
+    QApplication::sendEvent(canvas(), &event);
+    settle();
+}
+
+void UiDriver::nativeGesture(Qt::NativeGestureType type, QPointF pos, double value, QPointF delta)
+{
+    QNativeGestureEvent event(type, touchDevice(QInputDevice::DeviceType::TouchPad), 2, pos, pos,
+                              canvas()->mapToGlobal(pos), value, delta);
     QApplication::sendEvent(canvas(), &event);
     settle();
 }

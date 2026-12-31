@@ -17,9 +17,7 @@
 #include <TCollection_ExtendedString.hxx>
 #include <gp_Vec.hxx>
 
-#include <algorithm>
 #include <cmath>
-#include <format>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -28,9 +26,6 @@ namespace kalve137::viewer {
 
 namespace {
 
-constexpr double kLabelRadius = 0.5;
-constexpr double kLabelGap = 0.4;
-constexpr double kLabelHeight = 12.0;
 constexpr double kAxisLineWidth = style::kStrokeThin;
 constexpr int kWashSegments = 96;
 constexpr float kWashTransparency = static_cast<float>(style::kTintHalf);
@@ -40,27 +35,6 @@ constexpr float kWashOffsetUnits = 4.0f;
 camera::Vec3 toVec(const gp_XYZ& xyz)
 {
     return {xyz.X(), xyz.Y(), xyz.Z()};
-}
-
-std::string formatValue(double value, double step)
-{
-    constexpr int kMaxDecimals = 6;
-    int decimals = std::max(0, static_cast<int>(std::ceil(-std::log10(step))));
-    while (decimals < kMaxDecimals) {
-        const double scaled = step * std::pow(10.0, decimals);
-        if (std::abs(scaled - std::round(scaled)) < 1e-6 * scaled) {
-            break;
-        }
-        ++decimals;
-    }
-    std::string text = std::format("{:.{}f}", value, decimals);
-    if (text.find('.') != std::string::npos) {
-        text.erase(text.find_last_not_of('0') + 1);
-        if (text.back() == '.') {
-            text.pop_back();
-        }
-    }
-    return text;
 }
 
 } // namespace
@@ -76,9 +50,10 @@ render::GridPlane gridPlaneOf(const gp_Ax3& plane)
             toVec(plane.Direction().XYZ())};
 }
 
-render::GridExtent gridExtentOf(const GridExtent& extent)
+gp_Ax3 axesOf(const render::GridPlane& plane)
 {
-    return {toVec(extent.center.XYZ()), extent.radius};
+    return {gp_Pnt(plane.origin.x, plane.origin.y, plane.origin.z),
+            gp_Dir(plane.normal.x, plane.normal.y, plane.normal.z), gp_Dir(plane.x.x, plane.x.y, plane.x.z)};
 }
 
 GridObject::GridObject(Part part) : m_part(part) {}
@@ -184,51 +159,24 @@ void GridObject::computeLines(const Handle(Prs3d_Presentation)& presentation) co
 
 void GridObject::computeLabels(const Handle(Prs3d_Presentation)& presentation) const
 {
-    const double step = m_layout.step;
-    const double majorStep = step * render::kGridMajorEvery;
-    const double reach = m_layout.radius * kLabelRadius;
-    const double gap = step * kLabelGap;
     Handle(Graphic3d_Group) group = presentation->NewGroup();
 
     Handle(Prs3d_TextAspect) below = new Prs3d_TextAspect();
     below->SetColor(m_style.label);
     below->SetFont(m_style.labelFont.c_str());
-    below->SetHeight(kLabelHeight);
+    below->SetHeight(render::kGridLabelPixels);
     below->SetHorizontalJustification(Graphic3d_HTA_CENTER);
     below->SetVerticalJustification(Graphic3d_VTA_TOP);
     Handle(Prs3d_TextAspect) beside = new Prs3d_TextAspect();
     beside->SetColor(m_style.label);
     beside->SetFont(m_style.labelFont.c_str());
-    beside->SetHeight(kLabelHeight);
+    beside->SetHeight(render::kGridLabelPixels);
     beside->SetHorizontalJustification(Graphic3d_HTA_RIGHT);
     beside->SetVerticalJustification(Graphic3d_VTA_CENTER);
 
-    const auto range = [&](double center) {
-        return std::pair{static_cast<long long>(std::ceil((center - reach) / majorStep)),
-                         static_cast<long long>(std::floor((center + reach) / majorStep))};
-    };
-    const render::GridPoint& center = m_layout.center;
-    if (std::abs(center.v) < reach) {
-        const auto [first, last] = range(center.u);
-        for (long long i = first; i <= last; ++i) {
-            if (i == 0) {
-                continue;
-            }
-            const double u = static_cast<double>(i) * majorStep;
-            const TCollection_ExtendedString text(formatValue(u, step).c_str());
-            Prs3d_Text::Draw(group, below, text, toWorld(u, -gap));
-        }
-    }
-    if (std::abs(center.u) < reach) {
-        const auto [first, last] = range(center.v);
-        for (long long i = first; i <= last; ++i) {
-            if (i == 0) {
-                continue;
-            }
-            const double v = static_cast<double>(i) * majorStep;
-            const TCollection_ExtendedString text(formatValue(v, step).c_str());
-            Prs3d_Text::Draw(group, beside, text, toWorld(-gap, v));
-        }
+    for (const render::GridLabel& label : render::gridLabels(m_layout)) {
+        Prs3d_Text::Draw(group, label.alongV ? beside : below, TCollection_ExtendedString(label.text.c_str()),
+                         toWorld(label.at.u, label.at.v));
     }
 }
 

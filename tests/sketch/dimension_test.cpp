@@ -3,8 +3,16 @@
 
 #include "sketch/dimension.h"
 #include "sketch/dimension_layout.h"
+#include "sketch/solver.h"
 
 #include <gtest/gtest.h>
+
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace kalve137::sketch {
 namespace {
@@ -113,6 +121,74 @@ TEST(DimensionPlacement, AngleLayoutSkipsParallelLongAndMeetsShortSegments)
     const Id b = shortSketch.addLine(corner, shortSketch.addPoint({0.0, 1e-7}));
     const Id angle = shortSketch.addConstraint(ConstraintKind::Angle, {a, b}, 90.0);
     EXPECT_EQ(layoutDimensions(shortSketch, 1e-9).count(angle), 1u);
+}
+
+double drawnDegrees(const Sketch& s, Id angle)
+{
+    const std::map<Id, DimensionLayout> layouts = layoutDimensions(s, 0.05);
+    const auto layout = layouts.find(angle);
+    const std::optional<Vec2> corner = dimensionAnchor(s, *s.constraint(angle));
+    if (layout == layouts.end() || !corner || layout->second.arrows.size() != 2) {
+        return 0.0;
+    }
+    const Vec2 first = layout->second.arrows[0].tip - *corner;
+    const Vec2 second = layout->second.arrows[1].tip - *corner;
+    return std::abs(std::atan2(cross(first, second), dot(first, second))) * 180.0 / std::numbers::pi;
+}
+
+Vec2 towards(double degrees, double size)
+{
+    const double radians = degrees * std::numbers::pi / 180.0;
+    return {std::cos(radians) * size, std::sin(radians) * size};
+}
+
+TEST(AngleOpening, EachOfTheFourOpeningsDrawsWhatItHolds)
+{
+    const std::vector<std::pair<std::vector<int>, double>> openings{
+        {{1, 1}, 60.0}, {{-1, 1}, 120.0}, {{-1, -1}, 60.0}, {{1, -1}, 120.0}};
+    for (const auto& [sides, degrees] : openings) {
+        Sketch s;
+        const Id flat = s.addLine(s.addPoint({-20.0, 0.0}, true), s.addPoint({20.0, 0.0}, true));
+        const Id slant = s.addLine(s.addPoint({0.0, 0.0}, true), s.addPoint(towards(60.0, 20.0)));
+        const Id angle = s.addConstraint(ConstraintKind::Angle, {flat, slant}, degrees);
+        s.constraint(angle)->sides = sides;
+        const Vec2 end = s.point(s.curve(slant)->points[1])->pos;
+        ASSERT_TRUE(solve(s).solved);
+        EXPECT_NEAR(distance(s.point(s.curve(slant)->points[1])->pos, end), 0.0, 1e-6) << sides[0] << ' ' << sides[1];
+        EXPECT_NEAR(drawnDegrees(s, angle), degrees, 1e-6) << sides[0] << ' ' << sides[1];
+    }
+}
+
+TEST(AngleOpening, CornerOfAChainTakesItsNewValue)
+{
+    Sketch s;
+    const Id corner = s.addPoint({20.0, 0.0}, true);
+    const Id first = s.addLine(s.addPoint({0.0, 0.0}, true), corner);
+    const Id second = s.addLine(corner, s.addPoint(Vec2{20.0, 0.0} + towards(120.0, 15.0)));
+    const Id angle = s.addConstraint(ConstraintKind::Angle, {first, second}, 45.0);
+    s.constraint(angle)->sides = {-1, 1};
+    ASSERT_TRUE(solve(s).solved);
+    const Vec2 along = s.point(s.curve(second)->points[1])->pos - s.point(corner)->pos;
+    EXPECT_NEAR(std::atan2(along.y, along.x) * 180.0 / std::numbers::pi, 135.0, 1e-6);
+    EXPECT_NEAR(drawnDegrees(s, angle), 45.0, 1e-6);
+}
+
+TEST(AngleOpening, WithoutSidesTheArcMovesToWhatTheValueDescribes)
+{
+    Sketch s;
+    const Id corner = s.addPoint({20.0, 0.0});
+    const Id first = s.addLine(s.addPoint({0.0, 0.0}), corner);
+    const Id second = s.addLine(corner, s.addPoint(Vec2{20.0, 0.0} + towards(120.0, 15.0)));
+    const Id angle = s.addConstraint(ConstraintKind::Angle, {first, second}, 120.0);
+    EXPECT_NEAR(drawnDegrees(s, angle), 120.0, 1e-6);
+
+    s.constraint(angle)->labelOffset = towards(150.0, 8.0);
+    EXPECT_NEAR(drawnDegrees(s, angle), 120.0, 1e-6);
+    const std::optional<Vec2> label = labelPosition(s, *s.constraint(angle));
+    ASSERT_TRUE(label);
+    const Vec2 out = *label - s.point(corner)->pos;
+    EXPECT_NEAR(length(out), 8.0, 1e-9);
+    EXPECT_NEAR(std::abs(dot(unit(out), towards(60.0, 1.0))), 1.0, 1e-9) << "Label sits in the opening of 120";
 }
 
 } // namespace

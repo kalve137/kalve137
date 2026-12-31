@@ -26,7 +26,7 @@ constexpr int kDialogWidth = theme::kWidthNarrow;
 ValueEdit* makeBox(core::Quantity quantity, double maximum, QWidget* parent)
 {
     auto* box = new ValueEdit(quantity, 1.0, parent);
-    box->setRange(kMinSpacing, maximum);
+    box->setRange({.minimum = kMinSpacing, .maximum = maximum});
     return box;
 }
 
@@ -99,6 +99,7 @@ GridSettingsDialog::GridSettingsDialog(const Preferences& preferences, QWidget* 
     auto* ok = new QPushButton(tr("OK"), buttons);
     ok->setObjectName("primaryButton");
     ok->setDefault(true);
+    ok->setFocusPolicy(Qt::TabFocus);
     buttons->addButton(ok, QDialogButtonBox::AcceptRole);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -107,6 +108,13 @@ GridSettingsDialog::GridSettingsDialog(const Preferences& preferences, QWidget* 
     layout->addWidget(m_settings);
     layout->addWidget(buttons);
     setMinimumWidth(kDialogWidth);
+}
+
+void GridSettingsDialog::accept()
+{
+    if (commitFocusedValue(*this)) {
+        QDialog::accept();
+    }
 }
 
 Preferences GridSettingsDialog::preferences() const

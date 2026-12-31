@@ -8,12 +8,19 @@
 
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace kalve137::core {
+
+struct Visibility {
+    bool origin = false;
+    std::map<FeatureId, bool> features;
+    std::set<BodyKey> hiddenBodies;
+};
 
 class Document {
 public:
@@ -42,6 +49,11 @@ public:
     const Parameter* parameter(std::string_view name) const;
     const Feature* featureNamed(std::string_view name) const;
 
+    const Visibility& visibility() const { return m_visibility; }
+    Visibility& visibility() { return m_visibility; }
+    bool isVisible(FeatureId id) const;
+    bool isVisibleByDefault(FeatureId id) const;
+
 private:
     std::string defaultName(const FeatureData& data);
 
@@ -50,6 +62,7 @@ private:
     std::size_t m_marker = 0;
     std::map<std::string, int> m_counters;
     FeatureId m_nextId = 1;
+    Visibility m_visibility;
 };
 
 } // namespace kalve137::core

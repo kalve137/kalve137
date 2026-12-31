@@ -20,6 +20,7 @@
 #include "app/shell/notices_dialog.h"
 #include "app/shell/shortcuts_dialog.h"
 #include "app/shell/toolbar_fit.h"
+#include "app/shell/view_cube_style.h"
 #include "app/sketch/sketch_palette.h"
 #include "app/theme/fonts.h"
 #include "app/theme/icons.h"
@@ -53,6 +54,7 @@
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
@@ -66,6 +68,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <functional>
@@ -121,22 +124,25 @@ snapshot::Color snapshotColor(const QColor& color)
 
 void MainWindow::createActions()
 {
+    const auto historyStep = [this](QString (DesignSession::*labelOf)() const, void (DesignSession::*step)(),
+                                    const QString& done) {
+        return [this, labelOf, step, done] {
+            stopPickingPlane();
+            m_measurePanel->stop();
+            m_featurePanel->cancel();
+            const QString label = (m_session->*labelOf)();
+            (m_session->*step)();
+            statusBar()->showMessage(done.arg(label), kMessageTimeoutMs);
+        };
+    };
     m_undo = new QAction(icons::tinted("undo"), tr("&Undo"), this);
     m_undo->setShortcut(QKeySequence::Undo);
-    connect(m_undo, &QAction::triggered, this, [this] {
-        stopPickingPlane();
-        m_measurePanel->stop();
-        m_featurePanel->cancel();
-        m_session->undo();
-    });
+    connect(m_undo, &QAction::triggered, this,
+            historyStep(&DesignSession::undoLabel, &DesignSession::undo, tr("Undid %1")));
     m_redo = new QAction(icons::tinted("redo"), tr("&Redo"), this);
     m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
-    connect(m_redo, &QAction::triggered, this, [this] {
-        stopPickingPlane();
-        m_measurePanel->stop();
-        m_featurePanel->cancel();
-        m_session->redo();
-    });
+    connect(m_redo, &QAction::triggered, this,
+            historyStep(&DesignSession::redoLabel, &DesignSession::redo, tr("Redid %1")));
 
     m_createSketch = new QAction(icons::tinted("create_sketch"), tr("Create Sketch"), this);
     m_createSketch->setToolTip(tr("Create Sketch: pick origin plane or flat face"));
@@ -243,7 +249,7 @@ void MainWindow::createActions()
     connect(m_viewControls, &ViewControls::lookAtRequested, this, &MainWindow::lookAtSketch);
     connect(m_viewControls, &ViewControls::gridSettingsRequested, this, &MainWindow::showGridSettings);
     connect(m_viewControls, &ViewControls::preferencesEdited, this, [this] {
-        m_preferences.save();
+        savePreferences();
         applyPreferences();
     });
 
@@ -338,13 +344,15 @@ void MainWindow::createMenus()
     fileMenu->addSeparator();
     fileMenu->addAction(tr("&New Design"), QKeySequence::New, this, &MainWindow::newDesign);
     fileMenu->addAction(tr("&Open Design..."), QKeySequence::Open, this, &MainWindow::openDesign);
-    fileMenu->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
-    fileMenu->addAction(tr("Save &As..."), QKeySequence::SaveAs, this, &MainWindow::saveAs);
-    fileMenu->addAction(tr("&Version History..."), this, &MainWindow::showVersionHistory);
+    m_designActions = {
+        fileMenu->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save),
+        fileMenu->addAction(tr("Save &As..."), QKeySequence::SaveAs, this, &MainWindow::saveAs),
+        fileMenu->addAction(tr("&Version History..."), this, &MainWindow::showVersionHistory),
+    };
     fileMenu->addSeparator();
-    fileMenu->addAction(tr("&Import STEP..."), this, &MainWindow::importStep);
-    fileMenu->addAction(tr("Export S&TEP..."), this, &MainWindow::exportStep);
-    fileMenu->addAction(tr("Export ST&L..."), this, &MainWindow::exportStl);
+    m_designActions.push_back(fileMenu->addAction(tr("&Import STEP..."), this, &MainWindow::importStep));
+    m_designActions.push_back(fileMenu->addAction(tr("Export S&TEP..."), this, &MainWindow::exportStep));
+    m_designActions.push_back(fileMenu->addAction(tr("Export ST&L..."), this, &MainWindow::exportStl));
     fileMenu->addSeparator();
     fileMenu->addAction(tr("E&xit"), this, &QWidget::close);
 
@@ -358,7 +366,7 @@ void MainWindow::createMenus()
     editMenu->addAction(m_breakLink);
     editMenu->addAction(m_pickAgain);
     editMenu->addSeparator();
-    editMenu->addAction(tr("P&arameters..."), this, &MainWindow::showParameters);
+    m_designActions.push_back(editMenu->addAction(tr("P&arameters..."), this, &MainWindow::showParameters));
     editMenu->addAction(tr("&Preferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this,
                         &MainWindow::showPreferences);
 
@@ -387,7 +395,8 @@ void MainWindow::createMenus()
 
     QMenu* inspectMenu = menuBar()->addMenu(tr("&Inspect"));
     inspectMenu->addAction(m_measure);
-    inspectMenu->addAction(tr("&Properties..."), this, [this] { showProperties(this, m_session->model()); });
+    m_designActions.push_back(
+        inspectMenu->addAction(tr("&Properties..."), this, [this] { showProperties(this, m_session->model()); }));
 
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
     m_viewControls->addToMenu(viewMenu);
@@ -497,20 +506,21 @@ void MainWindow::createToolBars()
     m_sketchBar->addSeparator();
     m_sketchBar->addAction(m_construction);
     m_sketchBar->addSeparator();
-    m_sketchBar->addAction(m_finishSketch);
-    if (auto* button = qobject_cast<QToolButton*>(m_sketchBar->widgetForAction(m_finishSketch))) {
-        button->setObjectName("finishSketch");
-    }
-    for (QToolBar* bar : {create, m_sketchBar}) {
-        std::vector<QToolButton*> labeled;
-        for (QToolButton* button : bar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
-            if (button->toolButtonStyle() == Qt::ToolButtonTextUnderIcon && button->objectName() != "finishSketch") {
-                labeled.push_back(button);
-            }
-        }
-        new ToolBarFit(bar, std::move(labeled));
-    }
+
+    QToolBar* finish = addToolBar(tr("Finish Sketch"));
+    finish->setObjectName("finishBar");
+    finish->setMovable(false);
+    finish->setIconSize(m_sketchBar->iconSize());
+    finish->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    finish->addAction(m_finishSketch);
+    finish->widgetForAction(m_finishSketch)->setObjectName("finishSketch");
+    finish->toggleViewAction()->setVisible(false);
+    connect(m_sketchBar, &QToolBar::visibilityChanged, finish, &QToolBar::setVisible);
+
+    new ToolBarFit(this, {create});
+    new ToolBarFit(this, {m_sketchBar, finish});
     m_sketchBar->hide();
+    finish->hide();
 }
 
 void MainWindow::createDocks()
@@ -614,38 +624,48 @@ void MainWindow::createOverlays()
     overlay->pin(m_paletteFrame, Qt::AlignTop | Qt::AlignRight, kFeaturePanelMargin);
     connect(m_sketchPalette, &SketchPalette::edited, this, [this] {
         m_sketchPalette->apply(m_preferences);
-        m_preferences.save();
+        savePreferences();
         applyPreferences();
     });
     connect(m_sketchPalette, &SketchPalette::lookAtRequested, this, &MainWindow::lookAtSketch);
     connect(m_sketchPalette, &SketchPalette::gridSettingsRequested, this, &MainWindow::showGridSettings);
 
-    overlay->pin(m_viewControls->createNavBar(nullptr), Qt::AlignBottom | Qt::AlignHCenter, kNavBarMargin);
-    new ViewCubeArrows(m_view);
+    QFrame* navBar = m_viewControls->createNavBar(nullptr);
+    overlay->pin(navBar, Qt::AlignBottom | Qt::AlignHCenter, kNavBarMargin);
+    if (m_viewport != nullptr) {
+        connect(overlay, &ViewOverlay::placed, m_viewport,
+                [this, navBar] { m_viewport->setNavBarArea(navBar->geometry()); });
+    }
+    new ViewCubeArrows(*m_viewProjection, *m_cameraCommands);
 }
 
 void MainWindow::updateActions()
 {
     const bool sketching = m_sketchEditor->isActive();
     const bool inFeature = m_featurePanel->isActive();
-    m_undo->setEnabled(m_session->canUndo());
-    m_redo->setEnabled(m_session->canRedo());
+    const bool ready = !isOpening();
+    m_undo->setEnabled(ready && m_session->canUndo());
+    m_redo->setEnabled(ready && m_session->canRedo());
     m_undo->setText(m_session->canUndo() ? tr("Undo %1").arg(m_session->undoLabel()) : tr("Undo"));
     m_redo->setText(m_session->canRedo() ? tr("Redo %1").arg(m_session->redoLabel()) : tr("Redo"));
-    m_createSketch->setEnabled(!sketching && !inFeature);
-    m_extrude->setEnabled(!inFeature);
-    m_revolve->setEnabled(!inFeature);
-    m_fillet->setEnabled(!sketching && !inFeature);
-    m_chamfer->setEnabled(!sketching && !inFeature);
+    m_createSketch->setEnabled(ready && !sketching && !inFeature);
+    m_extrude->setEnabled(ready && !inFeature);
+    m_revolve->setEnabled(ready && !inFeature);
+    m_fillet->setEnabled(ready && !sketching && !inFeature);
+    m_chamfer->setEnabled(ready && !sketching && !inFeature);
     for (QAction* action : {m_shell, m_pressPull, m_hole, m_appearance, m_pattern, m_offsetPlane, m_planeAtAngle,
                             m_midplane, m_axis, m_point}) {
-        action->setEnabled(!sketching && !inFeature);
+        action->setEnabled(ready && !sketching && !inFeature);
     }
-    m_move->setEnabled(!inFeature);
+    m_move->setEnabled(ready && !inFeature);
     m_move->setShortcut(sketching ? QKeySequence() : QKeySequence(Qt::Key_M));
     m_move->setToolTip(sketching ? tr("Move: moves selected sketch geometry by typed offsets")
                                  : tr("Move (M): moves, turns or copies bodies"));
-    m_measure->setEnabled(!sketching && !inFeature);
+    m_measure->setEnabled(ready && !sketching && !inFeature);
+    m_showOrigin->setEnabled(ready);
+    for (QAction* action : m_designActions) {
+        action->setEnabled(ready);
+    }
     m_sketchTools->setEnabled(sketching);
     m_construction->setEnabled(sketching);
     m_delete->setEnabled(sketching);
@@ -754,19 +774,33 @@ void MainWindow::refreshVisibility(const std::vector<core::BodyKey>& keys, bool 
 
 bool MainWindow::event(QEvent* event)
 {
-    if (event->type() == QEvent::DevicePixelRatioChange && m_view->isReady()) {
+    if (event->type() == QEvent::DevicePixelRatioChange && m_view != nullptr && m_view->isReady()) {
         refreshScene();
     }
     if (event->type() == QEvent::DevicePixelRatioChange && m_viewport != nullptr) {
         applyViewportTheme();
         m_cameraCommands->syncViewport();
     }
-    return QMainWindow::event(event);
+    const bool handled = QMainWindow::event(event);
+    if (event->type() == QEvent::LayoutRequest) {
+        fitMinimumToScreen();
+    } else if (event->type() == QEvent::Show && windowHandle() != nullptr) {
+        connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::fitMinimumToScreen, Qt::UniqueConnection);
+        fitMinimumToScreen();
+    }
+    return handled;
+}
+
+void MainWindow::fitMinimumToScreen()
+{
+    setMinimumSize(theme::onScreen(*this, layout()->totalMinimumSize()));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (maybeSave()) {
+        m_waitingRecoveries.clear();
+        cancelOpening();
         m_autosave->discard();
         if (!isMinimized()) {
             QSettings().setValue(kWindowGeometryKey, saveGeometry());
@@ -785,7 +819,7 @@ void MainWindow::showPreferences()
         return;
     }
     m_preferences = dialog.preferences();
-    m_preferences.save();
+    savePreferences();
     applyPreferences();
 }
 
@@ -806,7 +840,7 @@ void MainWindow::showGridSettings()
         return;
     }
     m_preferences = dialog.preferences();
-    m_preferences.save();
+    savePreferences();
     applyPreferences();
 }
 
@@ -819,6 +853,10 @@ void MainWindow::lookAtSketch()
 
 void MainWindow::applyViewportTheme()
 {
+    if (m_viewport != nullptr) {
+        applyViewportStyle();
+        return;
+    }
     const theme::Palette& colors = theme::palette();
     const auto occt = [](const QColor& color) { return OcctQtTools::qtColorToOcct(color); };
     m_view->setBackgroundColor(colors.viewport.canvas);
@@ -846,7 +884,6 @@ void MainWindow::applyViewportTheme()
         .axisZ = colors.viewport.axisZ,
         .labelFont = fonts::families().occtMedium,
     });
-    applyViewportStyle();
 }
 
 void MainWindow::applyViewportStyle()
@@ -876,39 +913,48 @@ void MainWindow::applyViewportStyle()
         .visualStyle = visual(m_preferences.visualStyle),
         .pixelRatio = devicePixelRatioF(),
     });
-    syncViewportGrid();
+    m_viewport->setViewCube(viewCubeStyle());
+    render::GridSettings grid = m_grid;
+    grid.colors = {
+        .background = snapshotColor(colors.viewport.canvas),
+        .minor = snapshotColor(colors.viewport.gridMinor),
+        .major = snapshotColor(colors.viewport.gridMajor),
+        .axisX = snapshotColor(colors.viewport.axisX),
+        .axisY = snapshotColor(colors.viewport.axisY),
+        .axisZ = snapshotColor(colors.viewport.axisZ),
+        .label = snapshotColor(colors.viewport.gridLabel),
+    };
+    showGrid(grid);
     if (m_scene != nullptr) {
         m_viewport->setDatums(m_scene->datums());
         m_viewport->setSketchLook(sketchLook(*m_scene));
     }
 }
 
-void MainWindow::syncViewportGrid()
+void MainWindow::showGrid(const render::GridSettings& grid)
 {
-    if (m_viewport == nullptr) {
+    const render::GridSettings before = std::exchange(m_grid, grid);
+    if (m_viewport != nullptr) {
+        m_viewport->setGrid(m_grid);
         return;
     }
-    const theme::Palette& colors = theme::palette();
-    std::optional<render::GridExtent> extent;
-    if (m_view->gridExtent()) {
-        extent = viewer::gridExtentOf(*m_view->gridExtent());
+    m_view->setGridVisible(m_grid.visible);
+    m_view->setGridSpacing(m_grid.adaptive, m_grid.spacing);
+    if (m_grid.extent != before.extent) {
+        m_view->setGridExtent(m_grid.extent);
     }
-    m_viewport->setGrid({
-        .visible = m_view->isGridVisible(),
-        .adaptive = m_view->isGridAdaptive(),
-        .spacing = m_view->gridSpacing(),
-        .plane = viewer::gridPlaneOf(m_view->gridPlane()),
-        .extent = extent,
-        .colors =
-            {
-                .background = snapshotColor(colors.viewport.canvas),
-                .minor = snapshotColor(colors.viewport.gridMinor),
-                .major = snapshotColor(colors.viewport.gridMajor),
-                .axisX = snapshotColor(colors.viewport.axisX),
-                .axisY = snapshotColor(colors.viewport.axisY),
-                .axisZ = snapshotColor(colors.viewport.axisZ),
-            },
-    });
+    if (m_grid.labels != before.labels) {
+        m_view->setGridLabels(m_grid.labels);
+    }
+    if (m_grid.plane != before.plane) {
+        m_view->setGridPlane(viewer::axesOf(m_grid.plane));
+    }
+}
+
+void MainWindow::savePreferences()
+{
+    m_preferences.save(m_savedPreferences);
+    m_savedPreferences = m_preferences;
 }
 
 void MainWindow::applyPreferences()
@@ -917,11 +963,14 @@ void MainWindow::applyPreferences()
     diagnostics::applyLevels(m_preferences.logLevels);
     m_cameraCommands->setNavigation(m_preferences.navigation);
     m_cameraCommands->setPerspective(m_preferences.perspective);
-    m_view->setGridVisible(m_preferences.showGrid);
-    m_view->setGridSpacing(m_preferences.gridAdaptive, m_preferences.gridSpacing);
+    render::GridSettings grid = m_grid;
+    grid.visible = m_preferences.showGrid;
+    grid.adaptive = m_preferences.gridAdaptive;
+    grid.spacing = m_preferences.gridSpacing;
     if (m_sketchEditor->isActive()) {
-        m_view->setGridLabels(m_preferences.sketchGridLabels);
+        grid.labels = m_preferences.sketchGridLabels;
     }
+    showGrid(grid);
     m_scene->setVisualStyle(m_preferences.visualStyle);
     applyViewportStyle();
     m_sketchEditor->setDisplay({m_preferences.sketchProfiles, m_preferences.sketchPoints,

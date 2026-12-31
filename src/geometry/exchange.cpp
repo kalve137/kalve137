@@ -3,9 +3,13 @@
 
 #include "geometry/exchange.h"
 
+#include "geometry/modeling.h"
+#include "geometry/shape_lock.h"
+
 #include "log/log.h"
 
 #include <APIHeaderSection_MakeHeader.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -14,6 +18,8 @@
 #include <IFSelect_ReturnStatus.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressScope.hxx>
+#include <NCollection_DataMap.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <NCollection_Sequence.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
@@ -26,20 +32,28 @@
 #include <TDF_Label.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_TShape.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 
+#include <algorithm>
 #include <cstddef>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace kalve137::geometry {
 
@@ -73,6 +87,8 @@ struct Xcaf {
 
 Xcaf newXcaf()
 {
+    static std::once_flag automaticNamesOff;
+    std::call_once(automaticNamesOff, [] { XCAFDoc_ShapeTool::SetAutoNaming(false); });
     Xcaf xcaf;
     xcaf.document = new TDocStd_Document("MDTV-XCAF");
     XCAFApp_Application::GetApplication()->InitDocument(xcaf.document);
@@ -109,29 +125,62 @@ std::optional<Color> colorOf(const Xcaf& xcaf, const TDF_Label& label)
     return result;
 }
 
-FaceColors faceColorsOf(const Xcaf& xcaf, const TDF_Label& label, const TopoDS_Shape& solid,
-                        const std::optional<Color>& solidColor)
+std::optional<Color> ownColorOf(const Xcaf& xcaf, const TDF_Label& label, const TopoDS_Shape& piece)
+{
+    TDF_Label pieceLabel;
+    return xcaf.shapes->FindSubShape(label, piece, pieceLabel) ? colorOf(xcaf, pieceLabel) : std::nullopt;
+}
+
+FaceColors faceColorsOf(const Xcaf& xcaf, const TDF_Label& label, const TopoDS_Shape& piece,
+                        const std::optional<Color>& bodyColor)
 {
     FaceColors colors;
-    for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
-        TDF_Label faceLabel;
-        if (!xcaf.shapes->FindSubShape(label, it.Current(), faceLabel)) {
-            continue;
-        }
-        const std::optional<Color> color = colorOf(xcaf, faceLabel);
-        if (color && color != solidColor) {
+    const std::optional<Color> pieceColor = ownColorOf(xcaf, label, piece);
+    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
+        const std::optional<Color> faceColor = ownColorOf(xcaf, label, it.Current());
+        const std::optional<Color>& color = faceColor ? faceColor : pieceColor;
+        if (color && color != bodyColor) {
             colors.set(TopoDS::Face(it.Current()), *color);
         }
     }
     return colors;
 }
 
-void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, const std::string& name,
-                  const std::optional<Color>& color, const std::vector<std::string>& path, std::vector<StepPart>& parts)
+using SurfaceBodies = NCollection_DataMap<TopoDS_Shape, TopoDS_Shape, TopTools_ShapeMapHasher>;
+
+void collectSurfaces(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, StepPart part,
+                     SurfaceBodies& bodies, StepContent& content)
 {
+    const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
+    const std::vector<TopoDS_Shape> surfaces = looseSurfaces(shape);
+    if (surfaces.empty()) {
+        return;
+    }
+    if (!bodies.IsBound(shape)) {
+        bodies.Bind(shape, surfaces.size() == 1 ? surfaces.front() : compound(surfaces));
+    }
+    part.shape = bodies.Find(shape).Moved(location);
+    const auto colorOfPiece = [&](const TopoDS_Shape& surface) { return ownColorOf(xcaf, label, surface); };
+    if (std::ranges::all_of(surfaces, [&](const auto& surface) { return colorOfPiece(surface).has_value(); })) {
+        part.color = colorOfPiece(surfaces.front());
+    }
+    for (const TopoDS_Shape& surface : surfaces) {
+        part.faceColors.merge(faceColorsOf(xcaf, label, surface, part.color));
+    }
+    content.parts.push_back(std::move(part));
+    ++content.surfaceParts;
+}
+
+void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, const std::string& ownName,
+                  const std::optional<Color>& color, const std::vector<std::string>& path, SurfaceBodies& surfaceBodies,
+                  StepContent& content)
+{
+    const std::string name = ownName.empty() ? path.back() : ownName;
+    std::vector<std::string> inner = path;
+    if (!ownName.empty()) {
+        inner.push_back(ownName);
+    }
     if (XCAFDoc_ShapeTool::IsAssembly(label)) {
-        std::vector<std::string> inner = path;
-        inner.push_back(name);
         NCollection_Sequence<TDF_Label> components;
         XCAFDoc_ShapeTool::GetComponents(label, components);
         for (int i = 1; i <= components.Length(); ++i) {
@@ -148,8 +197,8 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
             if (!partColor) {
                 partColor = colorOf(xcaf, referred);
             }
-            collectParts(xcaf, referred, location * XCAFDoc_ShapeTool::GetLocation(component),
-                         partName.empty() ? name : partName, partColor ? partColor : color, inner, parts);
+            collectParts(xcaf, referred, location * XCAFDoc_ShapeTool::GetLocation(component), partName,
+                         partColor ? partColor : color, inner, surfaceBodies, content);
         }
         return;
     }
@@ -157,10 +206,6 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
     int solids = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
         ++solids;
-    }
-    std::vector<std::string> folder = path;
-    if (solids > 1) {
-        folder.push_back(name);
     }
     int index = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
@@ -179,9 +224,43 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
         } else if (solidName.empty()) {
             solidName = name + " " + std::to_string(index);
         }
-        parts.push_back({solidName, it.Current().Moved(location), solidColor,
-                         faceColorsOf(xcaf, label, it.Current(), solidColor), folder});
+        content.parts.push_back({solidName, it.Current().Moved(location), solidColor,
+                                 faceColorsOf(xcaf, label, it.Current(), solidColor), solids > 1 ? inner : path});
     }
+    const bool named = !ownName.empty() && solids == 0;
+    collectSurfaces(xcaf, label, location,
+                    {named ? name : name + " surfaces", {}, color, {}, solids > 1 ? inner : path}, surfaceBodies,
+                    content);
+}
+
+struct Product {
+    const StepPart* first;
+    TopoDS_Shape shape;
+    FaceColors faceColors;
+};
+
+using Products = std::map<const TopoDS_TShape*, std::vector<Product>>;
+
+const Product& productOf(const StepPart& part, Products& products)
+{
+    std::vector<Product>& sameSolid = products[part.shape.TShape().get()];
+    const bool inFolder = !part.path.empty();
+    for (const Product& product : sameSolid) {
+        const StepPart& first = *product.first;
+        if (inFolder && !first.path.empty() && first.name == part.name && first.color == part.color &&
+            first.faceColors == part.faceColors) {
+            return product;
+        }
+    }
+    Product product{&part, inFolder ? part.shape.Located(TopLoc_Location()) : part.shape, part.faceColors};
+    if (!sameSolid.empty()) {
+        product.shape = BRepBuilderAPI_Copy(product.shape, false).Shape();
+        product.faceColors = FaceColors::fromIndices(product.shape, part.faceColors.toIndices(part.shape));
+    }
+    if (!inFolder) {
+        product.shape = compound({product.shape});
+    }
+    return sameSolid.emplace_back(std::move(product));
 }
 
 class CallbackProgress : public Message_ProgressIndicator {
@@ -204,6 +283,30 @@ private:
 };
 
 } // namespace
+
+std::vector<TopoDS_Shape> looseSurfaces(const TopoDS_Shape& shape)
+{
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> known;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        TopExp::MapShapes(it.Current(), TopAbs_SHELL, known);
+        TopExp::MapShapes(it.Current(), TopAbs_FACE, known);
+    }
+    std::vector<TopoDS_Shape> surfaces;
+    for (TopExp_Explorer it(shape, TopAbs_SHELL); it.More(); it.Next()) {
+        if (!known.Contains(it.Current())) {
+            known.Add(it.Current());
+            TopExp::MapShapes(it.Current(), TopAbs_FACE, known);
+            surfaces.push_back(it.Current());
+        }
+    }
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        if (!known.Contains(it.Current())) {
+            known.Add(it.Current());
+            surfaces.push_back(it.Current());
+        }
+    }
+    return surfaces;
+}
 
 void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& path, const std::string& application)
 {
@@ -228,9 +331,10 @@ void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& 
         }
         return parent;
     };
+    Products products;
     for (const StepPart& part : parts) {
         const TDF_Label assembly = assemblyAt(part.path);
-        const TopoDS_Shape shape = assembly.IsNull() ? part.shape : part.shape.Located(TopLoc_Location());
+        const auto& [first, shape, faceColors] = productOf(part, products);
         const TDF_Label label = xcaf.shapes->AddShape(shape, false);
         setName(label, part.name);
         if (part.color) {
@@ -239,7 +343,7 @@ void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& 
                 XCAFDoc_ColorGen);
         }
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
-            const std::optional<Color> color = part.faceColors.find(TopoDS::Face(it.Current()));
+            const std::optional<Color> color = faceColors.find(TopoDS::Face(it.Current()));
             if (!color) {
                 continue;
             }
@@ -269,22 +373,33 @@ void writeStep(const std::vector<StepPart>& parts, const std::filesystem::path& 
     K137_INFO(Io, "Exported {} bodies as STEP to {}", parts.size(), utf8(path));
 }
 
-void writeStl(const std::vector<TopoDS_Shape>& shapes, const std::filesystem::path& path)
+int writeStl(const std::vector<TopoDS_Shape>& shapes, const std::filesystem::path& path)
 {
     if (shapes.empty()) {
         throw std::runtime_error("Nothing to export");
     }
-    const TopoDS_Compound all = compound(shapes);
+    std::vector<TopoDS_Shape> solids;
+    std::ranges::copy_if(shapes, std::back_inserter(solids), holdsSolid);
+    if (solids.empty()) {
+        throw std::runtime_error("No solids to export");
+    }
+    const ShapeChangeLock lock;
+    const TopoDS_Compound all = compound(solids);
     BRepMesh_IncrementalMesh mesh(all, kStlDeflection, false, kStlAngle, true);
     StlAPI_Writer writer;
     writer.ASCIIMode() = false;
-    if (!writer.Write(all, utf8(path).c_str())) {
+    std::ofstream file(path, std::ios::binary);
+    const bool written = writer.Write(all, file);
+    file.close();
+    if (!written || !file) {
         throw std::runtime_error("Could not write " + utf8(path));
     }
-    K137_INFO(Io, "Exported {} shapes as STL to {}", shapes.size(), utf8(path));
+    const auto leftOut = static_cast<int>(shapes.size() - solids.size());
+    K137_INFO(Io, "Exported {} shapes as STL to {}, left out {} made of surfaces", solids.size(), utf8(path), leftOut);
+    return leftOut;
 }
 
-std::vector<StepPart> readStepParts(const std::filesystem::path& path, const ProgressCallback& progress)
+StepContent readStep(const std::filesystem::path& path, const ProgressCallback& progress)
 {
     const ProgressCallback report = progress ? progress : [](double) { return true; };
     STEPCAFControl_Reader reader;
@@ -310,23 +425,30 @@ std::vector<StepPart> readStepParts(const std::filesystem::path& path, const Pro
     }
     NCollection_Sequence<TDF_Label> roots;
     xcaf.shapes->GetFreeShapes(roots);
-    std::vector<StepPart> parts;
+    SurfaceBodies surfaceBodies;
+    StepContent content;
     for (int i = 1; i <= roots.Length(); ++i) {
         const TDF_Label& root = roots.Value(i);
-        collectParts(xcaf, root, TopLoc_Location(), nameOf(root), colorOf(xcaf, root), {}, parts);
+        std::string name = nameOf(root);
+        if (name.empty()) {
+            name = roots.Length() == 1 ? utf8(path.stem()) : utf8(path.stem()) + " " + std::to_string(i);
+        }
+        collectParts(xcaf, root, TopLoc_Location(), name, colorOf(xcaf, root), {}, surfaceBodies, content);
     }
-    if (parts.empty()) {
-        throw std::runtime_error("The STEP file holds no solids");
+    if (content.parts.empty()) {
+        throw std::runtime_error("The STEP file holds no solids or surfaces");
     }
     if (!report(1.0)) {
         throw ImportCanceled();
     }
-    K137_INFO(Io, "Read {} solids from STEP {}", parts.size(), utf8(path));
-    return parts;
+    K137_INFO(Io, "Read {} bodies from STEP {}, {} made of surfaces", content.parts.size(), utf8(path),
+              content.surfaceParts);
+    return content;
 }
 
 std::string toBrep(const TopoDS_Shape& shape)
 {
+    const ShapeWriteLock lock;
     std::ostringstream out;
     BRepTools::Write(shape, out);
     return out.str();
@@ -350,6 +472,7 @@ TopoDS_Shape fromBrep(const std::string& text)
 
 std::string toBinaryBrep(const TopoDS_Shape& shape)
 {
+    const ShapeWriteLock lock;
     std::ostringstream out(std::ios::binary);
     BinTools::Write(shape, out, false, false, BinTools_FormatVersion_CURRENT);
     return out.str();

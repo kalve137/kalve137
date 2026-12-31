@@ -5,6 +5,7 @@
 #include "camera/views.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace kalve137::camera {
@@ -12,6 +13,10 @@ namespace kalve137::camera {
 namespace {
 
 constexpr double kMinAxisAlignment = 0.9999;
+constexpr double kMinLevelReach = 1e-9;
+constexpr double kMinLevelTurn = 1e-12;
+constexpr double kSameDirection = 1e-12;
+constexpr double kEdgeSlack = 1e-9;
 constexpr Vec3 kX{1.0, 0.0, 0.0};
 constexpr Vec3 kY{0.0, 1.0, 0.0};
 constexpr Vec3 kZ{0.0, 0.0, 1.0};
@@ -33,6 +38,30 @@ Vec3 nearestAxis(const Vec3& direction)
         return {0.0, std::copysign(1.0, direction.y), 0.0};
     }
     return {0.0, 0.0, std::copysign(1.0, direction.z)};
+}
+
+Vec3 defaultUp(const Vec3& back)
+{
+    const Vec3 hint = std::abs(back.z) >= kMinAxisAlignment ? Vec3{0.0, back.z, 0.0} : kZ;
+    return normalized(hint - back * dot(hint, back));
+}
+
+std::array<Vec3, 5> edgePlanes(const Camera& camera)
+{
+    const Vec3 ahead = normalized(camera.direction());
+    const Vec3 up = camera.orthogonalizedUp();
+    const Vec3 right = cross(ahead, up);
+    const Vec3 size = camera.viewDimensions(1.0) * 0.5;
+    const auto edge = [&](const Vec3& across, double reach) {
+        return camera.isOrthographic() ? across / reach : (across / reach) - ahead;
+    };
+    return {edge(right, size.x), edge(-right, size.x), edge(up, size.y), edge(-up, size.y),
+            camera.isOrthographic() ? Vec3{} : -ahead};
+}
+
+double pastEdge(const Camera& camera, const Vec3& plane, const Vec3& point)
+{
+    return dot(plane, point - camera.eye()) - (camera.isOrthographic() ? 1.0 : 0.0);
 }
 
 } // namespace
@@ -85,6 +114,27 @@ void lookAt(Camera& camera, const Vec3& normal, const Vec3& yDirection)
     camera.setUp(yDirection);
 }
 
+void faceDirection(Camera& camera, const Vec3& back)
+{
+    if (!isFinite(back) || length(back) <= 0.0) {
+        return;
+    }
+    const Vec3 toward = normalized(back);
+    const Vec3 upright = defaultUp(toward);
+    const Vec3 side = cross(toward, upright);
+    const Vec3 current = camera.orthogonalizedUp();
+    Vec3 best = upright;
+    if (angle(camera.direction(), -toward) > kSameDirection) {
+        for (const Vec3& up : {-side, -upright, side}) {
+            if (angle(up, current) < angle(best, current) - kSameDirection) {
+                best = up;
+            }
+        }
+    }
+    camera.setDirection(-toward);
+    camera.setUp(best);
+}
+
 bool facesStandardView(const Camera& camera)
 {
     return isAxisAligned(camera.direction()) && isAxisAligned(camera.up());
@@ -122,6 +172,59 @@ void turn(Camera& camera, ViewTurn way)
     const Vec3 center = camera.center();
     camera.setEyeAndCenter(center - newDirection * camera.distance(), center);
     camera.setUp(newUp);
+}
+
+bool level(Camera& camera, const Vec3& pivot)
+{
+    const Vec3 direction = camera.direction();
+    const Vec3 flat = kZ - direction * dot(kZ, direction);
+    if (!isFinite(pivot) || length(flat) < kMinLevelReach) {
+        return false;
+    }
+    const Vec3 target = normalized(flat);
+    const Vec3 up = camera.orthogonalizedUp();
+    const double radians = std::atan2(dot(cross(up, target), direction), dot(up, target));
+    if (std::abs(radians) < kMinLevelTurn) {
+        return false;
+    }
+    camera.transform(Motion::rotationAbout(pivot, direction, radians));
+    camera.setUp(target);
+    return true;
+}
+
+bool centerAtDepthOf(Camera& camera, const Vec3& point)
+{
+    const double depth = dot(point - camera.eye(), camera.direction());
+    if (!camera.isOrthographic() && depth <= 0.0) {
+        return false;
+    }
+    const Vec3 middle = camera.eye() + camera.direction() * depth;
+    const Vec3 eye = camera.isOrthographic() ? middle - camera.direction() * camera.distance() : camera.eye();
+    return camera.setEyeAndCenter(eye, middle);
+}
+
+bool showsAll(const Camera& camera, const std::optional<Box>& bounds)
+{
+    if (!bounds) {
+        return true;
+    }
+    const std::array<Vec3, 8> corners = bounds->corners();
+    return std::ranges::all_of(edgePlanes(camera), [&](const Vec3& plane) {
+        return std::ranges::all_of(corners,
+                                   [&](const Vec3& corner) { return pastEdge(camera, plane, corner) <= kEdgeSlack; });
+    });
+}
+
+bool showsAny(const Camera& camera, const std::optional<Box>& bounds)
+{
+    if (!bounds) {
+        return false;
+    }
+    const std::array<Vec3, 8> corners = bounds->corners();
+    return std::ranges::all_of(edgePlanes(camera), [&](const Vec3& plane) {
+        return std::ranges::any_of(corners,
+                                   [&](const Vec3& corner) { return pastEdge(camera, plane, corner) <= kEdgeSlack; });
+    });
 }
 
 bool fit(Camera& camera, const std::optional<Box>& bounds)

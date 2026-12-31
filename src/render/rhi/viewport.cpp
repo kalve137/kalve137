@@ -66,9 +66,9 @@ QString apiName(GraphicsApi api)
     return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
 
-DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* params)
+DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* params, QRhi::Flags flags = {})
 {
-    const std::unique_ptr<QRhi> rhi(QRhi::create(implementation, params));
+    const std::unique_ptr<QRhi> rhi(QRhi::create(implementation, params, flags));
     DeviceProbe result;
     if (rhi == nullptr) {
         return result;
@@ -90,6 +90,18 @@ DeviceProbe probeWith(QRhi::Implementation implementation, QRhiInitParams* param
     return result;
 }
 
+#if defined(Q_OS_WIN)
+DeviceProbe probeDirect3D(QRhi::Implementation implementation, QRhiInitParams* params)
+{
+    const DeviceProbe hardware = probeWith(implementation, params);
+    if (hardware.created) {
+        return hardware;
+    }
+    K137_WARN(Viewer, "No graphics card could start, trying the software renderer");
+    return probeWith(implementation, params, QRhi::PreferSoftwareRenderer);
+}
+#endif
+
 DeviceProbe probe(GraphicsApi api)
 {
     switch (api) {
@@ -97,7 +109,7 @@ DeviceProbe probe(GraphicsApi api)
 #if defined(Q_OS_WIN)
     {
         QRhiD3D11InitParams params;
-        return probeWith(QRhi::D3D11, &params);
+        return probeDirect3D(QRhi::D3D11, &params);
     }
 #else
         return {};
@@ -106,7 +118,7 @@ DeviceProbe probe(GraphicsApi api)
 #if defined(Q_OS_WIN)
     {
         QRhiD3D12InitParams params;
-        return probeWith(QRhi::D3D12, &params);
+        return probeDirect3D(QRhi::D3D12, &params);
     }
 #else
         return {};
@@ -155,7 +167,7 @@ void styleNotice(QLabel& notice, GraphicsApi api, StartProblem problem)
     notice.setAlignment(Qt::AlignCenter);
     notice.setWordWrap(true);
     notice.setAutoFillBackground(true);
-    const QString oldView = QLabel::tr("Start Kalve without --view new to use the old view.");
+    const QString oldView = QLabel::tr("Start Kalve with --view old to use the old view.");
     if (problem == StartProblem::TooOld && api == GraphicsApi::OpenGL) {
         notice.setText(QLabel::tr("The viewport needs OpenGL 3.2 or OpenGL ES 3.0.\n%1").arg(oldView));
     } else if (problem == StartProblem::TooOld) {
@@ -221,6 +233,12 @@ bool canStart(GraphicsApi api)
     return startProblem(probe(api)) == StartProblem::None;
 }
 
+bool isSoftwareDevice(bool cpuDevice, const QString& name)
+{
+    return cpuDevice || name.contains(QStringLiteral("llvmpipe"), Qt::CaseInsensitive) ||
+           name.contains(QStringLiteral("softpipe"), Qt::CaseInsensitive);
+}
+
 QLabel* makeFailureNotice(GraphicsApi api, StartProblem problem, QWidget* parent)
 {
     auto* notice = new QLabel(parent);
@@ -255,10 +273,12 @@ Viewport::Viewport(GraphicsApi api, QWidget* parent) : QRhiWidget(parent), m_api
     setApi(widgetApi(api));
     setSampleCount(kSamples);
     setMouseTracking(true);
+    setAttribute(Qt::WA_AcceptTouchEvents);
     m_message = new QLabel(this);
     styleNotice(*m_message, api, StartProblem::NoDevice);
     m_message->hide();
-    connect(this, &QRhiWidget::renderFailed, this, &Viewport::fail);
+    connect(this, &QRhiWidget::renderFailed, this, [this] { fail(Failure::Device); });
+    connect(this, &Viewport::sceneChanged, this, &Viewport::retry);
 }
 
 Viewport::~Viewport() = default;
@@ -335,6 +355,16 @@ void Viewport::setVertexMarks(std::vector<MarkerItem> marks)
         return;
     }
     m_vertexMarks = std::move(marks);
+    refreshMarkers();
+    update();
+}
+
+void Viewport::setOrbitPivot(std::optional<camera::Vec3> pivot)
+{
+    if (pivot == m_orbitPivot) {
+        return;
+    }
+    m_orbitPivot = pivot;
     refreshMarkers();
     update();
 }
@@ -528,6 +558,15 @@ void Viewport::refreshMarkers()
             markers.push_back(placeMarker(item, m_scene.origin));
         }
     }
+    if (m_orbitPivot) {
+        markers.push_back(placeMarker({.anchor = *m_orbitPivot,
+                                       .shape = MarkerShape::Pivot,
+                                       .scale = MarkerScale::Medium,
+                                       .color = kPivotColor,
+                                       .flags = kMarkerTopmost,
+                                       .pick = 0},
+                                      m_scene.origin));
+    }
     if (markers != m_markerGeometry) {
         m_markerGeometry = std::move(markers);
         ++m_markerRevision;
@@ -537,8 +576,7 @@ void Viewport::refreshMarkers()
 void Viewport::setScene(snapshot::Scene scene)
 {
     m_scene = std::move(scene);
-    m_bounds = render::sceneBounds(m_scene);
-    m_camera.fitDepth(m_bounds);
+    refreshBounds();
     refreshSketches();
     refreshActiveSketch();
     refreshPreview();
@@ -574,7 +612,17 @@ void Viewport::setPickScene(std::optional<snapshot::Scene> scene)
         return;
     }
     m_pickScene = std::move(scene);
+    refreshBounds();
     updateChunks();
+}
+
+void Viewport::refreshBounds()
+{
+    m_bounds = render::sceneBounds(m_scene);
+    if (m_pickScene) {
+        m_bounds = unite(m_bounds, render::sceneBounds(*m_pickScene));
+    }
+    m_camera.fitDepth(m_bounds);
 }
 
 void Viewport::updateChunks()
@@ -655,7 +703,7 @@ bool Viewport::ensureIdTargets(QSize size)
 
 std::optional<IdImage> Viewport::readIds(const QRect& deviceRect, const IdStyle& style)
 {
-    if (!m_ready || m_failed || rhi() == nullptr || m_bodies == nullptr) {
+    if (!m_ready || hasFailed() || rhi() == nullptr || m_bodies == nullptr) {
         return std::nullopt;
     }
     const camera::Viewport port = viewport();
@@ -837,7 +885,7 @@ std::optional<camera::Vec3> Viewport::surfaceAt(int x, int y)
 std::optional<double> Viewport::benchFrame()
 {
     QRhiTexture* resolved = resolvedTexture();
-    if (!m_ready || m_failed || rhi() == nullptr || resolved == nullptr) {
+    if (!m_ready || hasFailed() || rhi() == nullptr || resolved == nullptr) {
         return std::nullopt;
     }
     QElapsedTimer timer;
@@ -862,18 +910,36 @@ std::optional<double> Viewport::benchFrame()
 void Viewport::initialize(QRhiCommandBuffer*)
 {
     m_idsFailed = false;
-    if (m_backend.isEmpty()) {
+    const QRhiDriverInfo driver = rhi()->driverInfo();
+    const QString device = QString::fromUtf8(driver.deviceName);
+    if (m_backend.isEmpty() || device != m_device) {
         m_backend = QString::fromLatin1(rhi()->backendName());
-        m_device = QString::fromUtf8(rhi()->driverInfo().deviceName);
+        m_device = device;
+        m_software = isSoftwareDevice(driver.deviceType == QRhiDriverInfo::CpuDevice, device);
         K137_INFO(Viewer, "Viewport draws with {} on {} at {}x samples", m_backend.toStdString(),
                   m_device.toStdString(), sampleCount());
+        QMetaObject::invokeMethod(this, &Viewport::deviceChanged, Qt::QueuedConnection);
     }
     if (m_bodies == nullptr) {
-        m_bodies = std::make_unique<RhiBackend>(rhi());
-        m_bodies->setTextFamily(m_textFamily);
+        createBackend();
+    } else if (!m_blocked) {
+        setTargets();
     }
+}
+
+void Viewport::createBackend()
+{
+    m_blocked = false;
+    m_bodies = std::make_unique<RhiBackend>(rhi());
+    m_bodies->setTextFamily(m_textFamily);
+    setTargets();
+}
+
+void Viewport::setTargets()
+{
     if (!m_bodies->setTarget(renderTarget()->renderPassDescriptor(), sampleCount())) {
-        fail();
+        fail(Failure::Memory);
+        return;
     }
     if (!m_bodies->setPostTarget(resolvedTexture())) {
         K137_WARN(Viewer, "Viewport could not create its halo pass, highlights draw without halos");
@@ -900,6 +966,48 @@ void Viewport::releaseResources()
     m_idsFresh = false;
     m_idsWarm = false;
     m_idsFailed = false;
+}
+
+void Viewport::fail(Failure failure)
+{
+    m_blocked = true;
+    if (m_failure == failure) {
+        return;
+    }
+    m_failure = failure;
+    if (failure == Failure::Memory) {
+        K137_ERROR(Viewer, "Viewport could not create GPU resources for {} with {}", m_bodies->missing(),
+                   graphicsApiName(m_api));
+        m_message->setText(QLabel::tr("The viewport ran out of graphics memory.\n"
+                                      "It tries again when the design changes or a body is hidden."));
+    } else {
+        K137_ERROR(Viewer, "Viewport lost its graphics device with {}", graphicsApiName(m_api));
+        styleNotice(*m_message, m_api, StartProblem::NoDevice);
+    }
+    placeMessage();
+    m_message->show();
+}
+
+void Viewport::recover()
+{
+    if (!hasFailed()) {
+        return;
+    }
+    m_failure = Failure::None;
+    K137_INFO(Viewer, "Viewport draws again with {}", graphicsApiName(m_api));
+    m_message->hide();
+}
+
+void Viewport::retry()
+{
+    if (hasFailed()) {
+        releaseResources();
+    }
+}
+
+void Viewport::placeMessage()
+{
+    m_message->setGeometry(rect());
 }
 
 void Viewport::setCamera(const camera::Camera& camera)

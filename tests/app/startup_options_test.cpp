@@ -10,11 +10,11 @@ namespace {
 
 const QString kProgram = QStringLiteral("kalve137");
 
-TEST(StartupOptions, DefaultsToTheOldView)
+TEST(StartupOptions, DefaultsToTheNewView)
 {
     const ParsedStartup parsed = parseStartup({kProgram, QStringLiteral("design.k137")}, {});
     EXPECT_TRUE(parsed.error.isEmpty());
-    EXPECT_EQ(parsed.options.view, ViewKind::Old);
+    EXPECT_EQ(parsed.options.view, ViewKind::New);
     EXPECT_FALSE(parsed.options.graphicsApi);
     EXPECT_EQ(parsed.arguments, QStringList({kProgram, QStringLiteral("design.k137")}));
 }
@@ -52,8 +52,11 @@ TEST(StartupOptions, RejectsUnknownValues)
 
 TEST(StartupOptions, TheApiOverrideNeedsTheViewport)
 {
-    EXPECT_FALSE(
-        parseStartup({kProgram, QStringLiteral("--graphics-api"), QStringLiteral("d3d12")}, {}).error.isEmpty());
+    const QStringList arguments{kProgram, QStringLiteral("--graphics-api"), QStringLiteral("d3d12")};
+    const ParsedStartup parsed = parseStartup(arguments, {});
+    EXPECT_TRUE(parsed.error.isEmpty()) << parsed.error.toStdString();
+    EXPECT_EQ(parsed.options.graphicsApi, render::GraphicsApi::Direct3D12);
+    EXPECT_FALSE(parseStartup(arguments, QStringLiteral("old")).error.isEmpty());
 }
 
 TEST(StartupOptions, TheApiVariableGoesThroughTheFlagParser)
@@ -64,7 +67,21 @@ TEST(StartupOptions, TheApiVariableGoesThroughTheFlagParser)
     EXPECT_EQ(parsed.options.graphicsApi, render::GraphicsApi::OpenGL);
     EXPECT_FALSE(parseStartupVariables(QStringLiteral("new"), {}).options.graphicsApi);
     EXPECT_FALSE(parseStartupVariables(QStringLiteral("new"), QStringLiteral("glide")).error.isEmpty());
-    EXPECT_FALSE(parseStartupVariables({}, QStringLiteral("opengl")).error.isEmpty());
+    EXPECT_TRUE(parseStartupVariables({}, QStringLiteral("opengl")).error.isEmpty());
+    EXPECT_FALSE(parseStartupVariables(QStringLiteral("old"), QStringLiteral("opengl")).error.isEmpty());
+}
+
+TEST(StartupOptions, CaptureIsOffUntilTheFlagOrTheVariableTurnsItOn)
+{
+    EXPECT_FALSE(parseStartup({kProgram, QStringLiteral("design.k137")}, {}).options.capture);
+    const ParsedStartup parsed =
+        parseStartup({kProgram, QStringLiteral("--capture"), QStringLiteral("design.k137")}, {});
+    EXPECT_TRUE(parsed.error.isEmpty()) << parsed.error.toStdString();
+    EXPECT_TRUE(parsed.options.capture);
+    EXPECT_EQ(parsed.arguments, QStringList({kProgram, QStringLiteral("design.k137")}));
+    EXPECT_TRUE(captureFromVariable(QStringLiteral("1")));
+    EXPECT_FALSE(captureFromVariable({}));
+    EXPECT_FALSE(captureFromVariable(QStringLiteral("0")));
 }
 
 } // namespace

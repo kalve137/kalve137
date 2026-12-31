@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <BRepTools_History.hxx>
 #include <Bnd_Box.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
@@ -13,23 +14,45 @@
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
-class BRepTools_History;
-
 namespace kalve137::geometry {
 
-TopoDS_Shape extrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to,
-                     double taperRadians = 0.0, std::vector<TopoDS_Shape>* caps = nullptr);
-TopoDS_Shape revolve(const std::vector<TopoDS_Face>& faces, const gp_Ax1& axis, double angleRadians);
+struct Swept {
+    TopoDS_Shape shape;
+    std::size_t profile = 0;
+    TopoDS_Shape cap;
+};
 
+std::vector<Swept> extrude(const std::vector<TopoDS_Face>& faces, const gp_Vec& from, const gp_Vec& to,
+                           double taperRadians = 0.0);
+std::vector<Swept> revolve(const std::vector<TopoDS_Face>& faces, const gp_Ax1& axis, double angleRadians);
+
+TopoDS_Shape fuseAll(const std::vector<TopoDS_Shape>& shapes, BRepTools_History* history = nullptr);
 TopoDS_Shape fuse(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_History* history = nullptr);
 TopoDS_Shape common(const TopoDS_Shape& a, const TopoDS_Shape& b, BRepTools_History* history = nullptr);
+
+struct PlacedCopy {
+    TopoDS_Shape shape;
+    BRepTools_History fromOriginal;
+};
+
+struct PatternSteps {
+    std::vector<PlacedCopy> copies;
+    BRepTools_History joined;
+};
+
 TopoDS_Shape pattern(const TopoDS_Shape& shape, const std::vector<gp_Trsf>& placements,
-                     BRepTools_History* history = nullptr);
+                     BRepTools_History* history = nullptr, PatternSteps* steps = nullptr);
+
+bool sharesFaces(const TopoDS_Shape& a, const TopoDS_Shape& b);
+TopoDS_Shape withOwnFaces(const TopoDS_Shape& shape, BRepTools_History& history);
 bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b);
-bool isEmpty(const TopoDS_Shape& shape);
+bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b);
+std::size_t touchSearches();
+bool holdsSolid(const TopoDS_Shape& shape);
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,
                     BRepTools_History* history = nullptr);
@@ -55,7 +78,12 @@ struct HoleParams {
     double tipAngleDegrees = 118.0;
 };
 
-TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params);
+struct HoleSide {
+    TopoDS_Shape face;
+    const char* part = "";
+};
+
+TopoDS_Shape holeTool(const gp_Ax1& axis, const HoleParams& params, std::vector<HoleSide>* sides = nullptr);
 
 gp_Pnt edgeMidpoint(const TopoDS_Edge& edge);
 std::optional<TopoDS_Edge> findEdge(const TopoDS_Shape& shape, const gp_Pnt& pointOnEdge, double tolerance);

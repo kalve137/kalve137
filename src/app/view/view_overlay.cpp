@@ -64,11 +64,12 @@ void ViewOverlay::place(const Item& item) const
     widget->setGeometry(x, y, size.width(), size.height());
 }
 
-void ViewOverlay::placeAll() const
+void ViewOverlay::placeAll()
 {
     for (const Item& item : m_items) {
         place(item);
     }
+    emit placed();
 }
 
 } // namespace kalve137::app

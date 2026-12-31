@@ -87,6 +87,7 @@ struct Chunk {
     std::uint64_t paletteRevision = 0;
     bool closed = false;
     float opacity = 1.0F;
+    bool underProfiles = false;
     std::span<const Vertex> vertices;
     std::span<const std::uint32_t> indices;
     std::span<const Entry> palette;
@@ -148,8 +149,10 @@ struct GridDraw {
     std::uint64_t revision = 0;
     std::span<const OverlayVertex> wash;
     std::span<const OverlayLine> lines;
+    std::span<const Label> labels;
     Normal shift{};
     std::array<float, 4> plane{};
+    bool behind = false;
 
     bool empty() const { return wash.empty() && lines.empty(); }
 };
@@ -181,7 +184,7 @@ struct DatumDraw {
     bool empty() const { return fills.empty() && lines.empty() && originFills.empty() && originLines.empty(); }
 };
 
-enum class MarkerShape : std::uint8_t { Ball, Ring, Plus, RingPlus, Star };
+enum class MarkerShape : std::uint8_t { Ball, Ring, Plus, RingPlus, Star, Pivot };
 enum class MarkerScale : std::uint8_t { Small, Medium, Large };
 inline constexpr std::uint8_t kMarkerTopmost = 1;
 inline constexpr std::uint8_t kMarkerPickable = 2;
@@ -230,10 +233,11 @@ struct Handle {
     VertexColor glow{};
     std::array<float, 4> arrow{};
     std::array<float, 2> stroke{};
+    float ring = 0.0F;
 
     bool operator==(const Handle&) const = default;
 };
-static_assert(sizeof(Handle) == 60);
+static_assert(sizeof(Handle) == 64);
 
 struct HandleDraw {
     std::uint64_t revision = 0;
@@ -242,6 +246,33 @@ struct HandleDraw {
     std::span<const DatumLine> outlines;
 
     bool empty() const { return arrows.empty() && guides.empty() && outlines.empty(); }
+};
+
+struct CubeLabel {
+    std::size_t text = 0;
+    camera::ScreenPoint at;
+    camera::ScreenPoint right;
+    camera::ScreenPoint down;
+    VertexColor color{};
+
+    bool operator==(const CubeLabel&) const = default;
+};
+
+struct CubeLayer {
+    std::uint32_t triangleEnd = 0;
+    std::uint32_t labelEnd = 0;
+
+    bool operator==(const CubeLayer&) const = default;
+};
+inline constexpr std::size_t kCubeLayers = 3;
+
+struct ViewCubeDraw {
+    std::uint64_t revision = 0;
+    std::span<const OverlayVertex> triangles;
+    std::span<const CubeLabel> labels;
+    std::array<CubeLayer, kCubeLayers> layers{};
+
+    bool empty() const { return triangles.empty() && labels.empty(); }
 };
 
 struct SketchDraw {
@@ -288,6 +319,7 @@ struct DrawList {
     ActiveSketchDraw activeSketch;
     AnnotationDraw annotations;
     HandleDraw handles;
+    ViewCubeDraw viewCube;
 };
 
 using Encoded = std::array<float, 3>;

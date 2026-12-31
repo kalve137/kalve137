@@ -8,7 +8,7 @@
 #include "app/session/design_session.h"
 #include "app/view/camera_commands.h"
 #include "app/view/scene.h"
-#include "core/naming.h"
+#include "core/references.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 
@@ -23,7 +23,7 @@
 
 #include <algorithm>
 #include <optional>
-#include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -33,18 +33,19 @@ namespace {
 
 constexpr double kPreviewGridScale = 2.0;
 
-viewer::GridExtent previewGridExtent(const core::Model& model)
+render::GridExtent previewGridExtent(const core::Model& model)
 {
     Bnd_Box box;
     for (const core::Body& body : model.bodies) {
         BRepBndLib::Add(body.shape, box);
     }
     if (box.IsVoid()) {
-        return {gp::Origin(), CameraCommands::kEmptySceneHalfSize * kPreviewGridScale};
+        return {.center = {}, .radius = CameraCommands::kEmptySceneHalfSize * kPreviewGridScale};
     }
     const gp_Pnt low = box.CornerMin();
     const gp_Pnt high = box.CornerMax();
-    return {gp_Pnt((low.XYZ() + high.XYZ()) / 2.0), 0.5 * low.Distance(high) * kPreviewGridScale};
+    const gp_XYZ middle = (low.XYZ() + high.XYZ()) / 2.0;
+    return {.center = {middle.X(), middle.Y(), middle.Z()}, .radius = 0.5 * low.Distance(high) * kPreviewGridScale};
 }
 
 } // namespace
@@ -86,18 +87,20 @@ void MainWindow::startCreateSketch()
     m_featurePanel->cancel();
     if (!m_sketchEditor->isActive()) {
         for (const Pick& pick : m_picks->selected()) {
-            if (const std::optional<gp_Ax3> plane =
-                    pick.kind == Pick::Kind::Face ? sketchPlaneOf(pick) : std::nullopt) {
+            if (std::optional<core::SketchFeature> sketch =
+                    pick.kind == Pick::Kind::Face ? sketchOn(pick) : std::nullopt) {
                 m_picks->clearSelection();
-                createSketchOn(*plane, "Face", 0);
+                createSketch(std::move(*sketch));
                 return;
             }
         }
     }
     m_pickingPlane = true;
     updatePickMode();
-    m_view->setGridExtent(previewGridExtent(m_session->model()));
-    m_view->setGridLabels(m_preferences.sketchGridLabels);
+    render::GridSettings grid = m_grid;
+    grid.extent = previewGridExtent(m_session->model());
+    grid.labels = m_preferences.sketchGridLabels;
+    showGrid(grid);
     updateStatus();
 }
 
@@ -108,9 +111,11 @@ void MainWindow::stopPickingPlane()
     }
     m_pickingPlane = false;
     updatePickMode();
-    m_view->setGridExtent(std::nullopt);
-    m_view->setGridLabels(false);
-    m_view->setGridPlane(core::originPlane(core::OriginPlane::XY));
+    render::GridSettings grid = m_grid;
+    grid.extent = std::nullopt;
+    grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
+    grid.labels = false;
+    showGrid(grid);
     updateStatus();
 }
 
@@ -136,18 +141,32 @@ void MainWindow::leaveModes()
     finishSketch();
 }
 
-void MainWindow::createSketchOn(const gp_Ax3& plane, const std::string& planeName, core::FeatureId planeFeature,
-                                std::optional<core::TopoRef> face)
+std::optional<core::SketchFeature> MainWindow::sketchOn(const Pick& pick) const
+{
+    const std::optional<gp_Ax3> plane = sketchPlaneOf(pick);
+    if (!plane) {
+        return std::nullopt;
+    }
+    core::SketchFeature sketch;
+    sketch.plane = *plane;
+    sketch.planeName = "Face";
+    if (pick.kind == Pick::Kind::OriginPlane) {
+        sketch.planeName = core::toString(pick.plane);
+    } else if (pick.kind == Pick::Kind::ConstructionPlane) {
+        const core::Feature* source = m_session->document().find(pick.feature);
+        sketch.planeName = source != nullptr ? source->name : "Plane";
+        sketch.planeFeature = pick.feature;
+    } else if (const core::Body* body = m_session->model().body(pick.body()); body != nullptr) {
+        const TopoDS_Face& picked = TopoDS::Face(pick.shape);
+        sketch.face = core::faceRef(*body, picked, pick.point.value_or(geometry::facePoint(picked)));
+    }
+    return sketch;
+}
+
+void MainWindow::createSketch(core::SketchFeature sketch)
 {
     core::FeatureId id = 0;
-    m_session->edit(tr("Create Sketch"), [&](core::Document& document) {
-        core::SketchFeature sketch;
-        sketch.plane = plane;
-        sketch.planeName = planeName;
-        sketch.planeFeature = planeFeature;
-        sketch.face = std::move(face);
-        id = document.add(std::move(sketch));
-    });
+    m_session->edit(tr("Create Sketch"), [&](core::Document& document) { id = document.add(std::move(sketch)); });
     beginSketch(id);
 }
 
@@ -164,8 +183,10 @@ void MainWindow::beginSketch(core::FeatureId id)
     m_sketchEditor->begin(id);
     updatePickMode();
     refreshScene();
-    m_view->setGridPlane(plane);
-    m_view->setGridLabels(m_preferences.sketchGridLabels);
+    render::GridSettings grid = m_grid;
+    grid.plane = viewer::gridPlaneOf(plane);
+    grid.labels = m_preferences.sketchGridLabels;
+    showGrid(grid);
     if (m_preferences.lookAtSketch) {
         if (!alreadySketching || !m_cameraCommands->hasSavedView()) {
             m_cameraCommands->saveView();
@@ -188,12 +209,16 @@ bool MainWindow::sceneIsEmpty() const
 void MainWindow::finishSketch()
 {
     if (m_sketchEditor->isActive()) {
+        m_measurePanel->stop();
         m_cameraCommands->restoreSavedView();
+        m_sketchEditor->acceptPlaces();
     }
     m_sketchEditor->end();
     updatePickMode();
-    m_view->setGridPlane(core::originPlane(core::OriginPlane::XY));
-    m_view->setGridLabels(false);
+    render::GridSettings grid = m_grid;
+    grid.plane = viewer::gridPlaneOf(core::originPlane(core::OriginPlane::XY));
+    grid.labels = false;
+    showGrid(grid);
     refreshScene();
     updateActions();
     updateStatus();
@@ -205,6 +230,7 @@ void MainWindow::editFeature(core::FeatureId id)
     if (feature == nullptr) {
         return;
     }
+    m_measurePanel->stop();
     if (std::holds_alternative<core::SketchFeature>(feature->data)) {
         beginSketch(id);
         return;
@@ -219,6 +245,9 @@ void MainWindow::editFeature(core::FeatureId id)
 
 void MainWindow::escape()
 {
+    if (cancelOpening()) {
+        return;
+    }
     if (m_measurePanel->isActive()) {
         m_measurePanel->stop();
         return;
@@ -246,7 +275,9 @@ void MainWindow::onViewHover()
     }
     const std::optional<Pick> hovered = m_picks->hovered();
     if (const std::optional<gp_Ax3> plane = hovered ? sketchPlaneOf(*hovered) : std::nullopt) {
-        m_view->setGridPlane(*plane);
+        render::GridSettings grid = m_grid;
+        grid.plane = viewer::gridPlaneOf(*plane);
+        showGrid(grid);
     }
 }
 
@@ -265,26 +296,13 @@ void MainWindow::onViewSelection()
         return;
     }
     for (const Pick& pick : m_picks->takePicks()) {
-        const std::optional<gp_Ax3> plane = sketchPlaneOf(pick);
-        if (!plane) {
+        std::optional<core::SketchFeature> sketch = sketchOn(pick);
+        if (!sketch) {
             statusBar()->showMessage(tr("Sketches need a flat face"), kMessageTimeoutMs);
             continue;
         }
         stopPickingPlane();
-        std::string name = "Face";
-        core::FeatureId planeFeature = 0;
-        std::optional<core::TopoRef> face;
-        if (pick.kind == Pick::Kind::OriginPlane) {
-            name = core::toString(pick.plane);
-        } else if (pick.kind == Pick::Kind::ConstructionPlane) {
-            const core::Feature* source = m_session->document().find(pick.feature);
-            name = source != nullptr ? source->name : "Plane";
-            planeFeature = pick.feature;
-        } else if (const core::Body* body = m_session->model().body(pick.body()); body != nullptr) {
-            const TopoDS_Face& picked = TopoDS::Face(pick.shape);
-            face = core::faceRef(*body, picked, pick.point.value_or(geometry::facePoint(picked)));
-        }
-        createSketchOn(*plane, name, planeFeature, std::move(face));
+        createSketch(std::move(*sketch));
         return;
     }
 }

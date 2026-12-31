@@ -63,6 +63,8 @@ public:
     void edit(core::FeatureId id);
 
     bool isActive() const { return m_data.has_value(); }
+    QString title() const;
+    QString unsavedTool();
     void refreshPreview();
     void accept();
     void cancel();
@@ -84,6 +86,11 @@ private:
         bool complete = false;
     };
 
+    struct BodyPick {
+        std::size_t body = 0;
+        TopoDS_Shape shape;
+    };
+
     struct PlaneSource {
         gp_Ax3 frame;
         std::string name;
@@ -94,12 +101,14 @@ private:
     void startFresh(core::FeatureData featureData);
     void finish();
     void buildForm();
+    QComboBox* makeOperationBox(core::Operation op);
     void bindField(ValueEdit* box, const std::string& key);
     void buildOffsetFaceForm(core::OffsetFaceFeature& f, QFormLayout* fields);
     void buildHoleForm(core::HoleFeature& f, QFormLayout* fields);
     void buildMoveForm(core::MoveFeature& f, QFormLayout* fields);
     void buildAppearanceForm(core::AppearanceFeature& f, QFormLayout* fields);
     void buildPlaneForm(core::PlaneFeature& f, QFormLayout* fields);
+    core::Operation* openOperation();
     void updatePreview();
     void schedulePreview();
     Resolved resolve() const;
@@ -110,6 +119,8 @@ private:
     void updateHandles(const Resolved& resolved);
     void publishHandles();
     void onSelectionChanged();
+    bool changesSolids() const;
+    std::optional<BodyPick> pickedInBase(const Pick& pick, const gp_Pnt& point) const;
     void togglePick(const Pick& pick);
     bool handOffPressPull(const Pick& pick);
     void toggleProfile(core::ProfileRef& ref, const Pick& pick);
@@ -134,8 +145,10 @@ private:
     std::vector<const core::Body*> highlightedBodies(const core::Model& model, core::FeatureId featureId) const;
     void showPicks(const Resolved& resolved, const std::vector<const core::Body*>& bodies);
     void showPreview(const core::Document& document, const core::Model& model);
+    void showMovedFaces(const Resolved& resolved, const core::Model& model);
     void endPreview();
     std::set<core::BodyKey> previewBodies(const core::Model& model) const;
+    QString hiddenChanges(const core::Model& model) const;
     core::FilletSet& activeSet(core::FilletFeature& fillet);
     const core::FilletSet& activeSet(const core::FilletFeature& fillet) const;
     std::optional<std::pair<std::size_t, TopoDS_Edge>> blendSourceOf(const std::vector<core::TopoRef>& refs,
@@ -144,7 +157,9 @@ private:
     void removeItem(std::size_t index);
     void preselectProfile(core::ProfileRef& ref) const;
     core::AxisRef defaultAxis(const core::ProfileRef& ref) const;
+    core::Document settledDocument() const;
     core::Document candidate() const;
+    bool changesNothing() const;
     QString selectionText() const;
     QString summaryOf(const Resolved& resolved) const;
 
@@ -167,9 +182,12 @@ private:
     QScrollArea* m_itemsArea = nullptr;
     QWidget* m_items = nullptr;
     QVBoxLayout* m_itemsLayout = nullptr;
+    QLabel* m_hidden = nullptr;
     QLabel* m_error = nullptr;
     QPushButton* m_ok = nullptr;
     QComboBox* m_axis = nullptr;
+    QComboBox* m_operation = nullptr;
+    bool m_operationChosen = false;
 
     ValueEdit* m_distance = nullptr;
     ValueEdit* m_secondDistance = nullptr;

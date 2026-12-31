@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include "app/session/design_load.h"
 #include "core/document.h"
-#include "core/naming.h"
+#include "core/history.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/snapshot_cache.h"
 #include "core/undo_stack.h"
 #include "pick/scene_rays.h"
@@ -15,9 +17,7 @@
 
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
-#include <set>
 #include <vector>
 
 namespace kalve137::app {
@@ -46,18 +46,20 @@ public:
     void redo();
 
     void reset(core::Document document, std::filesystem::path path);
-    void recover(core::Document document, std::filesystem::path path);
+    void adopt(LoadedDesign& design, bool dirty);
     const std::filesystem::path& path() const { return m_path; }
-    bool isDirty() const { return m_dirty; }
+    bool isDirty() const { return m_visibilityUnsaved || !m_undo.isSaved(); }
     void markSaved(std::filesystem::path path);
+    const std::optional<core::FileStamp>& onDisk() const { return m_onDisk; }
+    bool isChangedOutside() const;
     QString displayName() const;
 
-    bool isVisible(core::FeatureId id) const;
+    bool isVisible(core::FeatureId id) const { return m_document.isVisible(id); }
     void setVisible(core::FeatureId id, bool visible);
-    bool isBodyVisible(core::BodyKey key) const { return !m_hiddenBodies.contains(key); }
+    bool isBodyVisible(core::BodyKey key) const { return !m_document.visibility().hiddenBodies.contains(key); }
     void setBodyVisible(core::BodyKey key, bool visible);
     void setBodiesVisible(const std::vector<core::BodyKey>& keys, bool visible);
-    bool isOriginVisible() const { return m_originVisible; }
+    bool isOriginVisible() const { return m_document.visibility().origin; }
     void setOriginVisible(bool visible);
 
 signals:
@@ -70,7 +72,9 @@ signals:
 
 private:
     void rebuild();
+    void publish();
     void jump();
+    void markVisibilityUnsaved();
 
     core::Document m_document;
     core::Model m_model;
@@ -79,11 +83,9 @@ private:
     pick::SceneRays m_rays;
     core::UndoStack m_undo;
     std::filesystem::path m_path;
-    bool m_dirty = false;
+    std::optional<core::FileStamp> m_onDisk;
+    bool m_visibilityUnsaved = false;
     double m_recomputeMs = 0.0;
-    std::map<core::FeatureId, bool> m_visibility;
-    std::set<core::BodyKey> m_hiddenBodies;
-    bool m_originVisible = false;
 };
 
 } // namespace kalve137::app

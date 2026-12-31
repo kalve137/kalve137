@@ -3,14 +3,12 @@
 
 #include "viewport_ui_support.h"
 
-#include "app/shell/main_window.h"
 #include "app/view/camera_commands.h"
 #include "camera/camera.h"
 #include "render/chunk_set.h"
 #include "render/cpu_backend.h"
 #include "render/draw_list.h"
 #include "render/rhi/viewport.h"
-#include "viewer/occt_view_widget.h"
 
 #include <QApplication>
 #include <QColor>
@@ -33,6 +31,24 @@ constexpr double kDirectionTolerance = 1e-9;
 
 } // namespace
 
+QPointF onCube(UiDriver& ui, const camera::Vec3& normal)
+{
+    const QPointF center = ui.viewCubeRect().center();
+    const render::CubeView view = render::cubeView(ui.viewport()->camera(), {center.x(), center.y()});
+    for (const render::CubeFacet& facet : render::cubeFacets()) {
+        if (camera::distance(facet.normal, camera::normalized(normal)) < 1e-6) {
+            camera::Vec3 middle;
+            for (const camera::Vec3& corner : facet.corners) {
+                middle = middle + corner;
+            }
+            const camera::ScreenPoint at = view.at(middle / static_cast<double>(facet.corners.size()));
+            return {at.x, at.y};
+        }
+    }
+    ADD_FAILURE() << "no facet";
+    return {};
+}
+
 void waitForCamera(app::CameraCommands& commands)
 {
     EXPECT_TRUE(QTest::qWaitFor([&] { return !commands.isAnimating(); }, kTransitionWaitMs));
@@ -47,17 +63,6 @@ void expectSameMatrix(const camera::Mat4& ours, const camera::Mat4& theirs, cons
                 << what << " at " << row << "," << column;
         }
     }
-}
-
-void expectFollowed(UiDriver& ui, const std::string& step)
-{
-    const camera::Camera& leading = ui.window().cameraCommands()->camera();
-    const camera::Camera hidden = ui.window().oldView()->currentCamera();
-    EXPECT_EQ(hidden.isOrthographic(), leading.isOrthographic()) << step;
-    expectSameMatrix(hidden.view(), leading.view(), step + " hidden view");
-    expectSameMatrix(hidden.projection(), leading.projection(), step + " hidden projection");
-    expectSameMatrix(ui.viewport()->camera().view(), leading.view(), step + " viewport");
-    expectSameMatrix(ui.viewport()->camera().projection(), leading.projection(), step + " new projection");
 }
 
 void expectDirection(const camera::Camera& camera, const camera::Vec3& direction, const std::string& step)
@@ -116,6 +121,7 @@ Comparison compare(const QImage& gpu, const render::Image& cpu)
 
 QImage grabbed(render::Viewport& canvas)
 {
+    const ViewCubeHidden cubeOff(canvas);
     return canvas.grabFramebuffer().convertToFormat(QImage::Format_ARGB32);
 }
 

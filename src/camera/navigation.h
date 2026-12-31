@@ -18,8 +18,8 @@ struct Navigation {
     NavigationPreset preset = NavigationPreset::MiddleOrbitsCtrlPans;
     bool reverseZoom = false;
     bool zoomToCursor = true;
-    bool orbitAroundCursor = false;
-    bool constrainedOrbit = false;
+    bool orbitAroundCursor = true;
+    bool constrainedOrbit = true;
     bool animateTransitions = true;
 };
 

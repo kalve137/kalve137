@@ -15,6 +15,8 @@
 #include <QJsonObject>
 
 #include <BRepTools.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
 #include <gp_Pnt.hxx>
 
 #include <algorithm>
@@ -35,18 +37,6 @@ QJsonObject readResult(const std::filesystem::path& work)
     QFile file(QString::fromStdU16String((work / "result.json").u16string()));
     EXPECT_TRUE(file.open(QIODevice::ReadOnly));
     return QJsonDocument::fromJson(file.readAll()).object();
-}
-
-TEST(StepImport, NamesUnnamedPartsAfterTheFile)
-{
-    const auto single = kalve137::app::importFeature("bracket.step", {{"", makeBox(1.0, 1.0, 1.0), {}, {}, {}}});
-    EXPECT_EQ(single.source, "bracket.step");
-    EXPECT_EQ(single.parts.at(0).name, "bracket");
-
-    const auto several = kalve137::app::importFeature(
-        "rig.stp", {{"Base", makeBox(1.0, 1.0, 1.0), {}, {}, {}}, {"", makeBox(2.0, 2.0, 2.0), {}, {}, {}}});
-    EXPECT_EQ(several.parts.at(0).name, "Base");
-    EXPECT_EQ(several.parts.at(1).name, "rig 2");
 }
 
 TEST(StepImport, MeshesPartsAtTheDisplayDeflection)
@@ -95,15 +85,19 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     const std::vector<std::string> rig{"Rig"};
     kalve137::geometry::writeStep(
         {{"Base", makeBox(10.0, 10.0, 10.0), kalve137::geometry::Color{1.0, 0.0, 0.0}, {}, rig},
-         {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt, {}, rig}},
+         {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt, {}, rig},
+         {"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Current(), std::nullopt, {}, rig}},
         folder / "rig.step");
 
     EXPECT_EQ(kalve137::app::runImportOne(folder / "rig.step", folder / "work"), 0);
     const QJsonObject result = readResult(folder / "work");
     EXPECT_EQ(result.value("status").toString(), "ok");
-    EXPECT_EQ(result.value("parts").toInt(), 2);
+    EXPECT_EQ(result.value("parts").toInt(), 3);
     EXPECT_EQ(result.value("solids").toInt(), 2);
-    EXPECT_EQ(result.value("faces").toInt(), 9);
+    EXPECT_EQ(result.value("faces").toInt(), 15);
+    for (const char* column : {"surface_bodies", "reopen_surface_bodies", "roundtrip_surface_bodies"}) {
+        EXPECT_EQ(result.value(column).toInt(-1), 1) << column;
+    }
     EXPECT_EQ(result.value("components").toInt(), 1);
     EXPECT_EQ(result.value("colored").toInt(), 1);
     EXPECT_EQ(result.value("failed").toInt(), 0);

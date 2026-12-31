@@ -12,6 +12,7 @@
 #include "app/panels/properties_dialog.h"
 #include "app/panels/timeline_widget.h"
 #include "app/session/autosave.h"
+#include "app/session/design_loader.h"
 #include "app/session/design_session.h"
 #include "app/session/paths.h"
 #include "app/session/preferences_dialog.h"
@@ -54,16 +55,19 @@
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
 #include <QPixmap>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
 #include <QStatusBar>
 #include <QSvgRenderer>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -89,16 +93,16 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_autosave = new Autosave(*m_session, this);
 
     if (options.view == ViewKind::New) {
-        m_hiddenView = std::make_unique<viewer::OcctViewWidget>();
-        m_view = m_hiddenView.get();
         const render::GraphicsApi api = options.graphicsApi.value_or(render::platformGraphicsApi());
         if (const render::StartProblem problem = render::checkStart(api); problem == render::StartProblem::None) {
             m_viewport = new render::Viewport(api, this);
-            m_viewport->setTextFamily(fonts::families().qt);
             setCentralWidget(m_viewport);
         } else {
+            m_unshownViewport = std::make_unique<render::Viewport>(api);
+            m_viewport = m_unshownViewport.get();
             setCentralWidget(render::makeFailureNotice(api, problem, this));
         }
+        m_viewport->setTextFamily(fonts::families().qt);
     } else {
         m_view = new viewer::OcctViewWidget(this);
         setCentralWidget(m_view);
@@ -110,7 +114,6 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     if (m_viewport != nullptr) {
         m_viewportPicker = new ViewportPicker(*m_viewport, *m_session, *m_scene, m_session->rays(), this);
         m_scene->setPicks(*m_viewportPicker);
-        m_scene->setDrawsBodies(false);
         m_picks = m_viewportPicker;
         connect(m_scene.get(), &Scene::rebuilt, this, [this] {
             m_viewport->setDatums(m_scene->datums());
@@ -118,9 +121,9 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         });
         connect(m_scene.get(), &Scene::pickModeChanged, this, &MainWindow::showPickModeOpacity);
     }
-    m_viewProjection = new ViewProjection(*m_view, m_viewport, this);
+    m_viewProjection = new ViewProjection(m_view, m_viewport, this);
     m_sketchEditor = new SketchEditor(*m_session, *m_scene, *m_viewProjection, this);
-    m_cameraCommands = new CameraCommands(*m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);
+    m_cameraCommands = new CameraCommands(m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);
 
     createActions();
     createDocks();
@@ -136,7 +139,45 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     m_hint->setObjectName(QStringLiteral("statusHint"));
     m_hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusBar()->addWidget(m_hint, 1);
+    connect(statusBar(), &QStatusBar::messageChanged, m_hint,
+            [this](const QString& text) { m_hint->setVisible(text.isEmpty()); });
+    m_openProgress = new QProgressBar(this);
+    m_openProgress->setTextVisible(false);
+    m_openProgress->setFixedWidth(theme::kWidthStatusProgress);
+    m_openProgress->hide();
+    m_openCancel = new QToolButton(this);
+    m_openCancel->setText(tr("Cancel"));
+    m_openCancel->setToolTip(tr("Stop opening and keep the current design (Esc)"));
+    m_openCancel->hide();
+    connect(m_openCancel, &QToolButton::clicked, this, &MainWindow::cancelOpening);
+    m_surfaceParts = new QLabel(this);
+    m_surfaceParts->setObjectName(QStringLiteral("surfaceParts"));
+    m_surfaceParts->hide();
+    m_surfaceDismiss = new QToolButton(this);
+    m_surfaceDismiss->setObjectName(QStringLiteral("surfaceDismiss"));
+    m_surfaceDismiss->setText(tr("Dismiss"));
+    m_surfaceDismiss->hide();
+    connect(m_surfaceDismiss, &QToolButton::clicked, this, &MainWindow::hideSurfaceParts);
+    m_softwareNotice = new QLabel(tr("Drawing runs without the graphics card and may be slow."), this);
+    m_softwareNotice->setObjectName(QStringLiteral("softwareNotice"));
+    m_softwareNotice->hide();
+    m_softwareDismiss = new QToolButton(this);
+    m_softwareDismiss->setObjectName(QStringLiteral("softwareDismiss"));
+    m_softwareDismiss->setText(tr("Dismiss"));
+    m_softwareDismiss->hide();
+    connect(m_softwareDismiss, &QToolButton::clicked, this, [this] {
+        m_softwareDismissed = true;
+        updateSoftwareNotice();
+    });
+    m_openPoll = new QTimer(this);
+    m_openPoll->setInterval(kOpenPollMs);
+    connect(m_openPoll, &QTimer::timeout, this,
+            [this] { m_openProgress->setValue(static_cast<int>(m_loader->progress() * kOpenProgressSteps)); });
+    m_loader = new DesignLoader(this);
+    connect(m_loader, &DesignLoader::loaded, this, &MainWindow::adoptOpened);
+    connect(m_loader, &DesignLoader::failed, this, &MainWindow::failOpening);
     new ModalScrim(this);
+    layout()->setSizeConstraint(QLayout::SetNoConstraint);
 
     if (!restoreGeometry(QSettings().value(kWindowGeometryKey).toByteArray()) ||
         QGuiApplication::screenAt(geometry().center()) == nullptr) {
@@ -145,6 +186,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
     }
 
     connect(m_session, &DesignSession::changed, this, [this] {
+        m_measurePanel->stop();
         m_featurePanel->cancel();
         refreshScene();
         updateActions();
@@ -157,26 +199,44 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
-        connect(m_view, &viewer::OcctViewWidget::gridChanged, this, &MainWindow::syncViewportGrid);
+        connect(
+            m_viewport, &render::Viewport::ready, this,
+            [this] {
+                if (!m_opening && !m_opensWhenShown) {
+                    m_viewport->readIds(QRect(0, 0, 1, 1));
+                }
+            },
+            Qt::QueuedConnection);
+        connect(m_viewport, &render::Viewport::deviceChanged, this, &MainWindow::showDevice);
     } else {
         connect(m_view, &viewer::OcctViewWidget::ready, this, [this] {
-            diagnostics::setGlInfo(m_view->glInfo());
+            diagnostics::setGraphicsInfo(m_view->glInfo());
             refreshScene();
             m_cameraCommands->fit(CameraCommands::Move::Jump);
         });
+        connect(m_view, &viewer::OcctViewWidget::menuRequested, this, &MainWindow::showMarkingMenu);
+        connect(
+            m_view, &viewer::OcctViewWidget::frameFailed, this,
+            [this](bool redrawStopped) {
+                statusBar()->showMessage(redrawStopped ? tr("The view could not be drawn, move the mouse to retry")
+                                                       : tr("The view hit a drawing error and was reset"),
+                                         kMessageTimeoutMs);
+            },
+            Qt::QueuedConnection);
     }
+    connect(m_autosave, &Autosave::failed, this,
+            [this] { statusBar()->showMessage(tr("Autosave failed, save to keep your changes"), kMessageTimeoutMs); });
+    connect(qApp, &QGuiApplication::commitDataRequest, m_autosave, &Autosave::writeNow);
     connect(m_cameraCommands, &CameraCommands::menuRequested, this, &MainWindow::showMarkingMenu);
+    if (m_viewportPicker != nullptr) {
+        connect(m_cameraCommands, &CameraCommands::tapped, this, [this](QPointF position) {
+            if (!m_viewport->isLeftButtonCaptured()) {
+                m_viewportPicker->clickAt(position, Qt::NoModifier);
+            }
+        });
+    }
     connect(m_picks, &PickSource::selectionChanged, this, &MainWindow::onViewSelection);
     connect(m_picks, &PickSource::hoverChanged, this, &MainWindow::onViewHover);
-    connect(m_view, &viewer::OcctViewWidget::menuRequested, this, &MainWindow::showMarkingMenu);
-    connect(
-        m_view, &viewer::OcctViewWidget::frameFailed, this,
-        [this](bool redrawStopped) {
-            statusBar()->showMessage(redrawStopped ? tr("The view could not be drawn, move the mouse to retry")
-                                                   : tr("The view hit a drawing error and was reset"),
-                                     kMessageTimeoutMs);
-        },
-        Qt::QueuedConnection);
 
     connect(m_sketchEditor, &SketchEditor::toolChanged, this, [this] {
         if (auto it = m_toolActions.find(m_sketchEditor->tool()); it != m_toolActions.end()) {
@@ -213,22 +273,32 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
             [this](const QString& text) { statusBar()->showMessage(text, kMessageTimeoutMs); });
     connect(theme::notifier(), &theme::Notifier::changed, this, [this] {
         applyViewportTheme();
-        if (m_view->isReady()) {
+        if (m_view != nullptr && m_view->isReady()) {
             m_scene->restyle();
         }
     });
 
+    if (options.capture) {
+        createFindingCapture(options.view);
+    }
+
     m_preferences = Preferences::load();
+    m_savedPreferences = m_preferences;
     applyPreferences();
 
     restoreSession();
     updateActions();
     updateTitle();
     updateStatus();
+    qApp->installEventFilter(this);
 }
 
 MainWindow::~MainWindow()
 {
+    m_loader->cancel();
+    if (m_opening) {
+        QGuiApplication::restoreOverrideCursor();
+    }
     m_measurePanel->stop();
     m_featurePanel->cancel();
     m_sketchEditor->end();
@@ -239,6 +309,31 @@ MainWindow::~MainWindow()
 void MainWindow::showViewportScene(snapshot::Scene scene)
 {
     m_viewport->setScene(withBodyOpacity(std::move(scene), m_scene->pickMode()));
+}
+
+void MainWindow::showDevice()
+{
+    diagnostics::setGraphicsInfo(QStringLiteral("Graphics: %1 on %2, %3x samples%4")
+                                     .arg(m_viewport->backendName(), m_viewport->deviceName())
+                                     .arg(m_viewport->sampleCount())
+                                     .arg(m_viewport->isSoftware() ? QStringLiteral(", software") : QString()));
+    m_softwareDismissed = false;
+    updateSoftwareNotice();
+}
+
+void MainWindow::updateSoftwareNotice()
+{
+    const bool shown =
+        m_viewport != nullptr && m_viewport->isSoftware() && !m_softwareDismissed && m_surfaceParts->isHidden();
+    if (shown && m_softwareNotice->isHidden()) {
+        statusBar()->addPermanentWidget(m_softwareNotice);
+        statusBar()->addPermanentWidget(m_softwareDismiss);
+        m_softwareNotice->show();
+        m_softwareDismiss->show();
+    } else if (!shown) {
+        statusBar()->removeWidget(m_softwareNotice);
+        statusBar()->removeWidget(m_softwareDismiss);
+    }
 }
 
 void MainWindow::showPickModeOpacity()

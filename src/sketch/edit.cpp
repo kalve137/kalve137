@@ -541,4 +541,22 @@ std::optional<Sketch> filletCorner(const Sketch& sketch, Id point, double radius
     return out;
 }
 
+bool addsNothing(const Sketch& before, const Sketch& after)
+{
+    const bool samePoints = std::ranges::all_of(after.points(), [&](const auto& entry) {
+        const Point* old = before.point(entry.first);
+        return old != nullptr && old->pos == entry.second.pos && (old->fixed || !entry.second.fixed);
+    });
+    const bool sameCurves = std::ranges::all_of(after.curves(), [&](const auto& entry) {
+        const Curve* old = before.curve(entry.first);
+        return old != nullptr && old->points == entry.second.points && old->radius == entry.second.radius &&
+               (old->fixed || !entry.second.fixed);
+    });
+    return samePoints && sameCurves && std::ranges::all_of(after.constraints(), [&](const auto& entry) {
+               const Constraint* old = before.constraint(entry.first);
+               return old != nullptr && old->kind == entry.second.kind &&
+                      std::ranges::all_of(entry.second.refs, [&](Id ref) { return refersTo(*old, ref); });
+           });
+}
+
 } // namespace kalve137::sketch

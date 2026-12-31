@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/document.h"
-#include "core/naming.h"
 #include "core/parameter_table.h"
 #include "core/projection.h"
 #include "core/recompute.h"
+#include "core/references.h"
 #include "core/serialization.h"
 #include "core/undo_stack.h"
 #include "geometry/modeling.h"
@@ -15,13 +15,17 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp_Trsf.hxx>
 
 #include <nlohmann/json.hpp>
 
@@ -109,7 +113,7 @@ std::vector<Step> everyKindSteps()
     steps.emplace_back([](Document& doc) { doc.add(rectangle(100, 0, 110, 10, OriginPlane::XZ)); });
     steps.emplace_back([](Document& doc) {
         RevolveFeature revolve;
-        revolve.profiles = {lastId(doc), {{105, 5}}};
+        revolve.profiles = {lastId(doc), {{{105, 5}}}};
         revolve.axis = {AxisKind::Z, 0, 0};
         revolve.angleDegrees = 90.0;
         revolve.bodyName = doc.takeBodyName();
@@ -258,6 +262,38 @@ TEST(Sweep, EveryKindRoundTripsThroughJson)
     expectSameVolumes(recompute(loaded), recompute(doc));
 }
 
+TEST(Sweep, EveryReferenceAndListOfEveryKindIsVisited)
+{
+    ShapeStore shapes;
+    const Document doc = everyKind();
+    std::size_t refs = 0;
+    std::size_t lists = 0;
+    for (const Feature& feature : doc.features()) {
+        forEachRef(feature.data, [&](const TopoRef&, RefTo) { ++refs; });
+        FeatureData data = feature.data;
+        forEachPickList(data, [&](const auto&) { ++lists; });
+    }
+    std::size_t savedRefs = 0;
+    std::size_t savedLists = 0;
+    const std::function<void(const nlohmann::json&)> count = [&](const nlohmann::json& j) {
+        if (j.is_object()) {
+            savedRefs += j.contains("faces") && j.contains("point") ? 1 : 0;
+            savedRefs += j.contains("names") && j.contains("point") ? 1 : 0;
+            savedLists += j.contains("seeds") ? 1 : 0;
+            savedLists += j.contains("face_points") ? 1 : 0;
+            savedLists += j.contains("sketch_points") ? 1 : 0;
+            savedLists += j.contains("pivot") ? 1 : 0;
+        }
+        if (j.is_structured()) {
+            std::ranges::for_each(j, count);
+        }
+    };
+    count(nlohmann::json::parse(toJson(doc, shapes)));
+    EXPECT_GT(refs, 5u);
+    EXPECT_EQ(refs, savedRefs);
+    EXPECT_EQ(lists, savedLists);
+}
+
 TEST(Sweep, EveryKindSurvivesSaveAndLoad)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-sweep";
@@ -272,6 +308,53 @@ TEST(Sweep, EveryKindSurvivesSaveAndLoad)
     ShapeStore shapes(shapeFolder(path));
     expectSameVolumes(recompute(loadDesign(path, shapes)), recompute(doc));
     std::filesystem::remove_all(folder);
+}
+
+TEST(Sweep, VisibilityRoundTripsWithoutDefaultsAndUnknownItems)
+{
+    using nlohmann::json;
+    ShapeStore shapes;
+    const Document doc = everyKind();
+    const std::string plain = toJson(doc, shapes);
+    EXPECT_FALSE(json::parse(plain).contains("visibility"));
+    const auto item = [](FeatureId id, bool visible) { return json{{"id", id}, {"visible", visible}}; };
+    const FeatureId usedSketch = idAt(doc, 0);
+    const FeatureId body = idAt(doc, 1);
+    const FeatureId plane = idAt(doc, 14);
+    const FeatureId axis = idAt(doc, 17);
+    const FeatureId point = idAt(doc, 18);
+    const FeatureId freeSketch = idAt(doc, 19);
+
+    json changed = json::parse(plain);
+    changed["visibility"] = {{"origin", true},
+                             {"features", json::array({item(usedSketch, true), item(plane, false), item(axis, false),
+                                                       item(point, false), item(freeSketch, false)})},
+                             {"hidden_bodies", json::array({json::array({body, 0})})}};
+    const std::string text = changed.dump(2) + "\n";
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+
+    json unknown = changed;
+    unknown["visibility"]["features"].push_back(item(999, false));
+    unknown["visibility"]["hidden_bodies"].push_back(json::array({999, 0}));
+    EXPECT_EQ(toJson(fromJson(unknown.dump(), shapes), shapes), text);
+
+    json defaults = json::parse(plain);
+    defaults["visibility"] = {{"origin", false},
+                              {"features", json::array({item(usedSketch, false), item(plane, true)})},
+                              {"hidden_bodies", json::array()}};
+    EXPECT_EQ(toJson(fromJson(defaults.dump(), shapes), shapes), plain);
+}
+
+TEST(Sweep, DamagedVisibilityFailsTheLoad)
+{
+    using nlohmann::json;
+    ShapeStore shapes;
+    json root = json::parse(toJson(everyKind(), shapes));
+    for (const char* damaged : {"true", R"({"origin": "yes"})", R"({"features": [{"id": 1}]})",
+                                R"({"features": [{"id": 1, "visible": 0}]})", R"({"hidden_bodies": [2]})"}) {
+        root["visibility"] = json::parse(damaged);
+        EXPECT_THROW(fromJson(root.dump(), shapes), std::runtime_error) << damaged;
+    }
 }
 
 TEST(Sweep, RemovingAnyFeatureKeepsTheRestSound)
@@ -448,6 +531,35 @@ TEST(SketchOnFace, FollowsTheFaceWhenTheBaseGrows)
     EXPECT_NEAR(geometry::volume(model.bodies[1].shape), 10.0 * 10.0 * 5.0, 1e-6);
 }
 
+TEST(SketchOnFace, SitsOnAFlatFreeformFace)
+{
+    Document doc;
+    doc.add(ImportFeature{
+        "freeform.step",
+        {{"Freeform", BRepBuilderAPI_NurbsConvert(geometry::makeBox(40.0, 20.0, 10.0)).Shape(), std::nullopt}}});
+    const Model imported = recompute(doc);
+    const Body& body = imported.bodies.front();
+    const gp_Pnt onTop(20, 10, 10);
+    const auto top = geometry::findFace(body.shape, onTop, 1e-6);
+    ASSERT_TRUE(top.has_value());
+    ASSERT_NE(BRepAdaptor_Surface(*top).GetType(), GeomAbs_Plane);
+    const std::optional<gp_Ax3> frame = geometry::planarFrame(*top);
+    ASSERT_TRUE(frame.has_value());
+
+    SketchFeature data = rectangle(5, 5, 15, 15);
+    data.plane = *frame;
+    data.planeName = "Face";
+    data.face = faceRef(body, *top, onTop);
+    const FeatureId sketch = doc.add(std::move(data));
+    extrudeLast(doc, {10, 10}, 5.0);
+    const Model model = recompute(doc);
+    EXPECT_EQ(model.status.at(sketch).health, FeatureHealth::Ok) << model.status.at(sketch).message;
+    EXPECT_NEAR(model.sketches.at(sketch).plane.Location().Z(), 10.0, 1e-6);
+    EXPECT_NEAR(model.sketches.at(sketch).plane.Direction().Z(), 1.0, 1e-9);
+    ASSERT_EQ(model.bodies.size(), 2u);
+    EXPECT_NEAR(topOf(model, 1), 15.0, 1e-6);
+}
+
 TEST(SketchOnFace, KeepsItsLastPlaceWhenTheFaceIsGone)
 {
     FaceSketchDesign design = sketchOnTopFace();
@@ -469,7 +581,7 @@ TEST(SketchOnFace, RoundTripsTheFaceReference)
     EXPECT_EQ(toJson(loaded, shapes), text);
     const auto& sketch = std::get<SketchFeature>(loaded.find(design.sketch)->data);
     ASSERT_TRUE(sketch.face.has_value());
-    EXPECT_FALSE(sketch.face->names.empty());
+    EXPECT_FALSE(sketch.face->isOlder());
 }
 
 TEST(FilletSets, EachSetUsesItsOwnRadius)
@@ -613,6 +725,26 @@ TEST(ExtrudeEnds, ToObjectStopsAtAPlaneOrAFlatFace)
     ASSERT_EQ(model.status.at(toFace).health, FeatureHealth::Ok) << model.status.at(toFace).message;
     EXPECT_NEAR(geometry::volume(model.bodies.at(2).shape), 100.0 * 10.0, 1e-3);
 
+    gp_Trsf beside;
+    beside.SetTranslation(gp_Vec(90.0, 0.0, 0.0));
+    const TopoDS_Shape freeform =
+        BRepBuilderAPI_NurbsConvert(geometry::makeBox(10.0, 10.0, 20.0)).Shape().Moved(TopLoc_Location(beside));
+    doc.add(ImportFeature{"freeform.step", {{"Freeform", freeform, std::nullopt}}});
+    model = recompute(doc);
+    const gp_Pnt onFreeform(95, 5, 20);
+    const auto freeformTop = geometry::findFace(model.bodies.at(3).shape, onFreeform, 1e-6);
+    ASSERT_TRUE(freeformTop.has_value());
+    ASSERT_NE(BRepAdaptor_Surface(*freeformTop).GetType(), GeomAbs_Plane);
+    const TopoRef freeformRef = faceRef(model.bodies.at(3), *freeformTop, onFreeform);
+    doc.add(rectangle(110, 0, 120, 10));
+    const FeatureId toFreeform = extrudeWith(doc, {115, 5}, [&](ExtrudeFeature& data) {
+        data.end = ExtrudeEnd::ToObject;
+        data.toFace = freeformRef;
+    });
+    model = recompute(doc);
+    ASSERT_EQ(model.status.at(toFreeform).health, FeatureHealth::Ok) << model.status.at(toFreeform).message;
+    EXPECT_NEAR(geometry::volume(model.bodies.at(4).shape), 100.0 * 20.0, 1e-3);
+
     ShapeStore shapes;
     const std::string text = toJson(doc, shapes);
     const Document loaded = fromJson(text, shapes);
@@ -620,7 +752,7 @@ TEST(ExtrudeEnds, ToObjectStopsAtAPlaneOrAFlatFace)
     const auto& data = std::get<ExtrudeFeature>(loaded.find(toFace)->data);
     EXPECT_EQ(data.end, ExtrudeEnd::ToObject);
     ASSERT_TRUE(data.toFace.has_value());
-    EXPECT_FALSE(data.toFace->names.empty());
+    EXPECT_FALSE(data.toFace->isOlder());
 }
 
 TEST(ExtrudeEnds, ToObjectRejectsATiltedPlane)

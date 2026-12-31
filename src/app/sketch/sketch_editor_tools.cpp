@@ -3,9 +3,11 @@
 
 #include "app/sketch/sketch_editor.h"
 
+#include "app/feature/value_edit.h"
 #include "app/sketch/sketch_editor_detail.h"
 #include "app/sketch/sketch_inputs.h"
 
+#include "core/parameter_table.h"
 #include "sketch/dimension.h"
 #include "sketch/draft.h"
 #include "sketch/edit.h"
@@ -13,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -37,7 +38,7 @@ void SketchEditor::clickLine(Snap snap)
     }
     const bool closesLoop = snap.point != 0 && snap.point == m_first->point;
     const std::optional<double> heldLength = heldPositive(0);
-    const std::optional<double> heldAngle = heldPositive(1);
+    const std::optional<double> heldAngle = lineAngle();
 
     struct Built {
         sketch::Sketch sketch;
@@ -65,11 +66,8 @@ void SketchEditor::clickLine(Snap snap)
             }
         }
         if (dimensions && heldAngle && previous != nullptr) {
-            const Vec2 d1 = candidate.point(previous->points[1])->pos - candidate.point(previous->points[0])->pos;
-            const double angle = std::abs(std::atan2(cross(d1, delta), dot(d1, delta))) * 180.0 / std::numbers::pi;
-            if (angle > 1e-6 && angle < 180.0 - 1e-6) {
-                candidate.addConstraint(ConstraintKind::Angle, {m_chainLine, built.line}, angle);
-            }
+            const Id angle = candidate.addConstraint(ConstraintKind::Angle, {m_chainLine, built.line}, *heldAngle);
+            candidate.constraint(angle)->sides = {-1, 1};
         }
         return built;
     };
@@ -232,6 +230,9 @@ void SketchEditor::onInputsAccepted()
     const Snap at = anyHeld() ? Snap{m_cursorSnap.pos} : m_cursorSnap;
     switch (m_tool) {
     case Tool::Line:
+        if (refusesLineAngle()) {
+            return;
+        }
         clickLine(at);
         resetProgress();
         break;
@@ -290,6 +291,26 @@ std::optional<double> SketchEditor::heldPositive(std::size_t index) const
     return value && *value > 0.0 ? value : std::nullopt;
 }
 
+std::optional<double> SketchEditor::lineAngle() const
+{
+    const std::optional<double> typed = m_inputs->held(1);
+    const bool allowed = typed && (chainDirection() ? sketch::holdsAngle(*typed) : *typed >= 0.0 && *typed <= 180.0);
+    return allowed ? typed : std::nullopt;
+}
+
+bool SketchEditor::refusesLineAngle()
+{
+    const std::optional<double> typed = m_inputs->held(1);
+    if (!typed || lineAngle()) {
+        return false;
+    }
+    const auto degrees = [](double value) { return formatValue(value, core::Quantity::Angle, 0); };
+    const QString hint = chainDirection() ? QString::fromLatin1(core::kSketchAngleHint)
+                                          : tr("Use a value from %1 to %2").arg(degrees(0.0), degrees(180.0));
+    m_inputs->refuse(1, outOfRange(*typed, core::Quantity::Angle, hint));
+    return true;
+}
+
 std::optional<Vec2> SketchEditor::chainDirection() const
 {
     if (!m_first || m_chainLine == 0 || feature() == nullptr) {
@@ -316,10 +337,7 @@ Vec2 SketchEditor::draftLineEnd(Vec2 cursor) const
         return cursor;
     }
     const Vec2 reference = protractorReference();
-    const std::optional<double> angle = heldPositive(1);
-    const double limit = chainDirection() ? 180.0 - 1e-9 : 180.0;
-    return sketch::lineEnd(m_first->pos, cursor, reference, heldPositive(0),
-                           angle && *angle <= limit ? angle : std::nullopt);
+    return sketch::lineEnd(m_first->pos, cursor, reference, heldPositive(0), lineAngle());
 }
 
 Vec2 SketchEditor::draftCorner(Vec2 cursor) const
@@ -630,16 +648,14 @@ void SketchEditor::clickDimension(QPointF pos, const Hit& hit)
     if (first.kind == Hit::Kind::Curve) {
         const sketch::Curve* line = s.curve(first.id);
         if (hit.kind == Hit::Kind::Curve && hit.id != first.id && s.curve(hit.id)->kind == CurveKind::Line) {
-            const sketch::Curve* other = s.curve(hit.id);
-            const Vec2 d1 = s.point(line->points[1])->pos - s.point(line->points[0])->pos;
-            const Vec2 d2 = s.point(other->points[1])->pos - s.point(other->points[0])->pos;
-            const double angle = std::abs(std::atan2(cross(d1, d2), dot(d1, d2))) * 180.0 / std::numbers::pi;
-            if (angle < 1e-6 || angle > 180.0 - 1e-6) {
+            const std::optional<sketch::AngleOpening> opening =
+                sketch::angleOpening(s, {ConstraintKind::Angle, {first.id, hit.id}});
+            if (!opening || !sketch::holdsAngle(opening->degrees())) {
                 m_pending.reset();
                 emit message(tr("Parallel lines have no angle, use Parallel or a distance"));
                 return;
             }
-            startDimension(ConstraintKind::Angle, {first.id, hit.id}, angle);
+            startDimension(ConstraintKind::Angle, {first.id, hit.id}, opening->degrees());
             return;
         }
         if (hit.kind == Hit::Kind::Point && std::ranges::find(line->points, hit.id) == line->points.end()) {
@@ -709,6 +725,10 @@ std::optional<sketch::Constraint> SketchEditor::pendingConstraint(Vec2 cursor) c
         } else {
             constraint.value = sketch::distance(a, b);
         }
+    }
+    if (const std::optional<sketch::AngleOpening> opening = sketch::angleOpeningAt(s, constraint, cursor)) {
+        constraint.sides = opening->sides;
+        constraint.value = opening->degrees();
     }
     const std::optional<Vec2> anchor = sketch::dimensionAnchor(s, constraint);
     if (!anchor) {

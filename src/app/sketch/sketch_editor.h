@@ -102,6 +102,7 @@ public:
     ~SketchEditor() override;
 
     void begin(core::FeatureId sketch);
+    void acceptPlaces();
     void end();
     bool isActive() const { return m_sketchId != 0; }
     core::FeatureId sketchId() const { return m_sketchId; }
@@ -191,6 +192,7 @@ private:
     void onRelease(QPointF pos);
     void onMove(QPointF pos, Qt::MouseButtons buttons);
     void onDoubleClick(QPointF pos);
+    void dropHover();
     void onSessionChanged();
 
     static bool drawsGeometry(Tool tool);
@@ -237,6 +239,8 @@ private:
     void onInputsAccepted();
     bool anyHeld() const;
     std::optional<double> heldPositive(std::size_t index) const;
+    std::optional<double> lineAngle() const;
+    bool refusesLineAngle();
     std::optional<sketch::Vec2> chainDirection() const;
     sketch::Vec2 protractorReference() const;
     sketch::Vec2 draftLineEnd(sketch::Vec2 cursor) const;
@@ -267,9 +271,10 @@ private:
     void dragGroup(QPointF pos, sketch::Vec2 at);
     bool moveBy(sketch::Vec2 delta);
     void placeMoveInputs(const sketch::Sketch& s);
-    void previewTypedMove();
+    bool previewTypedMove();
     void acceptTypedMove();
 
+    bool isBroken() const { return !m_solve.solved || !m_solve.conflicting.empty(); }
     bool commit(const QString& label, sketch::Sketch candidate);
     void startDimension(sketch::ConstraintKind kind, std::vector<sketch::Id> refs, double value,
                         bool axisFromCursor = false);
@@ -280,9 +285,11 @@ private:
     void promptValue(QPointF pos, double initial, core::Quantity quantity, sketch::Id label,
                      std::function<void(double, const std::string&)> apply,
                      std::function<sketch::Sketch(double)> preview = {},
-                     std::optional<QString> expression = std::nullopt);
+                     const std::optional<QString>& expression = std::nullopt);
     ParameterSource valueNames() const;
-    void previewValue(const QString& text);
+    void showValue(double value, const QString& expression);
+    TypedValue enteredValue() const;
+    void previewValue();
     void closeValueEditor();
     void resetProgress();
     void dropDrag();
@@ -372,6 +379,7 @@ private:
     sketch::Id m_editingLabel = 0;
     std::optional<QRectF> m_editedLabel;
     core::Quantity m_valueQuantity = core::Quantity::Length;
+    TypedValue m_shownValue;
     SketchInputs* m_inputs = nullptr;
     sketch::Id m_chainLine = 0;
 

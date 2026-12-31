@@ -35,9 +35,7 @@ bool RhiBackend::createTransparentPipelines(QRhiRenderPassDescriptor* pass, int 
         return false;
     }
     for (std::size_t i = 0; i < m_transparentFaces.size(); ++i) {
-        const auto variant = static_cast<int>(i);
-        m_transparentFaces.at(i) =
-            facePipeline(pass, samples, (variant & kCulled) != 0, (variant & kBiased) != 0, true);
+        m_transparentFaces.at(i) = facePipeline(pass, samples, static_cast<int>(i), true);
         if (m_transparentFaces.at(i) == nullptr) {
             return false;
         }
@@ -64,8 +62,11 @@ void RhiBackend::prepareTransparent(const DrawList& list, const std::vector<cons
             range.firstSegment + range.segmentCount > gpu->segmentCount) {
             continue;
         }
-        m_transparentCalls.push_back(
-            {.gpu = gpu, .range = range, .opacity = chunk.opacity, .cull = list.cullClosed && chunk.closed});
+        m_transparentCalls.push_back({.gpu = gpu,
+                                      .range = range,
+                                      .opacity = chunk.opacity,
+                                      .cull = list.cullClosed && chunk.closed,
+                                      .underProfiles = chunk.underProfiles});
     }
 }
 
@@ -73,9 +74,13 @@ void RhiBackend::drawTransparent(QRhiCommandBuffer* buffer, const QRhiViewport& 
 {
     for (const TransparentCall& call : m_transparentCalls) {
         if (m_transparentFacesShown && call.range.indexCount > 0) {
-            const int index = (call.cull ? kCulled : 0) + (m_biased ? kBiased : 0);
+            const int index =
+                (call.cull ? kCulled : 0) + (m_biased ? kBiased : 0) + (call.underProfiles ? kUnderProfiles : 0);
             buffer->setGraphicsPipeline(m_transparentFaces.at(static_cast<std::size_t>(index)).get());
             buffer->setViewport(viewport);
+            if (call.underProfiles) {
+                buffer->setStencilRef(0);
+            }
             buffer->setBlendConstants(QColor::fromRgbF(call.opacity, call.opacity, call.opacity, call.opacity));
             buffer->setShaderResources(call.gpu->faces.bindings.get());
             const QRhiCommandBuffer::VertexInput input(call.gpu->vertices.get(), 0);

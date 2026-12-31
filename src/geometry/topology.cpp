@@ -3,7 +3,9 @@
 
 #include "geometry/topology.h"
 
+#include "geometry/closest_points.h"
 #include "geometry/modeling.h"
+#include "geometry/shape_lock.h"
 #include "pick/ray_scene.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -16,6 +18,8 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <NCollection_IndexedDataMap.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
@@ -23,10 +27,12 @@
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
@@ -58,6 +64,13 @@ constexpr int kPointSteps = 8;
 constexpr double kViewClearance = 1e-3;
 constexpr double kStepPerClearance = 0.01;
 constexpr double kMarginPerDeflection = 2.0;
+constexpr double kRimProbeShare = 0.01;
+
+double distanceUpTo(double reach, const gp_Pnt& point, const TopoDS_Shape& shape)
+{
+    const auto ends = closestPoints(BRepBuilderAPI_MakeVertex(point).Vertex(), shape, {}, reach);
+    return ends ? ends->first.Distance(ends->second) : std::numeric_limits<double>::max();
+}
 
 std::optional<gp_Vec> tangentAt(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex)
 {
@@ -115,11 +128,9 @@ std::optional<TopoDS_Edge> sourceIn(Op& op, const std::vector<TopoDS_Edge>& edge
     if (!op.IsDone()) {
         return std::nullopt;
     }
-    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(point);
     for (const TopoDS_Edge& edge : edges) {
         for (const TopoDS_Shape& made : op.Generated(edge)) {
-            BRepExtrema_DistShapeShape distance(probe, made);
-            if (distance.IsDone() && distance.Value() <= kMatchTolerance) {
+            if (distanceWithin(point, made, kMatchTolerance)) {
                 return edge;
             }
         }
@@ -218,6 +229,53 @@ std::vector<gp_Pnt> faceSamples(const TopoDS_Face& face)
 }
 
 } // namespace
+
+double distanceTo(const gp_Pnt& point, const TopoDS_Shape& shape)
+{
+    return distanceUpTo(std::numeric_limits<double>::max(), point, shape);
+}
+
+std::optional<double> distanceWithin(const gp_Pnt& point, const TopoDS_Shape& shape, double reach)
+{
+    const Bnd_Box box = geometryBox(shape);
+    if (!box.IsVoid() && !mayHold(box, point, reach)) {
+        return std::nullopt;
+    }
+    const double distance = distanceUpTo(reach, point, shape);
+    return distance <= reach ? std::optional(distance) : std::nullopt;
+}
+
+std::string_view surfaceKind(const TopoDS_Face& face)
+{
+    switch (BRepAdaptor_Surface(face).GetType()) {
+    case GeomAbs_Plane:
+        return "plane";
+    case GeomAbs_Cylinder:
+        return "cylinder";
+    case GeomAbs_Cone:
+        return "cone";
+    case GeomAbs_Sphere:
+        return "sphere";
+    case GeomAbs_Torus:
+        return "torus";
+    default:
+        return "freeform";
+    }
+}
+
+std::string_view curveKind(const TopoDS_Edge& edge)
+{
+    switch (BRepAdaptor_Curve(edge).GetType()) {
+    case GeomAbs_Line:
+        return "line";
+    case GeomAbs_Circle:
+        return "circle";
+    case GeomAbs_Ellipse:
+        return "ellipse";
+    default:
+        return "freeform";
+    }
+}
 
 std::optional<gp_Dir> faceNormal(const TopoDS_Face& face, const gp_Pnt& around)
 {
@@ -332,6 +390,52 @@ std::optional<gp_Ax1> revolutionAxis(const TopoDS_Face& face)
     }
 }
 
+std::optional<gp_Ax1> rimInward(const TopoDS_Face& face)
+{
+    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+    if (outer.IsNull()) {
+        return std::nullopt;
+    }
+    std::optional<TopoDS_Edge> longest;
+    double longestLength = 0.0;
+    for (TopExp_Explorer explorer(outer, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(explorer.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        if (const double length = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)); length > longestLength) {
+            longest = edge;
+            longestLength = length;
+        }
+    }
+    if (!longest || longestLength < kMatchTolerance) {
+        return std::nullopt;
+    }
+    const BRepAdaptor_Curve curve(*longest);
+    const double middle = (curve.FirstParameter() + curve.LastParameter()) / 2.0;
+    gp_Pnt point;
+    gp_Vec tangent;
+    curve.D1(middle, point, tangent);
+    const std::optional<gp_Dir> normal = normalAt(face, BRepAdaptor_Curve2d(*longest, face).Value(middle));
+    if (!normal) {
+        return std::nullopt;
+    }
+    const gp_Vec across = gp_Vec(*normal).Crossed(tangent);
+    if (across.Magnitude() < 1e-12) {
+        return std::nullopt;
+    }
+    const gp_Dir inward(across);
+    const double step = longestLength * kRimProbeShare;
+    for (const gp_Dir& candidate : {inward, inward.Reversed()}) {
+        const BRepClass_FaceClassifier classifier(face, point.Translated(gp_Vec(candidate) * step),
+                                                  Precision::Confusion());
+        if (classifier.State() == TopAbs_IN) {
+            return gp_Ax1(point, candidate);
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<TopoDS_Face> flatFaceAlong(const TopoDS_Shape& shape, const TopoDS_Edge& edge)
 {
     NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> facesOf;
@@ -354,6 +458,7 @@ std::optional<TopoDS_Edge> blendSource(const TopoDS_Shape& shape, const std::vec
     if (!point || edges.empty() || size <= 0.0) {
         return std::nullopt;
     }
+    const ShapeChangeLock lock;
     try {
         switch (blend) {
         case Blend::Fillet: {
@@ -434,7 +539,7 @@ ViewBlockers::ViewBlockers(std::shared_ptr<const pick::RayScene> rays, const std
 
 ViewBlockers::~ViewBlockers() = default;
 
-bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const
+bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer, double viewerDistance) const
 {
     const pick::Point origin{point.X(), point.Y(), point.Z()};
     const pick::Point direction{towardViewer.X(), towardViewer.Y(), towardViewer.Z()};
@@ -444,6 +549,9 @@ bool ViewBlockers::blocks(const gp_Pnt& point, const gp_Dir& towardViewer) const
     double from = 0.0;
     const std::vector<bool>* shown = m_faces->shown.empty() ? nullptr : &m_faces->shown;
     while (const std::optional<pick::Hit> hit = m_faces->scene->first(origin, direction, from, shown)) {
+        if (hit->distance >= viewerDistance) {
+            return false;
+        }
         if (hit->distance > m_faces->margins[hit->face]) {
             return true;
         }

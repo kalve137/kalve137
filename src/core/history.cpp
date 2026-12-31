@@ -5,24 +5,29 @@
 
 #include "core/serialization.h"
 
+#include "log/log.h"
+
 #include <algorithm>
 #include <charconv>
 #include <exception>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace kalve137::core {
 
 namespace {
 
+constexpr const char* kForeignShapesMark = "foreign";
+
 std::optional<int> versionNumber(const std::filesystem::path& file)
 {
     if (file.extension() != kDesignExtension) {
         return std::nullopt;
     }
-    const std::string stem = file.stem().string();
+    const std::string stem = log::utf8(file.stem());
     if (stem.size() < 2 || stem.front() != 'v') {
         return std::nullopt;
     }
@@ -34,7 +39,28 @@ std::optional<int> versionNumber(const std::filesystem::path& file)
     return number;
 }
 
+bool isDesign(const std::filesystem::path& file)
+{
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    return std::ranges::equal(log::utf8(file.extension()), std::string_view(kDesignExtension), {}, lower);
+}
+
 } // namespace
+
+std::optional<FileStamp> stampOf(const std::filesystem::path& file)
+{
+    std::error_code error;
+    FileStamp stamp;
+    stamp.size = std::filesystem::file_size(file, error);
+    if (error) {
+        return std::nullopt;
+    }
+    stamp.time = std::filesystem::last_write_time(file, error);
+    if (error) {
+        return std::nullopt;
+    }
+    return stamp;
+}
 
 std::filesystem::path historyFolder(const std::filesystem::path& design)
 {
@@ -74,21 +100,55 @@ std::vector<Version> versions(const std::filesystem::path& design)
     return result;
 }
 
-void pruneShapes(const std::filesystem::path& design)
+void setForeignHistoryAside(const std::filesystem::path& design)
 {
-    std::vector<std::filesystem::path> files{design};
-    for (const Version& version : versions(design)) {
-        files.push_back(version.path);
-    }
-    std::set<std::string> used;
-    try {
-        for (const std::filesystem::path& file : files) {
-            used.merge(peekDesign(file).shapes);
-        }
-    } catch (const std::exception&) {
+    const std::filesystem::path folder = historyFolder(design);
+    std::error_code error;
+    if (std::filesystem::exists(design, error) || !std::filesystem::exists(folder, error)) {
         return;
     }
-    pruneShapeFolder(shapeFolder(design), used);
+    std::filesystem::path aside;
+    int number = 0;
+    do {
+        aside = folder;
+        aside += "." + std::to_string(++number);
+    } while (std::filesystem::exists(aside, error));
+    std::filesystem::rename(folder, aside);
+}
+
+void keepForeignShapes(const std::filesystem::path& design)
+{
+    const std::filesystem::path folder = shapeFolder(design);
+    std::error_code error;
+    if (!std::filesystem::exists(design, error) && std::filesystem::exists(folder, error)) {
+        writeFileAtomically(folder / kForeignShapesMark, {});
+    }
+}
+
+void pruneShapes(const std::filesystem::path& design)
+{
+    std::error_code error;
+    if (std::filesystem::exists(shapeFolder(design) / kForeignShapesMark, error)) {
+        return;
+    }
+    const std::filesystem::path folder = shapeFolder(design);
+    try {
+        std::set<std::string> used = peekDesign(design).shapes;
+        for (const Version& version : versions(design)) {
+            used.merge(peekDesign(version.path).shapes);
+        }
+        if (unusedShapes(folder, used).empty()) {
+            return;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::absolute(design).parent_path())) {
+            if (isDesign(entry.path())) {
+                used.merge(peekDesign(entry.path()).shapes);
+            }
+        }
+        pruneShapeFolder(folder, used);
+    } catch (const std::exception& unreadable) {
+        K137_INFO(Io, "Unused shapes stay: {}", unreadable.what());
+    }
 }
 
 } // namespace kalve137::core

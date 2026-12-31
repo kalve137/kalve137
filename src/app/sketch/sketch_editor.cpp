@@ -20,6 +20,7 @@
 #include "sketch/dimension.h"
 #include "sketch/dimension_layout.h"
 #include "sketch/draft.h"
+#include "sketch/edit.h"
 #include "sketch/offset.h"
 #include "sketch/profiles.h"
 #include "sketch/select.h"
@@ -49,7 +50,7 @@ namespace kalve137::app {
 using namespace sketch_editor_detail;
 
 SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProjection& projection, QObject* parent)
-    : QObject(parent), m_session(session), m_scene(scene), m_projection(projection), m_view(&projection.view()),
+    : QObject(parent), m_session(session), m_scene(scene), m_projection(projection), m_view(projection.view()),
       m_viewport(projection.viewport())
 {
     viewer::OcctViewWidget* view = m_view;
@@ -61,9 +62,9 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
     m_recentValues = new RecentValuesMenu(
         m_valueEditor, [this] { return m_valueQuantity; },
         [this](double value) {
-            m_valueEditor->setText(formatValue(value));
+            showValue(value, {});
             m_valueEditor->selectAll();
-            previewValue(m_valueEditor->text());
+            previewValue();
         });
     m_valueNames = new NameCompleter(m_valueEditor, [this]() -> std::optional<core::ParameterValues> {
         if (!m_valueTakesNames) {
@@ -77,7 +78,7 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
             return;
         }
         m_valueNames->hide();
-        const TypedValue typed = readTyped(m_valueEditor->text(), m_valueQuantity, valueNames());
+        const TypedValue typed = enteredValue();
         if (typed.error) {
             if (m_valueTakesNames) {
                 m_valueError->showError(*typed.error);
@@ -123,6 +124,7 @@ SketchEditor::SketchEditor(DesignSession& session, const Scene& scene, ViewProje
         connect(viewport, &render::Viewport::capturedDoubleClick, this, &SketchEditor::onDoubleClick);
         connect(viewport, &render::Viewport::mouseMoved, this,
                 [this](QPointF pos, Qt::MouseButtons buttons, Qt::KeyboardModifiers) { onMove(pos, buttons); });
+        connect(viewport, &render::Viewport::mouseLeft, this, &SketchEditor::dropHover);
         connect(viewport, &render::Viewport::cameraChanged, this, &SketchEditor::onCameraChanged);
         return;
     }
@@ -394,7 +396,7 @@ QString SketchEditor::solveSummary() const
     if (!isActive()) {
         return {};
     }
-    if (!m_solve.solved || !m_solve.conflicting.empty()) {
+    if (isBroken()) {
         return tr("Over-constrained");
     }
     if (m_solve.dof == 0) {
@@ -512,9 +514,6 @@ void SketchEditor::seed()
 {
     const core::SketchFeature* data = feature();
     m_current = data->sketch;
-    if (data->projections.empty()) {
-        return;
-    }
     const auto state = m_session.model().sketches.find(m_sketchId);
     if (state == m_session.model().sketches.end()) {
         return;
@@ -570,7 +569,9 @@ void SketchEditor::onPress(QPointF pos, Qt::KeyboardModifiers modifiers)
         break;
     }
     case Tool::Line:
-        clickLine(snapAt(*p));
+        if (!refusesLineAngle()) {
+            clickLine(snapAt(*p));
+        }
         break;
     case Tool::Rectangle:
         clickRectangle(snapAt(*p));
@@ -738,7 +739,7 @@ void SketchEditor::onMove(QPointF pos, Qt::MouseButtons buttons)
             const int side = sketch::offsetSide(current(), *chain, *p);
             if (side != 0 && side != m_offsetSide) {
                 m_offsetSide = side;
-                previewValue(m_valueEditor->text());
+                previewValue();
             }
         }
     }
@@ -764,6 +765,14 @@ void SketchEditor::onMove(QPointF pos, Qt::MouseButtons buttons)
         redrawHover();
     }
     redrawPreview();
+}
+
+void SketchEditor::dropHover()
+{
+    if (m_hover != 0) {
+        m_hover = 0;
+        redrawHover();
+    }
 }
 
 void SketchEditor::onDoubleClick(QPointF pos)
@@ -830,13 +839,19 @@ void SketchEditor::clickSelect(const Hit& hit, Qt::KeyboardModifiers modifiers)
 
 bool SketchEditor::commit(const QString& label, sketch::Sketch candidate)
 {
+    if (candidate == current()) {
+        redraw();
+        return true;
+    }
+    const bool repairs = isBroken() && sketch::addsNothing(current(), candidate);
     const sketch::SolveResult result = sketch::solve(candidate);
-    if (!result.solved || !result.conflicting.empty()) {
+    if (!repairs && (!result.solved || !result.conflicting.empty())) {
         emit message(tr("That would over-constrain the sketch"));
         redraw();
         return false;
     }
-    if (result.redundant.size() > m_solve.redundant.size()) {
+    const bool sameConstraints = candidate.constraints() == current().constraints();
+    if (!repairs && !sameConstraints && result.redundant.size() > m_solve.redundant.size()) {
         emit message(tr("That constraint is already implied by others"));
         redraw();
         return false;

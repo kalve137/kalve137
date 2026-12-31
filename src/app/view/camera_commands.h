@@ -9,7 +9,10 @@
 
 #include <QObject>
 #include <QPoint>
+#include <QPointF>
+#include <QRectF>
 
+#include <Bnd_Box.hxx>
 #include <gp_Ax3.hxx>
 
 #include <functional>
@@ -37,13 +40,16 @@ public:
 
     static constexpr double kEmptySceneHalfSize = 60.0;
 
-    CameraCommands(viewer::OcctViewWidget& view, render::Viewport* viewport, std::function<bool()> sceneIsEmpty,
+    CameraCommands(viewer::OcctViewWidget* view, render::Viewport* viewport, std::function<bool()> sceneIsEmpty,
                    QObject* parent);
 
-    void home(Move move);
+    void home(Move move, const Bnd_Box& bounds = {});
     void standardView(camera::StandardView view);
     void fit(Move move);
     void lookAt(const gp_Ax3& plane);
+    QRectF viewCubeRect() const;
+    bool facesStandardView() const;
+    void turnView(camera::ViewTurn way);
     void saveView();
     bool hasSavedView() const;
     void restoreSavedView();
@@ -61,8 +67,14 @@ public:
 
 signals:
     void menuRequested(QPoint globalPosition);
+    void tapped(QPointF position);
 
 private:
+    void level();
+    void centerOnSurface();
+    void faceCube(const camera::Vec3& back);
+    const camera::Camera& target() const;
+    void flyTo(const camera::Camera& end);
     void change(Move move, const std::function<void(camera::Camera&)>& edit);
     void fitTo(camera::Camera& camera);
     void fitOldView();

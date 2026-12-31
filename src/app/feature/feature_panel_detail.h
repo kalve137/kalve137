@@ -18,6 +18,7 @@ class ValueEdit;
 namespace kalve137::app::feature_panel_detail {
 
 inline constexpr double kMatchTolerance = 1e-3;
+inline constexpr double kMinLength = 0.001;
 inline constexpr double kMaxLength = 100000.0;
 
 ValueEdit* makeLengthBox(double value, double minimum, QWidget* parent);

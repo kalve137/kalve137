@@ -4,14 +4,13 @@
 #pragma once
 
 #include "app/view/scene.h"
+#include "geometry/measure.h"
 
 #include <AIS_InteractiveObject.hxx>
-#include <gp_Pnt.hxx>
 
 #include <QWidget>
 
 #include <optional>
-#include <utility>
 #include <vector>
 
 class QLabel;
@@ -39,9 +38,10 @@ signals:
 
 private:
     void onSelectionChanged();
-    using Span = std::optional<std::pair<gp_Pnt, gp_Pnt>>;
+    using Span = std::optional<geometry::StraightSpan>;
 
-    void refresh();
+    void measurePicks();
+    void showMeasured();
     void clearOverlay();
     void showPicks(const Span& span);
     void showOldOverlay(const Span& span);
@@ -54,7 +54,10 @@ private:
     viewer::OcctViewWidget* m_view;
     bool m_active = false;
     std::vector<Pick> m_picks;
+    geometry::Measured m_measured;
     QLabel* m_selection = nullptr;
+    QLabel* m_name = nullptr;
+    QLabel* m_value = nullptr;
     QLabel* m_results = nullptr;
     std::vector<Handle(AIS_InteractiveObject)> m_overlay;
 };

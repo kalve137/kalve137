@@ -12,6 +12,7 @@
 #include "app/view/camera_commands.h"
 #include "app/view/pick.h"
 #include "app/view/scene.h"
+#include "app/view/view_projection.h"
 #include "app/view/viewport_picker.h"
 #include "camera/camera.h"
 #include "camera/math.h"
@@ -42,6 +43,7 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPointF>
+#include <QPolygonF>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSize>
@@ -56,6 +58,7 @@
 #include <gp_Vec.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -80,6 +83,10 @@ constexpr int kOrbitTimeoutMs = 120000;
 constexpr double kPercentile = 0.95;
 constexpr double kBytesPerMegabyte = 1024.0 * 1024.0;
 constexpr double kFirstPressStep = 20.0;
+constexpr std::array kHoverSpots{QPointF(0.5, 0.5), QPointF(0.4, 0.5), QPointF(0.6, 0.5),
+                                 QPointF(0.5, 0.4), QPointF(0.5, 0.6), QPointF(0.3, 0.3),
+                                 QPointF(0.7, 0.3), QPointF(0.3, 0.7), QPointF(0.7, 0.7)};
+constexpr double kCubeClickZoom = 4.0;
 
 struct ColdBuild {
     double ms = 0.0;
@@ -173,6 +180,80 @@ std::pair<Qt::MouseButton, Qt::KeyboardModifiers> orbitGesture(camera::Navigatio
     return {Qt::MiddleButton, Qt::NoModifier};
 }
 
+bool drawFirstFrame(MainWindow& window)
+{
+    if (window.viewport() != nullptr) {
+        return drawFrame(window).has_value();
+    }
+    window.oldView()->setFrameTiming(true);
+    const bool drawn = drawFrame(window).has_value();
+    window.oldView()->setFrameTiming(false);
+    return drawn;
+}
+
+std::optional<QPointF> spotOverBody(const DesignSession& session, const ViewProjection& projection)
+{
+    std::vector<QPointF> spots;
+    spots.reserve(kHoverSpots.size());
+    for (const QPointF& share : kHoverSpots) {
+        spots.emplace_back(projection.canvas()->width() * share.x(), projection.canvas()->height() * share.y());
+    }
+    std::size_t covered = spots.size();
+    for (const core::Body& body : session.model().bodies) {
+        if (covered == 0) {
+            break;
+        }
+        if (!session.isBodyVisible(body.key())) {
+            continue;
+        }
+        const snapshot::Mesh mesh = geometry::meshBody(body.shape);
+        std::vector<QPointF> screen;
+        screen.reserve(mesh.vertices.size());
+        for (const snapshot::Point& vertex : mesh.vertices) {
+            screen.push_back(projection.toScreen(gp_Pnt(vertex[0], vertex[1], vertex[2])));
+        }
+        for (const snapshot::Triangle& triangle : mesh.triangles) {
+            const QPolygonF shown{screen[triangle[0]], screen[triangle[1]], screen[triangle[2]]};
+            const auto hit =
+                std::find_if(spots.begin(), spots.begin() + static_cast<std::ptrdiff_t>(covered),
+                             [&](const QPointF& spot) { return shown.containsPoint(spot, Qt::OddEvenFill); });
+            covered = static_cast<std::size_t>(hit - spots.begin());
+        }
+    }
+    return covered < spots.size() ? std::optional(spots[covered]) : std::nullopt;
+}
+
+std::optional<double> firstHover(MainWindow& window, const DesignSession& session)
+{
+    const auto* projection = window.findChild<ViewProjection*>();
+    const std::optional<QPointF> spot = projection != nullptr ? spotOverBody(session, *projection) : std::nullopt;
+    if (!spot) {
+        K137_WARN(App, "Bench found no body under its hover spots, input_ms is left out");
+        return std::nullopt;
+    }
+    QWidget& canvas = *projection->canvas();
+    const bool picksOnMove = window.viewport() != nullptr;
+    bool answered = picksOnMove;
+    QObject frames;
+    if (!picksOnMove) {
+        QObject::connect(window.oldView(), &viewer::OcctViewWidget::rendered, &frames, [&] { answered = true; });
+    }
+    QElapsedTimer timer;
+    timer.start();
+    sendMouse(canvas, QEvent::MouseMove, *spot, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    const bool hit = waitFor([&] { return answered; }) && window.picks()->hovered();
+    const double ms = elapsedMs(timer);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&canvas, &leave);
+    QApplication::processEvents();
+    if (!hit) {
+        K137_WARN(App, "Bench hovered nothing at {:.0f}, {:.0f}, input_ms is left out", spot->x(), spot->y());
+        return std::nullopt;
+    }
+    K137_INFO(App, "Bench hovered a body at {:.0f}, {:.0f} in {:.1f} ms", spot->x(), spot->y(), ms);
+    return ms;
+}
+
 std::optional<double> firstPress(MainWindow& window)
 {
     render::Viewport* view = window.viewport();
@@ -189,6 +270,8 @@ std::optional<double> firstPress(MainWindow& window)
     const QPointF moved = middle + QPointF(kFirstPressStep, 0.0);
     QApplication::processEvents();
     view->benchFrame();
+    view->setCamera(view->camera());
+    const std::uint64_t idPasses = view->idPasses();
     QElapsedTimer timer;
     timer.start();
     sendMouse(*view, QEvent::MouseButtonPress, middle, button, button, modifiers);
@@ -197,7 +280,43 @@ std::optional<double> firstPress(MainWindow& window)
     const double ms = elapsedMs(timer);
     sendMouse(*view, QEvent::MouseButtonRelease, moved, button, Qt::NoButton, modifiers);
     commands.setNavigation(saved);
-    return frame ? std::optional(ms) : std::nullopt;
+    return frame && view->idPasses() > idPasses ? std::optional(ms) : std::nullopt;
+}
+
+struct CubeClick {
+    double pressMs = 0.0;
+    double clickMs = 0.0;
+};
+
+std::optional<CubeClick> cubeClick(MainWindow& window, double zoom)
+{
+    render::Viewport* view = window.viewport();
+    if (view == nullptr) {
+        return std::nullopt;
+    }
+    CameraCommands& commands = *window.cameraCommands();
+    const camera::Camera saved = commands.camera();
+    commands.navigate(
+        [&](camera::Camera& camera, const camera::Viewport&) { return camera.setScale(saved.scale() / zoom); });
+    const QPointF cube = view->viewCubeRect().center();
+    QApplication::processEvents();
+    view->benchFrame();
+    QElapsedTimer timer;
+    timer.start();
+    sendMouse(*view, QEvent::MouseButtonPress, cube, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    const double pressMs = elapsedMs(timer);
+    QApplication::processEvents();
+    view->benchFrame();
+    timer.restart();
+    sendMouse(*view, QEvent::MouseButtonRelease, cube, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    const std::optional<double> frame = view->benchFrame();
+    const double clickMs = elapsedMs(timer);
+    const bool turning = commands.isAnimating();
+    commands.navigate([&](camera::Camera& camera, const camera::Viewport&) {
+        camera = saved;
+        return true;
+    });
+    return frame && turning ? std::optional(CubeClick{.pressMs = pressMs, .clickMs = clickMs}) : std::nullopt;
 }
 
 Orbit orbit(MainWindow& window)
@@ -253,15 +372,28 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
     QElapsedTimer timer;
     timer.start();
     window.openDesignAt(design);
+    window.waitUntilOpened();
     QApplication::processEvents();
     const double loadMs = elapsedMs(timer);
     const auto* session = window.findChild<DesignSession*>();
+    std::optional<double> firstFrameMs;
+    std::optional<double> inputMs;
+    if (drawFirstFrame(window)) {
+        firstFrameMs = elapsedMs(timer);
+        if (const std::optional<double> hoverMs = firstHover(window, *session)) {
+            inputMs = *firstFrameMs + *hoverMs;
+        }
+    } else {
+        K137_WARN(App, "Bench could not draw a frame after the open, first_frame_ms and input_ms are left out");
+    }
     const ColdBuild cold = buildColdSnapshots(session->model());
     const bool selected = selectForBench(window);
     SketchEditor* sketch = openDenseSketch(window, *requested);
     const bool ghost = sketch == nullptr && openGhostExtrude(window);
 
     const std::optional<double> pressMs = firstPress(window);
+    const std::optional<CubeClick> fitClick = cubeClick(window, 1.0);
+    const std::optional<CubeClick> zoomedClick = cubeClick(window, kCubeClickZoom);
     const Orbit timed = orbit(window);
     const std::optional<std::pair<double, double>> redrawMs =
         sketch != nullptr ? timeSketchRedraw(window, *sketch) : std::nullopt;
@@ -316,8 +448,21 @@ int runBenchOrbit(const StartupOptions& options, const std::filesystem::path& de
         result.insert("camera_median_ms", percentile(timed.cameraMs, 0.5));
         result.insert("camera_p95_ms", percentile(timed.cameraMs, kPercentile));
     }
+    if (firstFrameMs) {
+        result.insert("first_frame_ms", *firstFrameMs);
+    }
+    if (inputMs) {
+        result.insert("input_ms", *inputMs);
+    }
     if (pressMs) {
         result.insert("first_press_ms", *pressMs);
+    }
+    if (fitClick) {
+        result.insert("cube_click_fit_ms", fitClick->clickMs);
+    }
+    if (zoomedClick) {
+        result.insert("cube_press_zoomed_ms", zoomedClick->pressMs);
+        result.insert("cube_click_zoomed_ms", zoomedClick->clickMs);
     }
     return writeResult(result, out);
 }

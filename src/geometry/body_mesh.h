@@ -7,11 +7,12 @@
 
 #include <TopoDS_Shape.hxx>
 
+#include <functional>
 #include <vector>
 
 namespace kalve137::geometry {
 
-snapshot::Mesh meshBody(const TopoDS_Shape& shape);
+snapshot::Mesh meshBody(const TopoDS_Shape& shape, const std::function<bool()>& stopped = {});
 std::vector<snapshot::Polyline> edgeLines(const TopoDS_Shape& shape);
 
 } // namespace kalve137::geometry
