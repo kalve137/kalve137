@@ -167,13 +167,16 @@ SketchGeometry buildSketches(std::span<const snapshot::Sketch> sketches, const S
     return geometry;
 }
 
-ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Point& origin)
+std::vector<OverlayVertex> placeActiveFill(const ActiveSketch& sketch, const snapshot::Point& origin)
 {
-    ActiveGeometry geometry;
-    const snapshot::SketchProfiles& profiles = sketch.profiles;
+    std::vector<OverlayVertex> fill;
+    if (sketch.profiles == nullptr) {
+        return fill;
+    }
+    const snapshot::SketchProfiles& profiles = *sketch.profiles;
     const VertexColor profileColor = vertexColor(sketch.profileColor);
     const std::size_t count = std::min(profiles.triangles.size(), profiles.profiles.size());
-    geometry.profiles.reserve(count * 3);
+    fill.reserve(count * 3);
     for (std::size_t t = 0; t < count; ++t) {
         const snapshot::Triangle& triangle = profiles.triangles[t];
         if (profiles.profiles[t] >= profiles.count ||
@@ -181,10 +184,15 @@ ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Poi
             continue;
         }
         for (const std::uint32_t at : triangle) {
-            geometry.profiles.push_back(
-                {.position = relativePosition(profiles.vertices[at], origin), .color = profileColor});
+            fill.push_back({.position = relativePosition(profiles.vertices[at], origin), .color = profileColor});
         }
     }
+    return fill;
+}
+
+ActiveGeometry placeActiveSketch(const ActiveSketch& sketch, const snapshot::Point& origin)
+{
+    ActiveGeometry geometry;
     geometry.lines = placeStrokes(sketch.strokes, origin);
     for (const SketchTriangle& arrow : sketch.arrows) {
         const VertexColor color = vertexColor(arrow.color);

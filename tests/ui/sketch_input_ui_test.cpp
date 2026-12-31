@@ -344,6 +344,19 @@ TEST_F(SketchInputTest, HoverColorsTheLineUnderTheCursorAndDropsItOnLeave)
     EXPECT_TRUE(paintsNear(*ui, line, hoverColor()));
     leaveCanvas(*ui);
     EXPECT_FALSE(paintsNear(*ui, line, hoverColor())) << "out of the canvas";
+
+    const auto drawn = [&] { return ui->viewport()->activeSketchDraw(); };
+    const render::ActiveSketchDraw plain = drawn();
+    ASSERT_FALSE(plain.profiles.empty());
+    ui->move(ui->at(line));
+    EXPECT_NE(drawn().revision, plain.revision);
+    EXPECT_EQ(drawn().fillRevision, plain.fillRevision) << "a hover uploads no fill";
+    const gp_Pnt pin(50.0, 0.0, 0.0);
+    ui->move(ui->at(pin));
+    ui->press(ui->at(pin));
+    ui->move(ui->at(gp_Pnt(54.0, 6.0, 0.0)), Qt::LeftButton);
+    EXPECT_NE(drawn().fillRevision, plain.fillRevision) << "a moved curve does";
+    ui->release(ui->at(gp_Pnt(54.0, 6.0, 0.0)));
 }
 
 TEST_F(SketchInputTest, LeavingTheCanvasKeepsAPreviewADragAndADimensionEdit)

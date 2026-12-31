@@ -59,6 +59,7 @@ inline constexpr quint32 kPositionStride = sizeof(Position);
 inline constexpr quint32 kOverlayLineStride = sizeof(OverlayLine);
 inline constexpr quint32 kOverlayVertexStride = sizeof(OverlayVertex);
 inline constexpr quint32 kDatumLineStride = sizeof(DatumLine);
+inline constexpr std::size_t kActiveLineBlock = 256;
 inline constexpr quint32 kMarkerStride = sizeof(Marker);
 inline constexpr float kWindowDepthUnit = 1.0F / static_cast<float>(1 << 24);
 inline constexpr int kPostCorners = 3;

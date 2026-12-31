@@ -181,9 +181,11 @@ private:
         Owned<QRhiShaderResourceBindings> idProfileBindings;
     };
     struct ActiveGpu {
-        std::uint64_t revision = 0;
+        std::uint64_t fillRevision = 0;
         Geometry profiles;
+        std::uint64_t revision = 0;
         Geometry lines;
+        std::vector<DatumLine> heldLines;
         Geometry arrows;
         std::uint64_t previewRevision = 0;
         Geometry previewLines;
@@ -288,6 +290,7 @@ private:
     bool refreshMarkers(const MarkerDraw& markers, QRhiResourceUpdateBatch* updates);
     bool refreshSketches(const SketchDraw& sketches, QRhiResourceUpdateBatch* updates);
     bool createSketchShared();
+    bool refreshActiveLines(std::span<const DatumLine> lines, QRhiResourceUpdateBatch* updates);
     bool refreshActiveSketch(const ActiveSketchDraw& sketch, QRhiResourceUpdateBatch* updates);
     void drawActiveSketch(QRhiCommandBuffer* buffer, const QRhiViewport& viewport) const;
     bool refreshAnnotations(const AnnotationDraw& annotations, double ratio, AnnotationGpu& text,
