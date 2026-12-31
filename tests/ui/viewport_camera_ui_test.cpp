@@ -120,6 +120,9 @@ TEST_F(ViewportTest, ViewCommandsMoveTheCamera)
     EXPECT_LT(camera::distance(scene.gravityPoint(commands.camera(), viewport), canvas->sceneBounds()->center()), 1e-6)
         << "gravity point is the middle of a part that is whole in view";
 
+    camera::Navigation middleOrbits = commands.navigation();
+    middleOrbits.preset = camera::NavigationPreset::MiddleOrbitsCtrlPans;
+    commands.setNavigation(middleOrbits);
     const QPointF middle(canvas->width() / 2.0, canvas->height() / 2.0);
     QWheelEvent wheel(middle, canvas->mapToGlobal(middle), QPoint(), QPoint(0, 2 * kWheelStep), Qt::NoButton,
                       Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -337,16 +340,9 @@ TEST_F(ViewportTest, OrbitsAroundTheDepthUnderTheCursor)
     waitForCamera(commands);
     const camera::Navigation saved = commands.navigation();
     camera::Navigation aroundCursor = saved;
+    aroundCursor.preset = camera::NavigationPreset::MiddleOrbitsCtrlPans;
     aroundCursor.orbitAroundCursor = true;
     commands.setNavigation(aroundCursor);
-    const Qt::MouseButton button =
-        camera::gestureFor(saved.preset, camera::MiddleButton, camera::NoModifier) == camera::Gesture::Orbit
-            ? Qt::MiddleButton
-            : Qt::RightButton;
-    const Qt::KeyboardModifiers modifiers;
-    ASSERT_TRUE(camera::gestureFor(saved.preset,
-                                   button == Qt::MiddleButton ? camera::MiddleButton : camera::RightButton,
-                                   camera::NoModifier) == camera::Gesture::Orbit);
     const app::SnapshotNavigationScene scene(*canvas);
 
     const auto orbitFrom = [&](QPointF from) {
@@ -356,18 +352,14 @@ TEST_F(ViewportTest, OrbitsAroundTheDepthUnderTheCursor)
         const camera::Vec3 pivot = surface ? *surface : scene.gravityPoint(commands.camera(), viewport);
         const camera::ScreenPoint before = commands.camera().project(pivot, viewport);
         const std::uint64_t passes = canvas->idPasses();
-        QMouseEvent press(QEvent::MouseButtonPress, from, canvas->mapToGlobal(from), button, button, modifiers);
-        QApplication::sendEvent(canvas, &press);
+        sendMouse(*canvas, QEvent::MouseButtonPress, from, Qt::MiddleButton, Qt::MiddleButton);
         EXPECT_LE(canvas->idPasses(), passes + 1) << "press draws at most one id pass";
         for (int step = 1; step <= 3; ++step) {
-            const QPointF to = from + QPointF(15.0 * step, -10.0 * step);
-            QMouseEvent move(QEvent::MouseMove, to, canvas->mapToGlobal(to), Qt::NoButton, button, modifiers);
-            QApplication::sendEvent(canvas, &move);
+            sendMouse(*canvas, QEvent::MouseMove, from + QPointF(15.0 * step, -10.0 * step), Qt::NoButton,
+                      Qt::MiddleButton);
         }
         EXPECT_LE(canvas->idPasses(), passes + 1) << "drag reads no more ids";
-        QMouseEvent release(QEvent::MouseButtonRelease, from, canvas->mapToGlobal(from), button, Qt::NoButton,
-                            modifiers);
-        QApplication::sendEvent(canvas, &release);
+        sendMouse(*canvas, QEvent::MouseButtonRelease, from, Qt::MiddleButton, Qt::NoButton);
         const camera::ScreenPoint after = commands.camera().project(pivot, viewport);
         EXPECT_LT(std::hypot(after.x - before.x, after.y - before.y), 1.0) << "pivot stays put on screen";
         return surface.has_value();
