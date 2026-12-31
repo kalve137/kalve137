@@ -20,6 +20,8 @@ struct ImportedStep {
     int surfaceParts = 0;
 };
 
+bool isStepFile(const std::filesystem::path& path);
+
 core::ImportFeature importFeature(const std::filesystem::path& path, std::vector<geometry::StepPart> parts);
 
 ImportedStep readStepForImport(const std::filesystem::path& path, const geometry::ProgressCallback& progress = {});

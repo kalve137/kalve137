@@ -49,6 +49,7 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -184,17 +185,15 @@ ImportedStep readStepInBackground(QWidget* parent, const std::filesystem::path& 
     ImportDialog dialog(parent, toQString(path.filename()), [&] { stop = true; });
     QEventLoop loop;
     QTimer poll;
-    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
-        if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            loop.quit();
-            return;
-        }
+    poll.start(kImportPollMs);
+    while (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        const QEventLoop::ProcessEventsFlags heard =
+            dialog.isVisible() ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents;
+        loop.processEvents(heard | QEventLoop::WaitForMoreEvents);
         if (const double done = fraction; done > 0.0) {
             dialog.setFraction(done);
         }
-    });
-    poll.start(kImportPollMs);
-    loop.exec();
+    }
     return task.get();
 }
 
@@ -497,9 +496,14 @@ void MainWindow::newDesign()
         return;
     }
     cancelOpening();
+    showUntitled(core::Document{});
+}
+
+void MainWindow::showUntitled(core::Document document)
+{
     leaveModes();
     hideSurfaceParts();
-    m_session->reset(core::Document{}, {});
+    m_session->reset(std::move(document), {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
 
@@ -510,7 +514,9 @@ void MainWindow::openDesign()
     }
     const QString folder = m_project ? toQString(m_project->root()) : defaultFolder();
     const QString file = dimmed(this, [&] {
-        return QFileDialog::getOpenFileName(this, tr("Open Design"), folder, tr("Kalve 137 design (*.k137)"));
+        return QFileDialog::getOpenFileName(this, tr("Open Design"), folder,
+                                            tr("Designs and STEP files (*.k137 *.step *.stp)") + ";;" +
+                                                tr("Kalve 137 design (*.k137)") + ";;" + tr("STEP (*.step *.stp)"));
     });
     if (!file.isEmpty()) {
         rememberFolder(toPath(file).parent_path());
@@ -545,7 +551,7 @@ void MainWindow::openRequestedDesign()
     if (!m_requestedDesign || !isVisible()) {
         return;
     }
-    if (m_offeringRecoveries || QApplication::activeModalWidget() != nullptr) {
+    if (m_offeringRecoveries || m_readingStep || QApplication::activeModalWidget() != nullptr) {
         QTimer::singleShot(kOpenPollMs, this, &MainWindow::openRequestedDesign);
         return;
     }
@@ -592,6 +598,10 @@ void MainWindow::openDesignWhenShown(const std::filesystem::path& path)
 void MainWindow::openDesignAt(const std::filesystem::path& path)
 {
     m_opensWhenShown = false;
+    if (isStepFile(path)) {
+        openStepAt(path);
+        return;
+    }
     const QString fileName = toQString(path.filename());
     Opening opening{.name = fileName,
                     .failureTitle = tr("Open Failed"),
@@ -615,6 +625,17 @@ void MainWindow::openDesignAt(const std::filesystem::path& path)
         prepareDesign(*design, progress);
         return design;
     });
+}
+
+void MainWindow::openStepAt(const std::filesystem::path& path)
+{
+    cancelOpening();
+    std::optional<ImportedStep> imported = readStep(path);
+    m_opened = imported.has_value();
+    if (imported) {
+        showUntitled(core::Document{});
+        addImport(path, std::move(*imported));
+    }
 }
 
 void MainWindow::startOpening(Opening opening, std::function<std::unique_ptr<LoadedDesign>(LoadProgress&)> job)
@@ -765,10 +786,7 @@ void MainWindow::openSample()
         reportFailure(this, tr("Open Failed"), error);
         return;
     }
-    leaveModes();
-    hideSurfaceParts();
-    m_session->reset(std::move(document), {});
-    m_cameraCommands->home(CameraCommands::Move::Jump);
+    showUntitled(std::move(document));
 }
 
 void MainWindow::newProject()
@@ -892,22 +910,28 @@ void MainWindow::importStep()
     }
     const std::filesystem::path path = toPath(file);
     rememberFolder(path.parent_path());
+    if (std::optional<ImportedStep> imported = readStep(path)) {
+        addImport(path, std::move(*imported));
+    }
+}
+
+std::optional<ImportedStep> MainWindow::readStep(const std::filesystem::path& path)
+{
     statusBar()->showMessage(tr("Importing %1...").arg(toQString(path.filename())));
-    ImportedStep imported;
     QElapsedTimer timer;
     timer.start();
+    const QScopedValueRollback reading(m_readingStep, true);
     try {
-        imported = readStepInBackground(this, path);
+        ImportedStep imported = readStepInBackground(this, path);
+        K137_INFO(Io, "Read {}: {} ms on the worker", log::utf8(path.filename()), timer.elapsed());
+        return imported;
     } catch (const geometry::ImportCanceled&) {
         statusBar()->showMessage(tr("Import canceled"), kMessageTimeoutMs);
-        return;
     } catch (const std::exception& error) {
         statusBar()->clearMessage();
         reportFailure(this, tr("Import Failed"), error);
-        return;
     }
-    K137_INFO(Io, "Read {}: {} ms on the worker", log::utf8(path.filename()), timer.elapsed());
-    addImport(path, std::move(imported));
+    return std::nullopt;
 }
 
 void MainWindow::addImport(const std::filesystem::path& path, ImportedStep imported)

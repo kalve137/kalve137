@@ -169,8 +169,7 @@ std::vector<std::filesystem::path> stepFiles(const std::filesystem::path& input)
         return files;
     }
     for (const auto& entry : std::filesystem::recursive_directory_iterator(input, error)) {
-        const QString extension = QString::fromStdU16String(entry.path().extension().u16string()).toLower();
-        if (entry.is_regular_file(error) && (extension == ".step" || extension == ".stp")) {
+        if (entry.is_regular_file(error) && isStepFile(entry.path())) {
             files.push_back(entry.path());
         }
     }

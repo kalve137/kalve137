@@ -20,6 +20,12 @@ constexpr double kReadShare = 0.75;
 
 } // namespace
 
+bool isStepFile(const std::filesystem::path& path)
+{
+    const QString ending = QString::fromStdU16String(path.extension().u16string()).toLower();
+    return ending == ".step" || ending == ".stp";
+}
+
 core::ImportFeature importFeature(const std::filesystem::path& path, std::vector<geometry::StepPart> parts)
 {
     return {QString::fromStdU16String(path.filename().u16string()).toStdString(), std::move(parts)};

@@ -30,6 +30,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- Open Design takes STEP files too and starts new design from them
 - Kalve 137 starts with new view. Start with `--view old` to use old view
 - Middle button pans and Shift with it orbits by default. Mouse scheme picked in Preferences stays
 - Finishing sketch returns view to where it was before
@@ -77,6 +78,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Saving design keeps imported parts that other designs in its folder use
 - Save As and Export ask before they replace file when Kalve 137 adds ending to typed name
 - STEP files import with any letters in name
+- Opening damaged design or file of another kind shows plain message
 - STL exports to folders and files with any letters in name
 - Log file is written with any letters in Windows user name
 - Default buttons are highlighted, including Save Zip and Restore

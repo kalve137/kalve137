@@ -687,6 +687,12 @@ json parseDesign(const std::string& text)
     return root;
 }
 
+[[noreturn]] void refuseJson(const json::exception& error)
+{
+    K137_INFO(Io, "The design file is damaged: {}", error.what());
+    throw std::runtime_error("The design file is damaged");
+}
+
 } // namespace
 
 bool savesTheSame(const FeatureData& a, const FeatureData& b)
@@ -767,7 +773,7 @@ Document fromJson(const std::string& text, ShapeStore& shapes)
         }
         return document;
     } catch (const json::exception& error) {
-        throw std::runtime_error(std::string("The design file is damaged: ") + error.what());
+        refuseJson(error);
     }
 }
 
@@ -840,7 +846,7 @@ DesignInfo peekDesign(const std::filesystem::path& path)
         }
         return info;
     } catch (const json::exception& error) {
-        throw std::runtime_error(std::string("The design file is damaged: ") + error.what());
+        refuseJson(error);
     }
 }
 
