@@ -14,6 +14,7 @@
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
@@ -26,10 +27,12 @@
 #include <gp_Vec.hxx>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <utility>
 
@@ -82,6 +85,82 @@ Vec2 positiveSide(const Sketch& sketch, const Curve& curve, Vec2 at)
 {
     const Vec2 first = sketch.point(curve.points[0])->pos;
     return curve.kind == CurveKind::Line ? leftOf(sketch.point(curve.points[1])->pos - first) : first - at;
+}
+
+using Triangle = std::array<std::uint32_t, 3>;
+using RimPoints = std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>>;
+
+RimPoints rimPoints(const TopoDS_Face& face, const Handle(Poly_Triangulation)& triangulation,
+                    const TopLoc_Location& location, std::uint32_t base, std::vector<snapshot::Point>& vertices)
+{
+    RimPoints rims;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+        const BRepAdaptor_Curve curve(edge);
+        const Handle(Poly_PolygonOnTriangulation) nodes =
+            BRep_Tool::PolygonOnTriangulation(edge, triangulation, location);
+        if (curve.GetType() != GeomAbs_Circle || nodes.IsNull() || !nodes->HasParameters()) {
+            continue;
+        }
+        for (int i = 1; i < nodes->NbNodes(); ++i) {
+            const double from = nodes->Parameter(i);
+            const double sweep = nodes->Parameter(i + 1) - from;
+            const int pieces = snapshot::arcPieces(std::abs(sweep));
+            std::vector<std::uint32_t> points;
+            for (int piece = 1; piece < pieces; ++piece) {
+                const gp_Pnt at = curve.Value(from + (sweep * piece / pieces));
+                points.push_back(static_cast<std::uint32_t>(vertices.size()));
+                vertices.push_back({at.X(), at.Y(), at.Z()});
+            }
+            const std::uint32_t first = base + static_cast<std::uint32_t>(nodes->Node(i) - 1);
+            const std::uint32_t last = base + static_cast<std::uint32_t>(nodes->Node(i + 1) - 1);
+            if (points.empty()) {
+                continue;
+            }
+            rims[{last, first}] = {points.rbegin(), points.rend()};
+            rims[{first, last}] = std::move(points);
+        }
+    }
+    return rims;
+}
+
+bool splitAtRim(const Triangle& triangle, const std::vector<snapshot::Point>& vertices, RimPoints& rims,
+                std::vector<Triangle>& parts)
+{
+    const auto across = [&](std::uint32_t from, std::uint32_t to) {
+        const snapshot::Point& a = vertices[from];
+        const snapshot::Point& b = vertices[to];
+        return gp_Vec(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    };
+    for (std::size_t side = 0; side < triangle.size(); ++side) {
+        const std::uint32_t from = triangle.at(side);
+        const std::uint32_t to = triangle.at((side + 1) % triangle.size());
+        const std::uint32_t apex = triangle.at((side + 2) % triangle.size());
+        const auto rim = rims.find({from, to});
+        if (rim == rims.end()) {
+            continue;
+        }
+        const std::vector<std::uint32_t> points = std::move(rim->second);
+        rims.erase(rim);
+        rims.erase({to, from});
+        const gp_Vec chord = across(from, to);
+        const bool outside =
+            chord.Crossed(across(from, points[points.size() / 2])).Dot(chord.Crossed(across(from, apex))) < 0.0;
+        if (outside) {
+            parts.push_back(triangle);
+        }
+        const std::uint32_t center = outside ? to : apex;
+        std::uint32_t last = from;
+        for (const std::uint32_t point : points) {
+            parts.push_back({center, last, point});
+            last = point;
+        }
+        if (!outside) {
+            parts.push_back({center, last, to});
+        }
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -279,6 +358,8 @@ snapshot::SketchProfiles profileTriangles(const std::vector<TopoDS_Face>& profil
             const gp_XYZ node = triangulation->Node(i).Transformed(placement).XYZ();
             result.vertices.push_back({node.X(), node.Y(), node.Z()});
         }
+        RimPoints rims = rimPoints(face, triangulation, location, base, result.vertices);
+        std::vector<Triangle> parts;
         const bool flipped = (face.Orientation() == TopAbs_REVERSED) != placement.IsNegative();
         for (int i = 1; i <= triangulation->NbTriangles(); ++i) {
             int a = 0;
@@ -288,11 +369,17 @@ snapshot::SketchProfiles profileTriangles(const std::vector<TopoDS_Face>& profil
             if (flipped) {
                 std::swap(b, c);
             }
-            result.triangles.push_back({base + static_cast<std::uint32_t>(a - 1),
-                                        base + static_cast<std::uint32_t>(b - 1),
-                                        base + static_cast<std::uint32_t>(c - 1)});
-            result.profiles.push_back(static_cast<std::uint32_t>(index));
+            parts.push_back({base + static_cast<std::uint32_t>(a - 1), base + static_cast<std::uint32_t>(b - 1),
+                             base + static_cast<std::uint32_t>(c - 1)});
+            while (!parts.empty()) {
+                const Triangle part = parts.back();
+                parts.pop_back();
+                if (!splitAtRim(part, result.vertices, rims, parts)) {
+                    result.triangles.push_back(part);
+                }
+            }
         }
+        result.profiles.resize(result.triangles.size(), static_cast<std::uint32_t>(index));
     }
     return result;
 }
