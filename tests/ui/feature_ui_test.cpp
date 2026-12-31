@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "app/feature/feature_panel.h"
 #include "app/session/design_session.h"
 #include "app/session/step_import.h"
 #include "app/shell/main_window.h"
@@ -32,6 +33,7 @@
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTest>
@@ -82,6 +84,44 @@ TEST_F(FeatureTest, FilletsAnEdge)
     EXPECT_NEAR(volume(*ui), kBlockVolume - removed, kTolerance) << ui->state().dump(2);
     EXPECT_EQ(faces(*ui), 7);
     expectHealthy();
+}
+
+TEST_F(FeatureTest, KeysInARowPreviewOnceAndEnterTakesWhatIsTyped)
+{
+    if (ui->viewport() == nullptr) {
+        GTEST_SKIP() << "Typing is the same in both views";
+    }
+    int previews = 0;
+    QObject::connect(ui->window().findChild<app::FeaturePanel*>(), &app::FeaturePanel::previewed, &ui->window(),
+                     [&previews] { ++previews; });
+    for (const bool atArrow : {false, true}) {
+        SCOPED_TRACE(atArrow ? "box at the arrow" : "box in the panel");
+        ui->trigger("Fillet");
+        ui->click(kTopFrontEdge);
+        ui->settle(kPreviewWaitMs);
+        auto* box = qobject_cast<QLineEdit*>(atArrow ? ui->focused() : ui->field("Radius"));
+        ASSERT_NE(box, nullptr);
+        EXPECT_EQ(box->objectName() == "canvasInput", atArrow);
+        box->setFocus();
+        ui->settle(kPreviewWaitMs);
+        box->selectAll();
+        previews = 0;
+        QTest::keyClicks(box, "25");
+        EXPECT_EQ(previews, 0) << "A key previews at once";
+        EXPECT_TRUE(QTest::qWaitFor([&previews] { return previews > 0; }));
+        ui->settle(kPreviewWaitMs);
+        EXPECT_EQ(previews, 1);
+        EXPECT_FALSE(ui->button("OK")->isEnabled()) << "Radius is larger than the block";
+
+        box->selectAll();
+        previews = 0;
+        QTest::keyClicks(box, "2");
+        QTest::keyClick(box, Qt::Key_Return);
+        EXPECT_EQ(previews, 1) << "Enter decides on a preview of what is typed";
+        EXPECT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
+        EXPECT_NEAR(volume(*ui), kBlockVolume - ((4.0 - std::numbers::pi) * kBlockWidth), kTolerance);
+        ui->trigger("Undo");
+    }
 }
 
 TEST_F(FeatureTest, FilletsTwoSetsWithTheirOwnRadius)

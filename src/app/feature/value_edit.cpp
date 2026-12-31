@@ -21,6 +21,7 @@ namespace kalve137::app {
 namespace {
 
 constexpr int kRefusedDecimals = 6;
+constexpr int kTypingPauseMs = 150;
 
 } // namespace
 
@@ -63,8 +64,11 @@ core::ExpressionError outOfRange(double value, core::Quantity quantity, const QS
 }
 
 ValueEdit::ValueEdit(core::Quantity quantity, double value, QWidget* parent)
-    : QLineEdit(parent), m_quantity(quantity), m_value(value), m_committed(value)
+    : QLineEdit(parent), m_quantity(quantity), m_value(value), m_committed(value), m_pause(new QTimer(this))
 {
+    m_pause->setSingleShot(true);
+    m_pause->setInterval(kTypingPauseMs);
+    connect(m_pause, &QTimer::timeout, this, &ValueEdit::previewTyped);
     setObjectName("valueEdit");
     setToolTip(tr("Type a value or an expression, such as 30/2 or 1in"));
     showValue();
@@ -77,13 +81,24 @@ ValueEdit::ValueEdit(core::Quantity quantity, double value, QWidget* parent)
         if (m_error != nullptr) {
             m_error->dismiss();
         }
-        const TypedValue typed = entered();
-        setInvalid(typed.error.has_value());
-        const double value = valueOf(typed);
-        if (!typed.error && whole(value) && allows(value)) {
-            preview(value, turnsAround(typed));
-        }
+        setInvalid(entered().error.has_value());
+        m_pause->start();
     });
+}
+
+bool ValueEdit::isPreviewWaiting() const
+{
+    return m_pause->isActive();
+}
+
+void ValueEdit::previewTyped()
+{
+    m_pause->stop();
+    const TypedValue typed = entered();
+    const double value = valueOf(typed);
+    if (!typed.error && whole(value) && allows(value)) {
+        preview(value, turnsAround(typed));
+    }
 }
 
 void ValueEdit::acceptNames(ParameterSource source)
@@ -269,6 +284,7 @@ void ValueEdit::preview(double value, bool turned)
 
 bool ValueEdit::commit()
 {
+    m_pause->stop();
     if (m_completer != nullptr) {
         m_completer->hide();
     }
@@ -382,6 +398,13 @@ void ValueEdit::step(int steps)
     showValue();
     selectAll();
     emit valueChanged(m_value);
+}
+
+void previewFocusedValue(const QWidget& window)
+{
+    if (auto* focused = qobject_cast<ValueEdit*>(window.focusWidget()); focused && focused->isPreviewWaiting()) {
+        focused->previewTyped();
+    }
 }
 
 bool commitFocusedValue(const QWidget& window)

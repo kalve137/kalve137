@@ -208,6 +208,7 @@ void FeaturePanel::setHandleIncrements(double length, double angle)
 
 QString FeaturePanel::unsavedTool()
 {
+    previewFocusedValue(*window());
     if (m_previewTimer->isActive()) {
         updatePreview();
     }
@@ -657,7 +658,7 @@ void FeaturePanel::accept()
     if (!commitFocusedValue(*window())) {
         return;
     }
-    if (isActive() && openOperation() != nullptr && m_previewTimer->isActive()) {
+    if (isActive() && !core::savesTheSame(*m_data, m_previewed)) {
         updatePreview();
     }
     if (!isActive() || !m_ok->isEnabled()) {
@@ -879,6 +880,7 @@ void FeaturePanel::updatePreview()
     m_error->setText(error);
     m_selection->setText(selectionText());
     m_ok->setEnabled(resolved.complete && status.health != core::FeatureHealth::Failed);
+    m_previewed = *m_data;
     const double previewMs = elapsedMs(start);
     K137_TRACE(App, "Previewed {} in {:.1f} ms, {:.1f} ms of it recompute", feature.name, previewMs, recomputeMs);
     emit previewed(previewMs, recomputeMs);

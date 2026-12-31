@@ -207,6 +207,7 @@ private:
     DistanceHandle* m_secondHandle = nullptr;
     DistanceHandle* m_thirdHandle = nullptr;
     QTimer* m_previewTimer = nullptr;
+    core::FeatureData m_previewed;
 };
 
 } // namespace kalve137::app

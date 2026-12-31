@@ -11,6 +11,7 @@
 #include <optional>
 
 class QLabel;
+class QTimer;
 
 namespace kalve137::app {
 
@@ -52,6 +53,8 @@ public:
     const QString& expression() const { return m_expression; }
     void setExpression(const QString& canonical);
     bool commit();
+    bool isPreviewWaiting() const;
+    void previewTyped();
 
 signals:
     void valueChanged(double value);
@@ -94,8 +97,10 @@ private:
     NameCompleter* m_completer = nullptr;
     FieldError* m_error = nullptr;
     QLabel* m_mark = nullptr;
+    QTimer* m_pause = nullptr;
 };
 
+void previewFocusedValue(const QWidget& window);
 bool commitFocusedValue(const QWidget& window);
 
 } // namespace kalve137::app
