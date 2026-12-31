@@ -367,14 +367,20 @@ std::uint32_t entryOf(const Segment& segment)
     return static_cast<std::uint32_t>(segment.packed[0]) | (static_cast<std::uint32_t>(segment.packed[1]) << 8);
 }
 
+bool masksHover(const DrawList& list)
+{
+    return !list.highlight.overlayHoverFaces.empty() && luminanceOf(encodedOf(list.frame.background)) >= kNearWhite;
+}
+
 std::optional<PixelRect> haloBounds(const DrawList& list)
 {
     constexpr double kMargin = 2.0;
     constexpr float kNearW = 1e-6F;
     const HighlightDraw& highlight = list.highlight;
-    const bool masked = highlight.wireFill && !highlight.hoveredFaces.empty();
+    const bool wireMasked = highlight.wireFill && !highlight.hoveredFaces.empty();
+    const bool hoverMasked = masksHover(list);
     const Frame& frame = list.frame;
-    if ((highlight.lines.empty() && !masked) || frame.width <= 0 || frame.height <= 0) {
+    if ((highlight.lines.empty() && !wireMasked && !hoverMasked) || frame.width <= 0 || frame.height <= 0) {
         return std::nullopt;
     }
     const PixelRect whole{.x = 0, .y = 0, .width = frame.width, .height = frame.height};
@@ -404,8 +410,13 @@ std::optional<PixelRect> haloBounds(const DrawList& list)
         add(segment.start, lineReach);
         add(segment.end, lineReach);
     }
-    if (masked) {
+    if (wireMasked) {
         for (const Position& position : highlight.hoveredFaces) {
+            add(position, kMargin);
+        }
+    }
+    if (hoverMasked) {
+        for (const Position& position : highlight.overlayHoverFaces) {
             add(position, kMargin);
         }
     }

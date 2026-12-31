@@ -51,6 +51,9 @@ constexpr double kRimScale = 80.0;
 constexpr double kEyeHeight = 160.0;
 constexpr int kRimSamples = 20;
 constexpr double kPulledIn = 6.0;
+constexpr int kHoverLift = 15;
+constexpr QPointF kArrowHead{0.0, 26.0};
+constexpr QPointF kBesideArrow{24.0, 0.0};
 constexpr int kGridSamples = 60;
 constexpr int kLineSamples = 50;
 constexpr int kLineContrast = 12;
@@ -397,21 +400,43 @@ TEST_F(PanelPickPairTest, AHoveredFaceStaysBrightOverTheGridWhereThePreviewTookI
     ASSERT_TRUE(canvas->grid().settings().visible);
     startBlock(*ui, false);
     lookFrom(*ui, kEyeHeight);
-    ui->trigger("Press Pull");
-    ui->click(kTopFace);
-    ui->fill("Distance", "-6", false);
-    ui->move(kAway);
-    const QPointF gone = ui->at(gp_Pnt(kBlockWidth / 2, (kBlockDepth / 2) - 1.0, kBlockHeight - 1.0));
-    const QRgb plain = medianAt(ui->canvasImage(), gone);
-    ui->move(ui->at(gp_Pnt(kBlockWidth / 2, 6, kBlockHeight - 2.0)));
-    const QRgb hovered = medianAt(ui->canvasImage(), gone);
-    ui->save("press pull hover");
-    ASSERT_EQ(canvas->chunks().highlight().hovered.size(), 1U);
-    const QRgb expected = toward({1.0F, 1.0F, 1.0F}, plain, render::kHoverStep);
-    std::printf("hovered %s, expected %s\n", hex(hovered).c_str(), hex(expected).c_str());
-    EXPECT_LE(gapOf(expected, hovered), kRuleTolerance);
-}
+    const SchemeReset reset;
+    for (const auto& [scheme, theme] :
+         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+        app::theme::setScheme(scheme);
+        ui->trigger("Press Pull");
+        ui->click(kTopFace);
+        ui->fill("Distance", QString::number(-kPulledIn), false);
+        ui->move(kAway);
+        const QImage rest = ui->canvasImage();
+        ui->move(ui->at(gp_Pnt(kBlockWidth / 2, 6, kBlockHeight - 2.0)));
+        const QImage side = ui->canvasImage();
+        ui->save(std::string("press pull hover ") + theme);
+        ASSERT_EQ(canvas->chunks().highlight().hovered.size(), 1U) << theme;
+        const QPointF gone = ui->at(gp_Pnt(kBlockWidth / 2, (kBlockDepth / 2) - 1.0, kBlockHeight - 1.0));
+        const QPointF left = ui->at(gp_Pnt(kBlockWidth / 2, 0, 2.0));
+        for (const auto& [at, what] : {std::pair{gone, "over the canvas"}, std::pair{left, "over the body"}}) {
+            const QRgb plain = medianAt(rest, at);
+            const QRgb hovered = medianAt(side, at);
+            const QRgb expected = rgbOf(render::highlighted(encodedOf(plain), true, false));
+            std::printf("%s %s: rest %s, hovered %s, expected %s\n", theme, what, hex(plain).c_str(),
+                        hex(hovered).c_str(), hex(expected).c_str());
+            EXPECT_LE(gapOf(expected, hovered), kRuleTolerance) << theme << " " << what;
+            EXPECT_GE(gapOf(plain, hovered), kHoverLift) << theme << " " << what << ": hover shows";
+        }
 
+        ui->move(ui->at(gp_Pnt(-6, -kBlockDepth / 2, kBlockHeight - 2.0)));
+        const QImage front = ui->canvasImage();
+        const QPointF arrow = ui->at(gp_Pnt(0, 0, kBlockHeight - kPulledIn)) + kArrowHead;
+        EXPECT_GE(gapOf(medianAt(rest, arrow + kBesideArrow), medianAt(front, arrow + kBesideArrow)), kHoverLift)
+            << theme << ": hovered face lies behind the arrow";
+        EXPECT_LE(gapOf(medianAt(rest, arrow), medianAt(front, arrow)), kColorTolerance)
+            << theme << ": and leaves the arrow alone";
+        ui->move(kAway);
+        ui->key(Qt::Key_Escape);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << theme;
+    }
+}
 using PanelPickTest = UiTest;
 
 TEST_F(PanelPickTest, TheFacePressPullMovedShowsOverTheGrid)

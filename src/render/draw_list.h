@@ -340,6 +340,7 @@ struct PixelRect {
 
     bool operator==(const PixelRect&) const = default;
 };
+bool masksHover(const DrawList& list);
 std::optional<PixelRect> haloBounds(const DrawList& list);
 
 std::vector<camera::Box> bodyBounds(const snapshot::Scene& scene);

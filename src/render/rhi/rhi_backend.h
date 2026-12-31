@@ -338,6 +338,7 @@ private:
     Owned<QRhiGraphicsPipeline> m_overlayFill;
     Owned<QRhiGraphicsPipeline> m_overlayLines;
     Owned<QRhiGraphicsPipeline> m_overlayHoverFill;
+    Owned<QRhiGraphicsPipeline> m_overlayHoverMask;
     Owned<QRhiGraphicsPipeline> m_gridlessMark;
     Owned<QRhiShaderResourceBindings> m_haloBindings;
     Owned<QRhiShaderResourceBindings> m_maskBindings;
@@ -364,6 +365,7 @@ private:
     Owned<QRhiGraphicsPipeline> m_activeLines;
     Owned<QRhiGraphicsPipeline> m_annotationQuads;
     Owned<QRhiGraphicsPipeline> m_handleArrows;
+    Owned<QRhiGraphicsPipeline> m_handleArrowsOverHover;
     Owned<QRhiGraphicsPipeline> m_handleGuides;
     Owned<QRhiGraphicsPipeline> m_handleOutlines;
     HandleGpu m_handles;
@@ -381,6 +383,7 @@ private:
     ActiveGpu m_active;
     bool m_hiddenPass = false;
     bool m_wireFill = false;
+    bool m_hoverMasked = false;
     bool m_postNeeded = false;
     PixelRect m_postRect;
     QRhiTexture* m_resolved = nullptr;

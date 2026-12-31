@@ -873,6 +873,14 @@ TEST(HaloBounds, ReachesTheHaloAroundTheHighlightOnly)
     EXPECT_FALSE(haloBounds(list)) << "hovered face pushes nothing outside Wireframe";
     list.highlight.wireFill = true;
     EXPECT_EQ(haloBounds(list), (PixelRect{.x = 98, .y = 35, .width = 17, .height = 17}));
+
+    list.highlight.hoveredFaces = {};
+    list.highlight.overlayHoverFaces = faces;
+    list.frame.background = {.red = 0.2F, .green = 0.2F, .blue = 0.2F};
+    EXPECT_FALSE(haloBounds(list)) << "on a dark canvas the hover blends toward white";
+    list.frame.background = {.red = 0.9F, .green = 0.9F, .blue = 0.9F};
+    EXPECT_EQ(haloBounds(list), (PixelRect{.x = 98, .y = 35, .width = 17, .height = 17}))
+        << "on a near-white canvas every pixel takes its own direction";
 }
 
 TEST(Light, FollowsTheLookFormula)
