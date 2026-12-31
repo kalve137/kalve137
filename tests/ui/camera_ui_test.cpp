@@ -359,7 +359,7 @@ camera::Navigation preset(camera::NavigationPreset value)
 
 camera::Navigation freeOrbit()
 {
-    camera::Navigation navigation;
+    camera::Navigation navigation = preset(camera::NavigationPreset::MiddleOrbitsCtrlPans);
     navigation.constrainedOrbit = false;
     navigation.orbitAroundCursor = false;
     return navigation;
@@ -402,8 +402,8 @@ TEST_F(CameraTest, NavigatorMovesLikeTheOldViewForEachGesture)
         expectSameMoves(*ui, aroundCursor, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
                         "orbit around the cursor" + projection);
 
-        expectSameMoves(*ui, camera::Navigation{}, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
-                        "default orbit" + projection);
+        expectSameMoves(*ui, preset(camera::NavigationPreset::MiddleOrbitsCtrlPans), perspective,
+                        drag(Qt::MiddleButton, Qt::NoModifier), "default orbit" + projection);
     }
 }
 
@@ -419,8 +419,9 @@ TEST_F(CameraTest, ConstrainedOrbitLevelsARolledViewLikeTheOldView)
         constrained.constrainedOrbit = true;
         expectSameMoves(*ui, constrained, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
                         "rolled constrained orbit" + projection, kRollDegrees, level);
-        expectSameMoves(*ui, camera::Navigation{}, perspective, drag(Qt::MiddleButton, Qt::NoModifier),
-                        "rolled default orbit" + projection, kRollDegrees, level);
+        expectSameMoves(*ui, preset(camera::NavigationPreset::MiddleOrbitsCtrlPans), perspective,
+                        drag(Qt::MiddleButton, Qt::NoModifier), "rolled default orbit" + projection, kRollDegrees,
+                        level);
     }
 }
 
@@ -490,7 +491,8 @@ TEST_F(CameraTest, AModifierChangeMidDragSwitchesGestureLikeTheOldView)
                  {{Step::Kind::Move, QPointF(60, -90), Qt::NoButton, Qt::MiddleButton, Qt::ControlModifier},
                   {Step::Kind::Move, QPointF(20, -60), Qt::NoButton, Qt::MiddleButton, Qt::ControlModifier}});
     for (const bool perspective : {false, true}) {
-        expectSameMoves(*ui, camera::Navigation{}, perspective, steps, perspective ? "perspective" : "orthographic");
+        expectSameMoves(*ui, preset(camera::NavigationPreset::MiddleOrbitsCtrlPans), perspective, steps,
+                        perspective ? "perspective" : "orthographic");
     }
 }
 

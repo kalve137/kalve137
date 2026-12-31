@@ -15,7 +15,7 @@ enum class NavigationPreset {
 };
 
 struct Navigation {
-    NavigationPreset preset = NavigationPreset::MiddleOrbitsCtrlPans;
+    NavigationPreset preset = NavigationPreset::MiddlePansShiftOrbits;
     bool reverseZoom = false;
     bool zoomToCursor = true;
     bool orbitAroundCursor = true;

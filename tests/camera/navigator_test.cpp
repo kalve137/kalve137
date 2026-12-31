@@ -140,6 +140,9 @@ TEST(Navigator, ZoomToCursorKeepsThePointUnderTheCursor)
 TEST(Navigator, OrbitTurnsAroundTheGravityPointAndPanShifts)
 {
     Navigator navigator;
+    Navigation navigation;
+    navigation.preset = NavigationPreset::MiddleOrbitsCtrlPans;
+    navigator.setNavigation(navigation);
     Camera camera = started(Projection::Orthographic);
     const double reach = distance(camera.center(), Vec3{});
     navigator.buttons({400, 300}, MiddleButton, NoModifier);
@@ -158,9 +161,11 @@ TEST(Navigator, OrbitTurnsAroundTheGravityPointAndPanShifts)
     EXPECT_FALSE(navigator.isGestureActive());
 }
 
-TEST(Navigator, DefaultsToConstrainedOrbitAroundTheCursor)
+TEST(Navigator, DefaultsToMiddlePanAndConstrainedShiftOrbitAroundTheCursor)
 {
     const Navigation defaults;
+    EXPECT_EQ(gestureFor(defaults.preset, MiddleButton, NoModifier), Gesture::Pan);
+    EXPECT_EQ(gestureFor(defaults.preset, MiddleButton, Shift), Gesture::Orbit);
     EXPECT_TRUE(defaults.constrainedOrbit);
     EXPECT_TRUE(defaults.orbitAroundCursor);
 }
@@ -172,6 +177,7 @@ TEST(Navigator, ConstrainedOrbitLevelsARolledView)
     for (const Projection projection : {Projection::Orthographic, Projection::Perspective}) {
         Navigator navigator;
         Navigation navigation;
+        navigation.preset = NavigationPreset::MiddleOrbitsCtrlPans;
         navigation.constrainedOrbit = true;
         navigation.orbitAroundCursor = true;
         navigator.setNavigation(navigation);

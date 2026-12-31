@@ -31,6 +31,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 ### Changed
 
 - Kalve 137 starts with new view. Start with `--view old` to use old view
+- Middle button pans and Shift with it orbits by default. Mouse scheme picked in Preferences stays
 - Finishing sketch returns view to where it was before
 - Look at sketch plane preference has clearer name
 - Editing dimension opens value box in place of its label
