@@ -87,6 +87,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Features stay on face they were made on when earlier pick is removed or pattern changes
 - Cut from face sketch goes into body
 - Line tool angle box stays clear of line
+- Undo in open sketch stops where sketch was opened instead of taking back earlier features
 - Status bar hint returns after menu closes
 - Dialogs show only close button
 - Third-Party Notices open wider

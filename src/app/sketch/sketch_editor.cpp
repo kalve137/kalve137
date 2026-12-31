@@ -159,6 +159,7 @@ void SketchEditor::begin(core::FeatureId sketch)
         m_sketchId = 0;
         return;
     }
+    m_session.beginUndoScope();
     seed();
     m_tool = Tool::Select;
     m_repick = 0;
@@ -184,6 +185,7 @@ void SketchEditor::end()
     clearObjects(m_objects);
     clearObjects(m_preview);
     m_sketchId = 0;
+    m_session.endUndoScope();
     m_before.reset();
     m_drawCache.reset();
     m_repick = 0;

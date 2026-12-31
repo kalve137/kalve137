@@ -18,8 +18,11 @@ public:
 
     void push(std::string label, const Document& before);
 
-    bool canUndo() const { return !m_undo.empty(); }
-    bool canRedo() const { return !m_redo.empty(); }
+    void beginScope() { m_scope = Scope{m_undo.size(), m_undo.size()}; }
+    void endScope() { m_scope.reset(); }
+
+    bool canUndo() const { return m_undo.size() > (m_scope ? m_scope->oldest : 0); }
+    bool canRedo() const { return !m_redo.empty() && (!m_scope || m_undo.size() < m_scope->newest); }
     std::optional<std::string> undoLabel() const;
     std::optional<std::string> redoLabel() const;
 
@@ -35,11 +38,16 @@ private:
         std::string label;
         Document snapshot;
     };
+    struct Scope {
+        std::size_t oldest = 0;
+        std::size_t newest = 0;
+    };
 
     std::vector<Entry> m_undo;
     std::vector<Entry> m_redo;
     std::size_t m_limit;
     std::optional<std::size_t> m_saved = 0;
+    std::optional<Scope> m_scope;
 };
 
 } // namespace kalve137::core

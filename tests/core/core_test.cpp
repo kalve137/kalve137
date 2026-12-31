@@ -1459,6 +1459,42 @@ TEST(UndoStack, ForgetsASaveThatFellOffTheEnd)
     EXPECT_FALSE(undo.isSaved());
 }
 
+TEST(UndoStack, ScopeKeepsUndoAndRedoToItsOwnSteps)
+{
+    Document doc;
+    UndoStack undo(3);
+    undo.push("One", doc);
+    undo.push("Two", doc);
+    undo.undo(doc);
+    undo.beginScope();
+    EXPECT_FALSE(undo.canUndo());
+    EXPECT_FALSE(undo.canRedo()) << "Two was undone before the scope began";
+    EXPECT_EQ(undo.undoLabel(), std::nullopt);
+    EXPECT_EQ(undo.redoLabel(), std::nullopt);
+    undo.endScope();
+    EXPECT_EQ(undo.undoLabel(), "One");
+    EXPECT_EQ(undo.redoLabel(), "Two");
+
+    undo.beginScope();
+    for (const char* step : {"Three", "Four", "Five"}) {
+        undo.push(step, doc);
+    }
+    for (const char* step : {"Five", "Four", "Three"}) {
+        EXPECT_EQ(undo.undoLabel(), step);
+        undo.undo(doc);
+    }
+    EXPECT_FALSE(undo.canUndo()) << "One fell off the end";
+    undo.redo(doc);
+    undo.push("Six", doc);
+    undo.undo(doc);
+    undo.undo(doc);
+    EXPECT_FALSE(undo.canUndo());
+    undo.redo(doc);
+    undo.redo(doc);
+    EXPECT_EQ(undo.undoLabel(), "Six");
+    EXPECT_FALSE(undo.canRedo());
+}
+
 TEST(Project, CreateSaveAndList)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-project";

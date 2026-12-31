@@ -18,23 +18,29 @@ void UndoStack::push(std::string label, const Document& before)
     if (m_undo.size() > m_limit) {
         m_undo.erase(m_undo.begin());
         m_saved = m_saved && *m_saved > 0 ? std::optional(*m_saved - 1) : std::nullopt;
+        if (m_scope && m_scope->oldest > 0) {
+            --m_scope->oldest;
+        }
+    }
+    if (m_scope) {
+        m_scope->newest = m_undo.size();
     }
     m_redo.clear();
 }
 
 std::optional<std::string> UndoStack::undoLabel() const
 {
-    return m_undo.empty() ? std::nullopt : std::optional(m_undo.back().label);
+    return canUndo() ? std::optional(m_undo.back().label) : std::nullopt;
 }
 
 std::optional<std::string> UndoStack::redoLabel() const
 {
-    return m_redo.empty() ? std::nullopt : std::optional(m_redo.back().label);
+    return canRedo() ? std::optional(m_redo.back().label) : std::nullopt;
 }
 
 void UndoStack::undo(Document& current)
 {
-    if (m_undo.empty()) {
+    if (!canUndo()) {
         return;
     }
     Entry entry = std::move(m_undo.back());
@@ -46,7 +52,7 @@ void UndoStack::undo(Document& current)
 
 void UndoStack::redo(Document& current)
 {
-    if (m_redo.empty()) {
+    if (!canRedo()) {
         return;
     }
     Entry entry = std::move(m_redo.back());
@@ -61,6 +67,7 @@ void UndoStack::clear()
     m_undo.clear();
     m_redo.clear();
     m_saved.reset();
+    m_scope.reset();
 }
 
 } // namespace kalve137::core

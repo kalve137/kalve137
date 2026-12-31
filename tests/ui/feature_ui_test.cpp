@@ -895,6 +895,7 @@ TEST_F(FeatureTest, UndoAndRedoNameTheStepInsideASketch)
     ui->trigger("Line");
     ui->click(gp_Pnt(-5, 0, 0));
     ui->click(gp_Pnt(5, 3, 0));
+    ui->click(gp_Pnt(5, -4, 0));
     ui->key(Qt::Key_Escape);
     for (const char* step : {"Undo", "Undo", "Redo", "Redo"}) {
         const QString menu = ui->action(step)->text().remove('&');
@@ -904,11 +905,81 @@ TEST_F(FeatureTest, UndoAndRedoNameTheStepInsideASketch)
         EXPECT_EQ(told.section(' ', 0, 0), step == std::string("Undo") ? "Undid" : "Redid") << told.toStdString();
     }
     EXPECT_EQ(ui->statusText(), QStringLiteral("Redid Line"));
+    ui->trigger("Finish Sketch");
+    for (const char* told : {"Undid Line", "Undid Line", "Undid Fillet"}) {
+        ui->trigger("Undo");
+        EXPECT_EQ(ui->statusText(), QLatin1String(told));
+    }
+}
+
+void expectUndoStaysInSketch(UiDriver& ui, core::FeatureId id)
+{
+    const auto shown = [&] { return std::get<core::SketchFeature>(ui.document().find(id)->data).sketch; };
+    ASSERT_EQ(ui.state()["sketch"], id) << ui.state().dump(2);
+    const sketch::Sketch opened = shown();
+    const std::size_t features = ui.document().features().size();
+    EXPECT_FALSE(ui.action("Undo")->isEnabled());
+    EXPECT_FALSE(ui.action("Redo")->isEnabled());
+
+    ui.trigger("Line");
+    ui.click(gp_Pnt(-5, 0, 0));
+    ui.click(gp_Pnt(5, 3, 0));
+    ui.click(gp_Pnt(5, -4, 0));
+    ui.key(Qt::Key_Escape);
+    const sketch::Sketch drawn = shown();
+    ASSERT_EQ(drawn.curves().size(), opened.curves().size() + 2) << ui.state().dump(2);
+    ui.key(Qt::Key_Z, Qt::ControlModifier);
+    ui.click(gp_Pnt(-6, -4, 0));
+    ui.key(Qt::Key_Escape);
+    ui.key(Qt::Key_Z, Qt::ControlModifier);
+    ui.key(Qt::Key_Z, Qt::ControlModifier);
+
+    EXPECT_EQ(ui.state()["sketch"], id) << ui.state().dump(2);
+    EXPECT_EQ(shown(), opened);
+    EXPECT_EQ(ui.document().features().size(), features);
+    EXPECT_FALSE(ui.action("Undo")->isEnabled());
+    EXPECT_EQ(ui.action("Undo")->text(), QStringLiteral("Undo"));
+    ui.save("undo stopped in the sketch");
+
+    ui.trigger("Redo");
+    ui.trigger("Redo");
+    EXPECT_EQ(shown(), drawn);
+    EXPECT_FALSE(ui.action("Redo")->isEnabled());
+    ui.trigger("Undo");
+    ui.trigger("Undo");
+    EXPECT_FALSE(ui.action("Undo")->isEnabled());
+}
+
+TEST_F(FeatureTest, UndoStaysInASketchOpenedFromTheTimeline)
+{
+    ui->trigger("Fillet");
+    ui->click(kTopFrontEdge);
+    ui->fill("Radius", "2");
+    const double filleted = volume(*ui);
     ui->trigger("Undo");
-    ui->trigger("Undo");
-    EXPECT_EQ(ui->statusText(), QStringLiteral("Undid Fillet"));
-    EXPECT_EQ(ui->state()["sketch"], 1) << "Sketch stays open";
-    ui->save("undid a later step");
+    ui->doubleClick(ui->timelineChip(1));
+    EXPECT_FALSE(ui->action("Redo")->isEnabled()) << "Fillet was undone before the sketch opened";
+    ui->trigger("Finish Sketch");
+    ui->trigger("Redo");
+    EXPECT_NEAR(volume(*ui), filleted, kTolerance) << ui->state().dump(2);
+
+    ui->doubleClick(ui->timelineChip(1));
+    expectUndoStaysInSketch(*ui, 1);
+    EXPECT_NEAR(volume(*ui), filleted, kTolerance) << ui->state().dump(2);
+    ui->trigger("Finish Sketch");
+    EXPECT_EQ(ui->action("Undo")->text(), QStringLiteral("Undo Fillet"));
+}
+
+TEST_F(FeatureTest, UndoStaysInANewSketch)
+{
+    ui->trigger("Create Sketch");
+    ui->click(kTopFace);
+    const core::FeatureId sketch = ui->document().features().back().id;
+    expectUndoStaysInSketch(*ui, sketch);
+    ui->trigger("Finish Sketch");
+    ui->trigger("Undo Create Sketch");
+    EXPECT_EQ(ui->document().find(sketch), nullptr);
+    EXPECT_NEAR(volume(*ui), kBlockVolume, kTolerance) << ui->state().dump(2);
 }
 
 TEST_F(FeatureTest, EscapeCancelsAFeatureWithoutChanges)
