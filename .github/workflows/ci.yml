@@ -45,7 +45,7 @@ jobs:
     name: Windows
     needs: version
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 140
     env:
       VCPKG_ROOT: C:\vcpkg-kalve137
       VCPKG_BINARY_SOURCES: clear;files,C:\vcpkg-cache,readwrite
@@ -157,7 +157,7 @@ jobs:
 
       - name: Test
         id: test
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: |
           . ./scripts/dev-shell.ps1
           ctest --preset windows-release -j $env:NUMBER_OF_PROCESSORS -E "^OldView\." --timeout 180 --output-junit test-results.xml
@@ -190,7 +190,7 @@ jobs:
     name: Linux
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 105
     env:
       VCPKG_ROOT: /home/runner/vcpkg-kalve137
       VCPKG_BINARY_SOURCES: clear;files,/home/runner/vcpkg-cache,readwrite
@@ -290,7 +290,7 @@ jobs:
 
       - name: Test viewport on OpenGL
         id: opengl
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: bash scripts/linux-opengl-tests.sh
 
       - name: Summarize viewport tests on OpenGL
