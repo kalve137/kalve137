@@ -4,6 +4,7 @@
 #include "ui_driver.h"
 
 #include "app/feature/feature_panel.h"
+#include "app/feature/value_edit.h"
 #include "app/panels/timeline_widget.h"
 #include "app/session/design_session.h"
 #include "app/shell/main_window.h"
@@ -1087,7 +1088,12 @@ void UiDriver::key(int key, Qt::KeyboardModifiers modifiers)
 
 void UiDriver::type(const QString& text)
 {
-    QTest::keyClicks(focused(), text);
+    QWidget* target = focused();
+    QTest::keyClicks(target, text);
+    const auto* box = qobject_cast<app::ValueEdit*>(target);
+    if (box != nullptr && !QTest::qWaitFor([box] { return !box->isPreviewWaiting(); })) {
+        ADD_FAILURE() << "The preview of " << text.toStdString() << " never came";
+    }
     settle();
 }
 
