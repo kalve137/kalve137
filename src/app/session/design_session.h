@@ -44,6 +44,8 @@ public:
     QString redoLabel() const;
     void undo();
     void redo();
+    void beginUndoScope() { m_undo.beginScope(); }
+    void endUndoScope() { m_undo.endScope(); }
 
     void reset(core::Document document, std::filesystem::path path);
     void adopt(LoadedDesign& design, bool dirty);
