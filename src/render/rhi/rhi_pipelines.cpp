@@ -331,6 +331,12 @@ RhiBackend::Owned<QRhiGraphicsPipeline> RhiBackend::pipelineFor(const PipelineSp
         result->setStencilFront(mark);
         result->setStencilBack(mark);
     }
+    if (spec.skipsMarked) {
+        const QRhiGraphicsPipeline::StencilOpState unmarked{.compareOp = QRhiGraphicsPipeline::Equal};
+        result->setStencilTest(true);
+        result->setStencilFront(unmarked);
+        result->setStencilBack(unmarked);
+    }
     if (spec.scissor) {
         result->setFlags(QRhiGraphicsPipeline::UsesScissor);
     }

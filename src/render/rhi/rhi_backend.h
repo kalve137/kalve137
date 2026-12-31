@@ -124,6 +124,7 @@ private:
         Geometry overlayEdges;
         Geometry overlayFaces;
         Geometry overlayHoverFaces;
+        Geometry gridlessFaces;
     };
     struct GridGpu {
         std::uint64_t revision = 0;
@@ -251,6 +252,7 @@ private:
         int targets = 1;
         bool clamp = false;
         bool marksStencil = false;
+        bool skipsMarked = false;
     };
 
     bool lacks(std::string_view part);
@@ -336,6 +338,7 @@ private:
     Owned<QRhiGraphicsPipeline> m_overlayFill;
     Owned<QRhiGraphicsPipeline> m_overlayLines;
     Owned<QRhiGraphicsPipeline> m_overlayHoverFill;
+    Owned<QRhiGraphicsPipeline> m_gridlessMark;
     Owned<QRhiShaderResourceBindings> m_haloBindings;
     Owned<QRhiShaderResourceBindings> m_maskBindings;
     Owned<QRhiShaderResourceBindings> m_goldBindings;
@@ -344,6 +347,7 @@ private:
     Owned<QRhiShaderResourceBindings> m_overlayFillBindings;
     Owned<QRhiShaderResourceBindings> m_overlayLineBindings;
     Owned<QRhiShaderResourceBindings> m_overlayHoverBindings;
+    Owned<QRhiShaderResourceBindings> m_gridlessBindings;
     Owned<QRhiGraphicsPipeline> m_gridWash;
     Owned<QRhiGraphicsPipeline> m_gridLines;
     Owned<QRhiGraphicsPipeline> m_gridText;

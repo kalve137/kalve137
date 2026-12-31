@@ -50,6 +50,10 @@ constexpr double kBothBlocks = 140.0;
 constexpr double kRimScale = 80.0;
 constexpr double kEyeHeight = 160.0;
 constexpr int kRimSamples = 20;
+constexpr double kPulledIn = 6.0;
+constexpr int kGridSamples = 60;
+constexpr int kLineSamples = 50;
+constexpr int kLineContrast = 12;
 
 enum class Shows { Edge, Face, Body };
 
@@ -406,6 +410,69 @@ TEST_F(PanelPickPairTest, AHoveredFaceStaysBrightOverTheGridWhereThePreviewTookI
     const QRgb expected = toward({1.0F, 1.0F, 1.0F}, plain, render::kHoverStep);
     std::printf("hovered %s, expected %s\n", hex(hovered).c_str(), hex(expected).c_str());
     EXPECT_LE(gapOf(expected, hovered), kRuleTolerance);
+}
+
+using PanelPickTest = UiTest;
+
+TEST_F(PanelPickTest, TheFacePressPullMovedShowsOverTheGrid)
+{
+    render::Viewport* canvas = ui->viewport();
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_TRUE(canvas->grid().settings().visible);
+    startBlock(*ui, true);
+    lookFrom(*ui, kEyeHeight);
+    const SchemeReset reset;
+    for (const auto& [scheme, theme] :
+         {std::pair{app::theme::Scheme::Dark, "dark"}, std::pair{app::theme::Scheme::Light, "light"}}) {
+        app::theme::setScheme(scheme);
+        ui->trigger("Press Pull");
+        ui->click(gp_Pnt(5, 3, 0));
+        ui->fill("Distance", QString::number(-kPulledIn), false);
+        ui->move(kAway);
+        const QImage picked = ui->canvasImage();
+        ui->save(std::string("moved below the grid ") + theme);
+        QImage alone;
+        {
+            const GridHidden hidden(*canvas);
+            ui->frame();
+            alone = ui->canvasImage();
+        }
+        const render::Highlight shown = canvas->chunks().highlight();
+        ASSERT_FALSE(shown.selectedDrawn.empty()) << theme;
+        canvas->setHighlight({});
+        ui->frame();
+        const QImage bare = ui->canvasImage();
+        canvas->setHighlight(shown);
+        ui->key(Qt::Key_Escape);
+        ASSERT_FALSE(ui->state()["featurePanel"]) << theme;
+
+        const auto pixelOf = [&](const gp_Pnt& point) { return (ui->at(point) * picked.devicePixelRatio()).toPoint(); };
+        const auto onLine = [&](QPoint pixel) {
+            return gapOf(bare.pixel(pixel), medianAt(bare, QPointF(pixel) / bare.devicePixelRatio())) >= kLineContrast;
+        };
+        int faceLines = 0;
+        int faceGap = 0;
+        int wallLines = 0;
+        int wallGap = 0;
+        for (int i = 0; i <= kGridSamples; ++i) {
+            const double x = 6.0 + (12.0 * i / kGridSamples);
+            for (int j = 0; j <= kGridSamples; ++j) {
+                const double share = static_cast<double>(j) / kGridSamples;
+                const QPoint face = pixelOf(gp_Pnt(x, -8.0 + (16.0 * share), -kPulledIn));
+                faceGap = std::max(faceGap, gapOf(picked.pixel(face), alone.pixel(face)));
+                faceLines += onLine(face) ? 1 : 0;
+                const QPoint wall = pixelOf(gp_Pnt(x, -kBlockDepth / 2, -kPulledIn - 1.0 - (2.0 * share)));
+                wallGap = std::max(wallGap, gapOf(picked.pixel(wall), bare.pixel(wall)));
+                wallLines += onLine(wall) ? 1 : 0;
+            }
+        }
+        std::printf("%s: %d face samples on grid lines, gap %d, %d wall samples on grid lines, gap %d\n", theme,
+                    faceLines, faceGap, wallLines, wallGap);
+        EXPECT_GE(faceLines, kLineSamples) << theme << ": grid lines cross the moved face";
+        EXPECT_LE(faceGap, kRuleTolerance) << theme << ": moved face keeps the picked face's color under them";
+        EXPECT_GE(wallLines, kLineSamples) << theme << ": grid lines cross the wall beside it";
+        EXPECT_LE(wallGap, kRuleTolerance) << theme << ": and the wall keeps them";
+    }
 }
 
 } // namespace

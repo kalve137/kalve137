@@ -104,6 +104,7 @@ bool RhiBackend::createShared()
     m_overlayFillBindings = bindingsFor(m_layoutTexture.get());
     m_overlayLineBindings = bindingsFor(m_layoutTexture.get());
     m_overlayHoverBindings = bindingsFor(m_layoutTexture.get());
+    m_gridlessBindings = bindingsFor(m_layoutTexture.get());
     m_datums.fillBindings = bindingsFor(m_layoutTexture.get());
     m_datums.lineBindings = bindingsFor(m_layoutTexture.get());
     m_datums.originFillBindings = bindingsWith(m_layoutTexture.get(), m_originUniforms.get());
@@ -132,9 +133,10 @@ bool RhiBackend::createShared()
         m_haloBindings != nullptr && m_maskBindings != nullptr && m_goldBindings != nullptr &&
         m_hiddenFaceBindings.at(0) != nullptr && m_hiddenFaceBindings.at(1) != nullptr &&
         m_hiddenEdgeBindings != nullptr && m_overlayFillBindings != nullptr && m_overlayLineBindings != nullptr &&
-        m_overlayHoverBindings != nullptr && m_datums.fillBindings != nullptr && m_datums.lineBindings != nullptr &&
-        m_datums.originFillBindings != nullptr && m_datums.originLineBindings != nullptr &&
-        m_datums.resetBindings != nullptr && m_datums.idFillBindings != nullptr && m_datums.idLineBindings != nullptr &&
+        m_overlayHoverBindings != nullptr && m_gridlessBindings != nullptr && m_datums.fillBindings != nullptr &&
+        m_datums.lineBindings != nullptr && m_datums.originFillBindings != nullptr &&
+        m_datums.originLineBindings != nullptr && m_datums.resetBindings != nullptr &&
+        m_datums.idFillBindings != nullptr && m_datums.idLineBindings != nullptr &&
         m_datums.originIdFillBindings != nullptr && m_datums.originIdLineBindings != nullptr;
     if (complete) {
         m_layout = std::move(layout);
@@ -213,6 +215,7 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayFill.reset();
     m_overlayLines.reset();
     m_overlayHoverFill.reset();
+    m_gridlessMark.reset();
     m_gridWash.reset();
     m_gridLines.reset();
     m_gridText.reset();
@@ -261,17 +264,25 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
     m_overlayLines = make({"dash.vert", "layer.frag", Input::Lines, Depth::LessOrEqual, 0, 0.0F, Blend::Opaque});
     m_overlayHoverFill = make({"layer.vert", "hover.frag", Input::Positions, Depth::LessOrEqual, -kFaceBiasUnits,
                                -kFaceBiasSlope, Blend::Constant});
+    m_gridlessMark = make({.vertex = "layer.vert",
+                           .fragment = "layer.frag",
+                           .input = Input::Positions,
+                           .depth = Depth::LessOrEqual,
+                           .biasUnits = -kFaceBiasUnits,
+                           .biasSlope = -kFaceBiasSlope,
+                           .blend = Blend::Hidden,
+                           .marksStencil = true});
     const bool clamped = m_rhi->isFeatureSupported(QRhi::DepthClamp);
     const char* overlay = clamped ? "grid.frag" : "grid_depth.frag";
-    const auto overlayPipeline = [&](const char* vertex, Input input, int units, float slope) {
+    const auto overlayPipeline = [&](const char* vertex, Input input, int units, float slope, bool skipsMarked) {
         return make({vertex, overlay, input, Depth::LessOrEqual, clamped ? units : 0, clamped ? slope : 0.0F,
-                     Blend::Alpha, false, 1, clamped});
+                     Blend::Alpha, false, 1, clamped, false, skipsMarked});
     };
-    m_gridWash = overlayPipeline("grid_fill.vert", Input::OverlayFill, kGridWashBiasUnits, kGridWashBiasSlope);
-    m_gridLines = overlayPipeline("grid_line.vert", Input::OverlayLines, kGridBiasUnits, kGridBiasSlope);
-    m_datumFill = overlayPipeline("grid_fill.vert", Input::OverlayFill, kGridWashBiasUnits, kGridWashBiasSlope);
+    m_gridWash = overlayPipeline("grid_fill.vert", Input::OverlayFill, kGridWashBiasUnits, kGridWashBiasSlope, true);
+    m_gridLines = overlayPipeline("grid_line.vert", Input::OverlayLines, kGridBiasUnits, kGridBiasSlope, true);
+    m_datumFill = overlayPipeline("grid_fill.vert", Input::OverlayFill, kGridWashBiasUnits, kGridWashBiasSlope, false);
     m_datumLines = make({"datum_line.vert", "datum.frag", Input::DatumLines, Depth::Write, 0, 0.0F, Blend::Alpha});
-    m_originFill = overlayPipeline("grid_fill.vert", Input::OverlayFill, 0, 0.0F);
+    m_originFill = overlayPipeline("grid_fill.vert", Input::OverlayFill, 0, 0.0F, false);
     m_originLines = make({"datum_line.vert", "datum.frag", Input::DatumLines, Depth::Write, 0, 0.0F, Blend::Alpha});
     m_depthReset = make({"post.vert", "depth_reset.frag", Input::None, Depth::Reset, 0, 0.0F, Blend::Hidden});
     m_markerDepth = make({"marker.vert", "marker.frag", Input::Markers, Depth::LessOrEqual, 0, 0.0F, Blend::Alpha});
@@ -288,16 +299,17 @@ bool RhiBackend::setTarget(QRhiRenderPassDescriptor* pass, int samples)
                                 pass, samples, m_active.lineBindings.get());
     m_annotationQuads =
         make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::Off, 0, 0.0F, Blend::Alpha});
-    m_gridText =
-        make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::LessOrEqual, 0, 0.0F, Blend::Alpha});
+    m_gridText = make({"annotation.vert", "annotation.frag", Input::Annotations, Depth::LessOrEqual, 0, 0.0F,
+                       Blend::Alpha, false, 1, false, false, true});
     return createHandlePipelines(pass, samples) && createViewCubePipelines(pass, samples) &&
            m_annotationQuads != nullptr && m_gridText != nullptr && m_activeFills != nullptr &&
            m_activeLines != nullptr && m_sketchCurves != nullptr && m_sketchProfiles != nullptr && m_edges != nullptr &&
            m_halo != nullptr && m_maskFill != nullptr && m_goldFill != nullptr && m_hiddenFaces.at(0) != nullptr &&
            m_hiddenFaces.at(1) != nullptr && m_hiddenEdges != nullptr && m_overlayFill != nullptr &&
-           m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_gridWash != nullptr &&
-           m_gridLines != nullptr && m_datumFill != nullptr && m_datumLines != nullptr && m_originFill != nullptr &&
-           m_originLines != nullptr && m_depthReset != nullptr && m_markerDepth != nullptr && m_markerTop != nullptr;
+           m_overlayLines != nullptr && m_overlayHoverFill != nullptr && m_gridlessMark != nullptr &&
+           m_gridWash != nullptr && m_gridLines != nullptr && m_datumFill != nullptr && m_datumLines != nullptr &&
+           m_originFill != nullptr && m_originLines != nullptr && m_depthReset != nullptr && m_markerDepth != nullptr &&
+           m_markerTop != nullptr;
 }
 
 bool RhiBackend::refreshMesh(const Chunk& chunk, Gpu& gpu, QRhiResourceUpdateBatch* updates)
@@ -535,7 +547,9 @@ bool RhiBackend::refreshHighlight(const HighlightDraw& highlight, QRhiResourceUp
                           upload(highlight.overlayFaces.data(), highlight.overlayFaces.size_bytes(),
                                  highlight.overlayFaces.size(), m_highlight.overlayFaces, updates) &&
                           upload(highlight.overlayHoverFaces.data(), highlight.overlayHoverFaces.size_bytes(),
-                                 highlight.overlayHoverFaces.size(), m_highlight.overlayHoverFaces, updates);
+                                 highlight.overlayHoverFaces.size(), m_highlight.overlayHoverFaces, updates) &&
+                          upload(highlight.gridlessFaces.data(), highlight.gridlessFaces.size_bytes(),
+                                 highlight.gridlessFaces.size(), m_highlight.gridlessFaces, updates);
     if (uploaded) {
         m_highlight.revision = highlight.revision;
     }
@@ -768,6 +782,9 @@ void RhiBackend::draw(QRhiCommandBuffer* buffer, QSize size) const
             buffer->setVertexInput(0, static_cast<int>(inputs.size()), inputs.data());
             buffer->draw(kEdgeCorners, gpu->segmentCount);
         }
+    }
+    if (!m_wireFill) {
+        drawFill(buffer, m_gridlessMark.get(), m_gridlessBindings.get(), m_highlight.gridlessFaces, viewport);
     }
     drawGrid(buffer, viewport);
     drawTriangles(buffer, m_overlayFill.get(), m_overlayFillBindings.get(), m_highlight.overlayFaces, viewport,

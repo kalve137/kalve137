@@ -145,6 +145,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Volume, area and center of mass are right for bodies with free-form faces, where they were up to 2 % off
 - Import turns solid that file stores inside out. Solid with no clear inside comes in as surfaces with notice instead of showing wrong volume
 - Notice after import reports when file brought in no solid
+- Face that Press Pull moves below grid keeps its color instead of fading under grid
 
 ## [0.1.0] - 2026-11-11
 
