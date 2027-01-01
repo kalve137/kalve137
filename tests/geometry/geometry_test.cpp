@@ -215,7 +215,10 @@ TEST(Geometry, ASolidStoredInsideOutIsTurnedOrRefused)
             EXPECT_NEAR(volume(*turned), *test.turned, 1e-6) << test.what;
             EXPECT_EQ(turned->IsSame(test.solid), test.stored > 0.0) << test.what;
         }
+        EXPECT_TRUE(hasOneVolume(test.solid)) << test.what;
     }
+    EXPECT_FALSE(hasOneVolume(boxWithFirstFace(FirstFace::InsideOut)));
+    EXPECT_FALSE(hasOneVolume(boxWithFirstFace(FirstFace::Missing)));
 }
 
 TEST(Modeling, BooleansThatLoseFacesFail)
@@ -882,6 +885,61 @@ TEST(Exchange, StepProductsNamedAfterShapeTypesKeepTheirNames)
 TopoDS_Shape firstOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind)
 {
     return TopExp_Explorer(shape, kind).Current();
+}
+
+TEST(Exchange, StepWithoutProductsTakesItsNamesFromSolidsAndFile)
+{
+    const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-no-product";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path file = folder / "loose.step";
+    const auto dropProducts = [&] {
+        rewrite(file, std::regex(R"(#\d+\s*=\s*(PRODUCT|SHAPE_DEFINITION_REPRESENTATION)[A-Z_]*\([^;]*;)"), "");
+    };
+    const auto dome =
+        std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "geometry" / "fixtures" / "dome_nurbs.step";
+    constexpr double kDomeVolume = 16000.0 * std::numbers::pi / 3.0;
+    constexpr double kMetersToMillimeters = 1e9;
+    struct Edit {
+        const char* from;
+        const char* to;
+        const char* name;
+        double volume;
+    };
+    for (const Edit& edit :
+         {Edit{"BREP\\(''", "BREP(''", "loose", kDomeVolume}, Edit{"BREP\\(''", "BREP('Dome'", "Dome", kDomeVolume},
+          Edit{"\\.MILLI\\.", "$$", "loose", kDomeVolume * kMetersToMillimeters}}) {
+        std::filesystem::copy_file(dome, file, std::filesystem::copy_options::overwrite_existing);
+        rewrite(file, std::regex(edit.from), edit.to);
+        dropProducts();
+        const StepContent content = readStep(file);
+        EXPECT_EQ(placesOf(content.parts), std::vector<std::string>{edit.name}) << edit.to;
+        EXPECT_EQ(content.surfaceParts, 0) << edit.to;
+        EXPECT_NEAR(volume(content.parts.front().shape) / edit.volume, 1.0, 1e-6) << edit.to;
+    }
+
+    const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
+    writeOneProduct(file, "Pair", {{"Left", box}, {"", shiftedBox(20.0)}});
+    dropProducts();
+    EXPECT_EQ(placesOf(readStep(file).parts), (std::vector<std::string>{"loose / Left", "loose / loose 2"}));
+
+    const Color blue{0.2, 0.4, 0.8};
+    writeStep({{"First", box, blue}, {"Second", shiftedBox(20.0), std::nullopt}}, file, "Kalve 137");
+    dropProducts();
+    const std::vector<StepPart> parts = readStep(file).parts;
+    ASSERT_EQ(parts.size(), 2U);
+    EXPECT_NE(parts[0].name, parts[1].name);
+    ASSERT_TRUE(parts[0].color);
+    EXPECT_NEAR(parts[0].color->blue, blue.blue, 1e-3);
+    EXPECT_FALSE(parts[1].color);
+
+    writeOneProduct(file, "Skin", {{"", firstOf(box, TopAbs_FACE)}});
+    dropProducts();
+    EXPECT_EQ(readStep(file).surfaceParts, 1);
+
+    writeOneProduct(file, "Wire", {{"", firstOf(box, TopAbs_EDGE)}});
+    dropProducts();
+    EXPECT_THROW(readStep(file), std::runtime_error);
+    std::filesystem::remove_all(folder);
 }
 
 TEST(Exchange, StepSurfacesBecomeOneBodyPerComponent)

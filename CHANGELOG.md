@@ -107,6 +107,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - STEP import keeps parts made of surfaces as bodies to view, move, color and measure
 - STEP export keeps names and colors of moved and copied bodies
 - STEP import names unnamed parts after their folder or file
+- STEP files that name no product open instead of showing error
 - Damaged shape file shows message instead of crashing Kalve 137
 - Extrude and Revolve follow their sketch profiles when size changes move them
 - Sketch on face that was selected first follows that face

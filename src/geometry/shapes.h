@@ -23,6 +23,7 @@ TopoDS_Shape makeBox(double dx, double dy, double dz);
 TopoDS_Shape makeCylinder(const gp_Pnt& baseCenter, double radius, double height);
 TopoDS_Shape cut(const TopoDS_Shape& base, const TopoDS_Shape& tool, BRepTools_History* history = nullptr);
 bool everySolidIsClosed(const TopoDS_Shape& shape);
+bool hasOneVolume(const TopoDS_Shape& solid);
 std::optional<TopoDS_Shape> turnedOutward(const TopoDS_Shape& solid);
 Bnd_Box boxAround(const TopoDS_Shape& shape, double reach = 0.0);
 Integrated volumeAndCenter(const TopoDS_Shape& shape);

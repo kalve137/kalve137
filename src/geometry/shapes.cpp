@@ -3,7 +3,9 @@
 
 #include "geometry/shapes.h"
 
+#include "geometry/body_mesh.h"
 #include "geometry/guard.h"
+#include "geometry/meshing.h"
 #include "geometry/modeling.h"
 #include "geometry/shape_history.h"
 #include "geometry/shape_lock.h"
@@ -43,10 +45,12 @@
 #include <gp_Dir2d.hxx>
 #include <gp_Pnt2d.hxx>
 #include <gp_Trsf2d.hxx>
+#include <gp_XYZ.hxx>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <numeric>
 #include <span>
 
@@ -188,6 +192,14 @@ Integrated volumeWithin(const TopoDS_Shape& shape, double precision)
     return integrate<BRepGProp_Vinert>(shape, faces, precision);
 }
 
+gp_XYZ fromOutside(const snapshot::Mesh& mesh, std::uint32_t vertex)
+{
+    const snapshot::Point& at = mesh.vertices[vertex];
+    const gp_XYZ low(mesh.low[0], mesh.low[1], mesh.low[2]);
+    const gp_XYZ size = gp_XYZ(mesh.high[0], mesh.high[1], mesh.high[2]) - low;
+    return gp_XYZ(at[0], at[1], at[2]) - (low - size);
+}
+
 bool isInsideOut(const TopoDS_Shape& solid)
 {
     BRepClass3d_SolidClassifier farAway(solid);
@@ -248,6 +260,21 @@ bool everySolidIsClosed(const TopoDS_Shape& shape)
         }
     }
     return true;
+}
+
+bool hasOneVolume(const TopoDS_Shape& solid)
+{
+    ensureMesh(solid);
+    const snapshot::Mesh mesh = meshBody(solid);
+    gp_XYZ along;
+    for (const auto& [a, b, c] : mesh.triangles) {
+        const gp_XYZ first = fromOutside(mesh, a);
+        const gp_XYZ second = fromOutside(mesh, b);
+        const gp_XYZ third = fromOutside(mesh, c);
+        along += (second - first).Crossed(third - first).Multiplied(first + second + third) / 6.0;
+    }
+    const auto [least, most] = std::minmax({along.X(), along.Y(), along.Z()});
+    return most - least <= kLostShare * std::abs(most);
 }
 
 std::optional<TopoDS_Shape> turnedOutward(const TopoDS_Shape& solid)

@@ -11,12 +11,14 @@
 
 #include <APIHeaderSection_MakeHeader.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BinTools.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <Interface_InterfaceModel.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressScope.hxx>
 #include <NCollection_DataMap.hxx>
@@ -26,7 +28,13 @@
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPCAFControl_Writer.hxx>
+#include <STEPControl_Reader.hxx>
 #include <Standard_Failure.hxx>
+#include <Standard_Transient.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepRepr_RepresentationItem.hxx>
+#include <StepShape_ManifoldSolidBrep.hxx>
+#include <StepShape_ShellBasedSurfaceModel.hxx>
 #include <StlAPI_Writer.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TCollection_ExtendedString.hxx>
@@ -41,10 +49,14 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_TShape.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
 #include <XCAFApp_Application.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <XSControl_TransferReader.hxx>
+#include <XSControl_WorkSession.hxx>
 
 #include <algorithm>
 #include <cstddef>
@@ -159,7 +171,24 @@ TopoDS_Shape shellsOf(const TopoDS_Shape& solid)
     return shells.size() == 1 ? shells.front() : compound(shells);
 }
 
-BodyMap outwardSolids(const NCollection_Sequence<TDF_Label>& roots)
+enum class SolidCheck { Side, Everything };
+
+std::optional<TopoDS_Shape> checkedSolid(const TopoDS_Shape& solid, SolidCheck check)
+{
+    try {
+        std::optional<TopoDS_Shape> body = turnedOutward(solid);
+        if (check == SolidCheck::Everything && body &&
+            (!BRepCheck_Analyzer(*body, true, true).IsValid() || !hasOneVolume(*body))) {
+            body.reset();
+        }
+        return body;
+    } catch (const Standard_Failure& failure) {
+        K137_WARN(Io, "Could not check which side of a solid is inside: {}", failure.what());
+        return check == SolidCheck::Everything ? std::nullopt : std::optional(solid);
+    }
+}
+
+BodyMap outwardSolids(const NCollection_Sequence<TDF_Label>& roots, SolidCheck check)
 {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
     for (const TDF_Label& root : roots) {
@@ -168,15 +197,9 @@ BodyMap outwardSolids(const NCollection_Sequence<TDF_Label>& roots)
         }
     }
     std::vector<std::optional<TopoDS_Shape>> turned(static_cast<std::size_t>(solids.Extent()));
-    OSD_Parallel::For(0, solids.Extent(), [&](int i) {
-        std::optional<TopoDS_Shape>& body = turned[static_cast<std::size_t>(i)];
-        try {
-            body = turnedOutward(solids(i + 1));
-        } catch (const Standard_Failure& failure) {
-            K137_WARN(Io, "Could not check which side of a solid is inside: {}", failure.what());
-            body = solids(i + 1);
-        }
-    });
+    OSD_Parallel::For(
+        0, solids.Extent(), [&](int i) { turned[static_cast<std::size_t>(i)] = checkedSolid(solids(i + 1), check); },
+        check == SolidCheck::Everything);
     BodyMap bodies;
     for (int i = 1; i <= solids.Extent(); ++i) {
         const std::optional<TopoDS_Shape>& body = turned[static_cast<std::size_t>(i - 1)];
@@ -327,6 +350,34 @@ private:
     bool m_stopped = false;
 };
 
+bool transferWithoutProducts(STEPCAFControl_Reader& reader, const Xcaf& xcaf, CallbackProgress& progress)
+{
+    STEPControl_Reader& file = reader.ChangeReader();
+    file.SetWS(file.WS(), false);
+    DESTEP_Parameters& parameters = file.StepModel()->InternalParameters;
+    parameters.ReadProductMode = false;
+    parameters.ReadAllShapes = true;
+    if (!reader.Transfer(xcaf.document, progress.Start())) {
+        return false;
+    }
+    const Handle(Interface_InterfaceModel) model = file.Model();
+    const Handle(Transfer_TransientProcess) process = file.WS()->TransferReader()->TransientProcess();
+    for (int i = 1; i <= model->NbEntities(); ++i) {
+        const Handle(Standard_Transient) entity = model->Value(i);
+        if (!entity->IsKind(STANDARD_TYPE(StepShape_ManifoldSolidBrep)) &&
+            !entity->IsKind(STANDARD_TYPE(StepShape_ShellBasedSurfaceModel))) {
+            continue;
+        }
+        const Handle(TCollection_HAsciiString) name = Handle(StepRepr_RepresentationItem)::DownCast(entity)->Name();
+        const TopoDS_Shape shape = TransferBRep::ShapeResult(process, entity);
+        TDF_Label label;
+        if (!name.IsNull() && !shape.IsNull() && xcaf.shapes->Search(shape, label)) {
+            setName(label, name->ToCString());
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::vector<TopoDS_Shape> looseSurfaces(const TopoDS_Shape& shape)
@@ -461,16 +512,21 @@ StepContent readStep(const std::filesystem::path& path, const ProgressCallback& 
     }
     const Xcaf xcaf = newXcaf();
     const Handle(CallbackProgress) indicator = new CallbackProgress(report);
-    const bool transferred = reader.Transfer(xcaf.document, indicator->Start());
+    bool transferred = reader.Transfer(xcaf.document, indicator->Start());
+    NCollection_Sequence<TDF_Label> roots;
+    xcaf.shapes->GetFreeShapes(roots);
+    const bool withoutProducts = roots.IsEmpty() && !indicator->UserBreak();
+    if (withoutProducts) {
+        transferred = transferWithoutProducts(reader, xcaf, *indicator) || transferred;
+        xcaf.shapes->GetFreeShapes(roots);
+    }
     if (indicator->UserBreak()) {
         throw ImportCanceled();
     }
     if (!transferred) {
         throw std::runtime_error("STEP translation failed for " + utf8(path));
     }
-    NCollection_Sequence<TDF_Label> roots;
-    xcaf.shapes->GetFreeShapes(roots);
-    const BodyMap solidBodies = outwardSolids(roots);
+    const BodyMap solidBodies = outwardSolids(roots, withoutProducts ? SolidCheck::Everything : SolidCheck::Side);
     BodyMap surfaceBodies;
     StepContent content;
     for (int i = 1; i <= roots.Length(); ++i) {
