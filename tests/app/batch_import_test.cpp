@@ -86,7 +86,7 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     kalve137::geometry::writeStep(
         {{"Base", makeBox(10.0, 10.0, 10.0), kalve137::geometry::Color{1.0, 0.0, 0.0}, {}, rig},
          {"Pin", makeCylinder(gp_Pnt(50.0, 0.0, 0.0), 5.0, 10.0), std::nullopt, {}, rig},
-         {"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Current(), std::nullopt, {}, rig}},
+         {"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_FACE).Current(), std::nullopt, {}, rig}},
         folder / "rig.step");
 
     EXPECT_EQ(kalve137::app::runImportOne(folder / "rig.step", folder / "work"), 0);
@@ -94,7 +94,7 @@ TEST(BatchImport, MeasuresOneFileEndToEnd)
     EXPECT_EQ(result.value("status").toString(), "ok");
     EXPECT_EQ(result.value("parts").toInt(), 3);
     EXPECT_EQ(result.value("solids").toInt(), 2);
-    EXPECT_EQ(result.value("faces").toInt(), 15);
+    EXPECT_EQ(result.value("faces").toInt(), 10);
     for (const char* column : {"surface_bodies", "reopen_surface_bodies", "roundtrip_surface_bodies"}) {
         EXPECT_EQ(result.value(column).toInt(-1), 1) << column;
     }
@@ -117,8 +117,7 @@ TEST(BatchImport, AFileWithoutASolidIsNotOk)
     std::filesystem::remove_all(folder);
     std::filesystem::create_directories(folder);
     kalve137::geometry::writeStep(
-        {{"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Current(), std::nullopt}},
-        folder / "skin.step");
+        {{"Skin", TopExp_Explorer(makeBox(5.0, 5.0, 5.0), TopAbs_FACE).Current(), std::nullopt}}, folder / "skin.step");
 
     EXPECT_EQ(kalve137::app::runImportOne(folder / "skin.step", folder / "work"), 1);
     const QJsonObject result = readResult(folder / "work");
