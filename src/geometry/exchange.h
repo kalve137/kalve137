@@ -43,9 +43,6 @@ std::vector<TopoDS_Shape> looseSurfaces(const TopoDS_Shape& shape);
 
 StepContent readStep(const std::filesystem::path& path, const ProgressCallback& progress = {});
 
-std::string toBrep(const TopoDS_Shape& shape);
-TopoDS_Shape fromBrep(const std::string& text);
-
 std::string toBinaryBrep(const TopoDS_Shape& shape);
 TopoDS_Shape fromBinaryBrep(const std::string& bytes);
 

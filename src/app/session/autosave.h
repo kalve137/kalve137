@@ -37,6 +37,7 @@ struct Recovery {
 struct UnreadableRecovery {
     QString name;
     std::filesystem::path file;
+    QString reason;
 };
 
 struct FoundRecoveries {

@@ -268,7 +268,7 @@ FoundRecoveries Autosave::findRecoveries()
             const std::filesystem::path kept = setAside(entry.path());
             K137_WARN(Io, "Recovery {} could not be read and is kept in {}: {}", log::utf8(entry.path().filename()),
                       log::utf8(kept), failure.what());
-            found.unreadable.push_back({recovery.name, kept});
+            found.unreadable.push_back({recovery.name, kept, QString::fromUtf8(failure.what())});
             continue;
         }
         recovery.savedAt = info.lastModified();

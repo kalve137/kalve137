@@ -186,26 +186,6 @@ TEST_F(ShapeStoreTest, ManyPartsKeepTheDesignSmall)
     EXPECT_EQ(peekDesign(m_design).shapes.size(), static_cast<std::size_t>(kManyParts));
 }
 
-TEST_F(ShapeStoreTest, VersionTwoInlineShapesLoad)
-{
-    using nlohmann::json;
-    const json part = {{"name", "Block"}, {"brep", geometry::toBrep(geometry::makeBox(10.0, 20.0, 30.0))}};
-    const json data = {{"source", "block.step"}, {"parts", json::array({part})}};
-    const json feature = {{"id", 1}, {"type", "import"}, {"name", "Import1"}, {"data", data}};
-    const json legacy = {{"format", "kalve137-design"},
-                         {"version", 2},
-                         {"marker", 1},
-                         {"next_id", 2},
-                         {"features", json::array({feature})}};
-    writeFileAtomically(m_design, legacy.dump());
-
-    ShapeStore shapes(shapeFolder(m_design));
-    const Document loaded = loadDesign(m_design, shapes);
-    EXPECT_NEAR(totalVolume(recompute(loaded)), 6000.0, 1e-6);
-    saveDesign(loaded, m_design, shapes);
-    EXPECT_EQ(peekDesign(m_design).shapes.size(), 1u);
-}
-
 TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
 {
     ShapeStore shapes(shapeFolder(m_design));

@@ -26,7 +26,7 @@ gp_Vec vecFrom(const nlohmann::json& j);
 nlohmann::json refToJson(const TopoRef& ref);
 nlohmann::json refsToJson(const std::vector<TopoRef>& refs);
 std::vector<TopoRef> refsFrom(const nlohmann::json& j);
-TopoRef projectionRefFrom(const nlohmann::json& j);
+TopoRef refFrom(const nlohmann::json& j);
 
 nlohmann::json profilesToJson(const ProfileRef& ref);
 ProfileRef profilesFrom(const nlohmann::json& j);

@@ -13,7 +13,6 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
-#include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
@@ -566,30 +565,6 @@ StepContent readStep(const std::filesystem::path& path, const ProgressCallback& 
     K137_INFO(Io, "Read {} bodies from STEP {}, {} made of surfaces", content.parts.size(), utf8(path),
               content.surfaceParts);
     return content;
-}
-
-std::string toBrep(const TopoDS_Shape& shape)
-{
-    const ShapeWriteLock lock;
-    std::ostringstream out;
-    BRepTools::Write(shape, out);
-    return out.str();
-}
-
-TopoDS_Shape fromBrep(const std::string& text)
-{
-    std::istringstream in(text);
-    TopoDS_Shape shape;
-    BRep_Builder builder;
-    try {
-        BRepTools::Read(shape, in, builder);
-    } catch (const Standard_Failure&) {
-        shape.Nullify();
-    }
-    if (shape.IsNull()) {
-        throw std::runtime_error("The stored shape is damaged");
-    }
-    return shape;
 }
 
 std::string toBinaryBrep(const TopoDS_Shape& shape)

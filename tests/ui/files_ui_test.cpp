@@ -1096,9 +1096,13 @@ TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
         const char* file;
         const char* title;
         const char* message;
+        const char* text = "not a design";
     };
     constexpr std::array kRefused{
         Refused{"broken.k137", "Open Failed", "The design file is damaged"},
+        Refused{"older.k137", "Open Failed",
+                "The design was saved by an older Kalve 137 (format version 7) and this version can't open it",
+                R"({"format": "kalve137-design", "version": 7, "features": []})"},
         Refused{"notes.txt", "Open Failed",
                 "notes.txt is neither a design nor a STEP file, Kalve 137 opens .k137, .step and .stp"},
         Refused{"broken.step", "Import Failed", nullptr},
@@ -1108,7 +1112,7 @@ TEST_F(FilesTest, AFailedOpenKeepsTheCurrentDesignAndSaysWhy)
     for (const Refused& refused : kRefused) {
         SCOPED_TRACE(refused.file);
         const std::filesystem::path broken = scratch() / refused.file;
-        std::ofstream(broken) << "not a design";
+        std::ofstream(broken) << refused.text;
         allowProblem(refused.title);
 
         QString title;
@@ -1500,7 +1504,8 @@ TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
 
     const std::filesystem::path kept = recoveryFolder() / "unreadable" / "newer.k137";
     EXPECT_EQ(title, QStringLiteral("Recovery Failed"));
-    EXPECT_EQ(message, QStringLiteral("Changes to bracket could not be recovered and were kept in %1.")
+    EXPECT_EQ(message, QStringLiteral("Changes to bracket could not be recovered and were kept in %1. "
+                                      "The design was saved by a newer Kalve 137 (format version 99).")
                            .arg(QDir::toNativeSeparators(QString::fromStdU16String(kept.u16string()))));
     EXPECT_FALSE(std::filesystem::exists(unreadable));
     ASSERT_TRUE(std::filesystem::exists(kept));

@@ -271,9 +271,10 @@ void MainWindow::offerRecoveries()
 {
     FoundRecoveries found = Autosave::findRecoveries();
     for (const UnreadableRecovery& unreadable : found.unreadable) {
-        reportFailure(this, tr("Recovery Failed"),
-                      tr("Changes to %1 could not be recovered and were kept in %2.")
-                          .arg(unreadable.name, QDir::toNativeSeparators(toQString(unreadable.file))));
+        reportFailure(
+            this, tr("Recovery Failed"),
+            tr("Changes to %1 could not be recovered and were kept in %2. %3.")
+                .arg(unreadable.name, QDir::toNativeSeparators(toQString(unreadable.file)), unreadable.reason));
     }
     m_waitingRecoveries = std::move(found.newestFirst);
     offerNextRecovery();

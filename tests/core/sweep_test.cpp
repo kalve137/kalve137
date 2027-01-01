@@ -46,7 +46,6 @@ namespace {
 using Step = std::function<void(Document&)>;
 
 const std::filesystem::path kFixtures = std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures";
-const std::filesystem::path kSamples = std::filesystem::path(KALVE137_SOURCE_DIR) / "assets" / "samples";
 
 SketchFeature rectangle(double x0, double y0, double x1, double y1, OriginPlane plane = OriginPlane::XY)
 {
@@ -850,39 +849,6 @@ TEST(ExtrudeEnds, TaperAndEndRoundTrip)
     EXPECT_EQ(saved["end"], "all");
     EXPECT_EQ(saved["taper"], 3.5);
     EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
-}
-
-TEST(Sweep, VersionSixFixtureStillLoads)
-{
-    const auto fixture = kFixtures / "every-kind-v6.k137";
-    ASSERT_TRUE(std::filesystem::exists(fixture)) << fixture;
-    ShapeStore shapes;
-    const std::string text = readFile(fixture);
-    ASSERT_EQ(nlohmann::json::parse(text)["version"], 6);
-    const Document loaded = fromJson(text, shapes);
-    const Model model = recompute(loaded);
-    for (const Feature& feature : loaded.features()) {
-        EXPECT_EQ(model.status.at(feature.id).health, FeatureHealth::Ok) << feature.name;
-    }
-    expectSameVolumes(model, recompute(everyKind()));
-}
-
-TEST(Sweep, VersionSevenFixtureFromTheFirstReleaseStillLoads)
-{
-    const auto fixture = kFixtures / "dodecahedron-v7.k137";
-    ASSERT_TRUE(std::filesystem::exists(fixture)) << fixture;
-    ShapeStore shapes;
-    const std::string text = readFile(fixture);
-    ASSERT_EQ(nlohmann::json::parse(text)["version"], 7);
-    const Document loaded = fromJson(text, shapes);
-    const Model model = recompute(loaded);
-    for (const Feature& feature : loaded.features()) {
-        EXPECT_EQ(model.status.at(feature.id).health, FeatureHealth::Ok) << feature.name;
-    }
-    ASSERT_EQ(model.bodies.size(), 1U);
-    const std::string shipped = readFile(kSamples / "dodecahedron.k137");
-    expectSameVolumes(model, recompute(fromJson(shipped, shapes)));
-    test::expectSameDocument(nlohmann::json::parse(shipped), nlohmann::json::parse(toJson(loaded, shapes)), "");
 }
 
 TEST(Sweep, VersionEightFixtureWritesBackUnchanged)

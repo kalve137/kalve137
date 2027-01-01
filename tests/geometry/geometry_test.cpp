@@ -1542,11 +1542,11 @@ TEST(Exchange, StepKeepsFaceColorsOfPartsInAssemblies)
     std::filesystem::remove_all(folder);
 }
 
-TEST(Exchange, BrepTextRoundTrips)
+TEST(Exchange, BrepRoundTrips)
 {
     const TopoDS_Shape box = makeBox(10.0, 20.0, 30.0);
-    EXPECT_NEAR(volume(fromBrep(toBrep(box))), 6000.0, 1e-6);
-    EXPECT_THROW(fromBrep("not a shape"), std::runtime_error);
+    EXPECT_NEAR(volume(fromBinaryBrep(toBinaryBrep(box))), 6000.0, 1e-6);
+    EXPECT_THROW(fromBinaryBrep("not a shape"), std::runtime_error);
 }
 
 TEST(Topology, BlocksViewOnlyWhenTheBodyIsInTheWay)
