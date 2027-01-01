@@ -72,12 +72,9 @@ TEST(ShapeLock, WriteWaitsWhileAShapeChanges)
     const TopoDS_Shape plate = drilledPlate();
     std::optional<ShapeChangeLock> change(std::in_place);
     std::future<std::string> binary = std::async(std::launch::async, [&] { return toBinaryBrep(plate); });
-    std::future<std::string> text = std::async(std::launch::async, [&] { return toBrep(plate); });
     EXPECT_EQ(binary.wait_for(kBlocked), std::future_status::timeout);
-    EXPECT_EQ(text.wait_for(0ms), std::future_status::timeout);
     change.reset();
     expectSameShape(fromBinaryBrep(binary.get()), plate);
-    expectSameShape(fromBrep(text.get()), plate);
 }
 
 TEST(ShapeLock, ChangesWaitWhileAShapeIsWritten)

@@ -472,7 +472,7 @@ TEST(Serialization, AppearanceRoundTrips)
     EXPECT_TRUE(back.clear);
 }
 
-TEST(Serialization, VersionFourImportLoadsWithoutFaceColors)
+TEST(Serialization, AnImportWithoutFaceColorsLoads)
 {
     using nlohmann::json;
     ShapeStore shapes;
@@ -480,13 +480,11 @@ TEST(Serialization, VersionFourImportLoadsWithoutFaceColors)
     const json part = {{"name", "Cube"}, {"shape", key}, {"color", {1.0, 0.0, 0.0}}};
     const json data = {{"source", "cube.step"}, {"parts", json::array({part})}};
     const json feature = {{"id", 1}, {"type", "import"}, {"name", "Cube"}, {"suppressed", false}, {"data", data}};
-    const json legacy = {{"format", "kalve137-design"},
-                         {"version", 4},
-                         {"marker", 1},
-                         {"next_id", 2},
-                         {"features", json::array({feature})}};
+    const json design = {
+        {"format", "kalve137-design"}, {"version", kDesignFormatVersion},   {"marker", 1}, {"next_id", 2},
+        {"counters", json::object()},  {"features", json::array({feature})}};
 
-    const Document doc = fromJson(legacy.dump(), shapes);
+    const Document doc = fromJson(design.dump(), shapes);
     const auto& imported = std::get<ImportFeature>(doc.features().front().data);
     ASSERT_EQ(imported.parts.size(), 1u);
     EXPECT_TRUE(imported.parts[0].faceColors.empty());
@@ -594,25 +592,6 @@ TEST(Serialization, NumbersThatWereOnlyTriedDontCountAsAChange)
     tried.bodies.eraseAt(1);
     tried.bodies.add({2, 0});
     EXPECT_FALSE(savesTheSame(move, tried)) << "Another number is another copy";
-}
-
-TEST(Serialization, VersionThreeOffsetPlaneLoads)
-{
-    using nlohmann::json;
-    const json base = {{"origin", {0.0, 0.0, 0.0}}, {"normal", {0.0, 0.0, 1.0}}, {"x_dir", {1.0, 0.0, 0.0}}};
-    const json data = {{"base", base}, {"base_name", "XY"}, {"center", {0.0, 0.0, 0.0}}, {"offset", 12.5}};
-    const json feature = {{"id", 1}, {"type", "plane"}, {"name", "Plane1"}, {"suppressed", false}, {"data", data}};
-    const json legacy = {{"format", "kalve137-design"},
-                         {"version", 3},
-                         {"marker", 1},
-                         {"next_id", 2},
-                         {"features", json::array({feature})}};
-
-    ShapeStore shapes;
-    const Document doc = fromJson(legacy.dump(), shapes);
-    const auto& plane = std::get<PlaneFeature>(doc.features().front().data);
-    EXPECT_EQ(plane.kind, PlaneKind::Offset);
-    EXPECT_NEAR(recompute(doc).planes.at(1).frame.Location().Z(), 12.5, 1e-12);
 }
 
 TEST(ExtrudeTool, KeepsThePrismAndItsEndCapFromTheSameBuild)

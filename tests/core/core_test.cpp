@@ -9,7 +9,6 @@
 #include "core/references.h"
 #include "core/serialization.h"
 #include "core/undo_stack.h"
-#include "geometry/exchange.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
 #include "sketch/edit.h"
@@ -968,27 +967,6 @@ TEST(Serialization, PatternCopiesOnlyTheChosenImportedPart)
     EXPECT_NEAR(totalVolume(recompute(fromJson(text, shapes))), expected, 1e-3);
 }
 
-TEST(Serialization, VersionOneImportLoadsAsOnePart)
-{
-    using nlohmann::json;
-    const json data = {{"source", "block.step"},
-                       {"body_name", "Block"},
-                       {"brep", kalve137::geometry::toBrep(kalve137::geometry::makeBox(10.0, 20.0, 30.0))}};
-    const json feature = {{"id", 1}, {"type", "import"}, {"name", "Import1"}, {"suppressed", false}, {"data", data}};
-    const json legacy = {{"format", "kalve137-design"},
-                         {"version", 1},
-                         {"marker", 1},
-                         {"next_id", 2},
-                         {"features", json::array({feature})}};
-
-    ShapeStore shapes;
-    const Model model = recompute(fromJson(legacy.dump(), shapes));
-    ASSERT_EQ(model.bodies.size(), 1u);
-    EXPECT_EQ(model.bodies.front().name, "Block");
-    EXPECT_FALSE(model.bodies.front().color);
-    EXPECT_NEAR(totalVolume(model), 6000.0, 1e-3);
-}
-
 TEST(Serialization, RoundTripRebuildsSameModel)
 {
     const Document doc = blockWithHole();
@@ -1080,7 +1058,26 @@ TEST(Serialization, RejectsOtherFiles)
     ShapeStore shapes;
     EXPECT_THROW(fromJson("{}", shapes), std::runtime_error);
     EXPECT_THROW(fromJson("not json", shapes), std::runtime_error);
-    EXPECT_THROW(fromJson(R"({"format":"kalve137-design","version":99,"features":[]})", shapes), std::runtime_error);
+}
+
+TEST(Serialization, RefusesEveryOtherFormatVersionByName)
+{
+    const auto messageFor = [](int version) -> std::string {
+        nlohmann::json design = {
+            {"format", "kalve137-design"}, {"version", version}, {"features", nlohmann::json::array()}};
+        ShapeStore shapes;
+        try {
+            fromJson(design.dump(), shapes);
+        } catch (const std::runtime_error& error) {
+            return error.what();
+        }
+        return "opened";
+    };
+    for (int version = 0; version < kDesignFormatVersion; ++version) {
+        EXPECT_EQ(messageFor(version), "The design was saved by an older Kalve 137 (format version " +
+                                           std::to_string(version) + ") and this version can't open it");
+    }
+    EXPECT_EQ(messageFor(99), "The design was saved by a newer Kalve 137 (format version 99)");
 }
 
 TEST(Serialization, RejectsDamagedSketches)

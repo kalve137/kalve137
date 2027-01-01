@@ -499,7 +499,7 @@ TEST(Naming, VertexFollowsAfterACutSplitsAFace)
     expectVertexAt(wider, right, gp_Pnt(32, 0, 0));
 }
 
-TEST(Naming, RefsRoundTripAndOlderFilesLoad)
+TEST(Naming, RefsRoundTripAndAPickWithoutNamesIsFoundByItsPoint)
 {
     Block b = block();
     const Model base = recompute(b.doc);
@@ -516,11 +516,10 @@ TEST(Naming, RefsRoundTripAndOlderFilesLoad)
     EXPECT_EQ(loadedEdges[0].faces, edges[0].faces);
     EXPECT_TRUE(loadedEdges[0].point.IsEqual(edges[0].point, 1e-12));
 
-    nlohmann::json older = nlohmann::json::parse(text);
-    older["version"] = 5;
+    nlohmann::json nameless = nlohmann::json::parse(text);
     const std::function<void(nlohmann::json&)> toPoints = [&](nlohmann::json& j) {
         if (j.is_object() && j.contains("point") && j.contains("faces")) {
-            j = nlohmann::json(j.at("point"));
+            j = {{"point", j.at("point")}, {"names", nlohmann::json::array()}};
             return;
         }
         if (j.is_structured()) {
@@ -529,15 +528,15 @@ TEST(Naming, RefsRoundTripAndOlderFilesLoad)
             }
         }
     };
-    toPoints(older);
-    Document legacy = fromJson(older.dump(), shapes);
-    const auto& legacyFaces = std::get<OffsetFaceFeature>(legacy.find(pull)->data).faces;
-    ASSERT_EQ(legacyFaces.size(), 1u);
-    EXPECT_TRUE(legacyFaces[0].isOlder());
-    EXPECT_TRUE(legacyFaces[0].point.IsEqual(gp_Pnt(30, 15, 10), 1e-12));
+    toPoints(nameless);
+    const Document byPoint = fromJson(nameless.dump(), shapes);
+    const auto& faces = std::get<OffsetFaceFeature>(byPoint.find(pull)->data).faces;
+    ASSERT_EQ(faces.size(), 1u);
+    EXPECT_TRUE(faces[0].isOlder());
+    EXPECT_TRUE(faces[0].point.IsEqual(gp_Pnt(30, 15, 10), 1e-12));
     const Model named = recompute(loaded);
     EXPECT_EQ(named.status.at(pull).health, FeatureHealth::Ok) << named.status.at(pull).message;
-    const Model model = recompute(legacy);
+    const Model model = recompute(byPoint);
     EXPECT_EQ(model.status.at(fillet).health, FeatureHealth::Ok);
     EXPECT_EQ(model.status.at(pull).health, FeatureHealth::Ok) << model.status.at(pull).message;
 }

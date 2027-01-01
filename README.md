@@ -63,7 +63,7 @@ No release includes macOS yet. Test builds are not signed, so macOS blocks them.
 - Extrude To Object reaches planar faces and planes parallel to the sketch.
 - An edge listed in two fillet sets takes the first set's radius.
 - Shell cannot open a face that runs smoothly into a round. That is an OpenCascade limit and the error message names a workaround.
-- `.k137` format may still change before 1.0. Older files keep loading.
+- `.k137` format may still change before 1.0. A new version may not open older files.
 
 Report bugs and requests in [Issues](../../issues). Help, Report a Problem saves a zip with log and crash data to attach.
 

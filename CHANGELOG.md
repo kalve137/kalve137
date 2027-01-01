@@ -50,7 +50,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Toolbars switch to small icons without labels in narrow windows, so every tool stays in reach
 - Finish Sketch stays visible in narrow windows, next to a button for tools that don't fit
 - Viewport lines and grid labels follow display scaling
-- Designs save in newer file format that 0.1.0 can't open. Designs from 0.1.0 open as before
+- Designs save in newer file format that 0.1.0 can't open. Designs from 0.1.0 don't open, message names their format
 - New Extrude or Revolve joins when it touches a body and makes new body when it touches none, until operation is chosen by hand
 - Measure shows one main number with its name and the rest below. Holes count from their centers and flat faces as planes, with closest points as second number
 - Measure starts with faces and edges that are already selected

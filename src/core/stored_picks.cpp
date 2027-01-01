@@ -17,39 +17,6 @@ namespace {
     throw std::runtime_error("The design file is damaged: " + std::string(problem));
 }
 
-TopoRef refFrom(const json& j)
-{
-    TopoRef ref(pointFrom(j.at("point")));
-    const auto faces = j.find("faces");
-    if (faces == j.end()) {
-        ref.names = j.value("names", std::vector<std::string>());
-        return ref;
-    }
-    ref.faces = faces->get<std::vector<FaceKey>>();
-    const auto isNameless = [](const FaceKey& key) {
-        return key.empty() || std::ranges::any_of(key, [](const std::string& name) { return name.empty(); });
-    };
-    if (ref.faces.empty() || std::ranges::any_of(ref.faces, isNameless)) {
-        refuse("a picked face has no name");
-    }
-    ref.kind = j.at("kind").get<std::string>();
-    if (const auto twin = j.find("twin"); twin != j.end()) {
-        const gp_Vec fromMiddle = vecFrom(twin->at("from_middle"));
-        const auto inBody = twin->find("from_middle_in_body");
-        ref.twin = Twin{.of = twin->at("of").get<int>(),
-                        .fromMiddle = fromMiddle,
-                        .fromMiddleInBody = inBody == twin->end() ? fromMiddle : vecFrom(*inBody),
-                        .apart = twin->at("apart").get<double>(),
-                        .merged = twin->value("merged", false),
-                        .lost = twin->value("lost", false),
-                        .beside = twin->value("beside", std::set<std::string>())};
-        if (ref.twin->of < 2 || ref.twin->apart < 0.0) {
-            refuse("a pick is one of several, but the others don't add up");
-        }
-    }
-    return ref;
-}
-
 } // namespace
 
 json toJson(const gp_Pnt& p)
@@ -106,24 +73,46 @@ json refsToJson(const std::vector<TopoRef>& refs)
     return result;
 }
 
+TopoRef refFrom(const json& j)
+{
+    TopoRef ref(pointFrom(j.at("point")));
+    const auto faces = j.find("faces");
+    if (faces == j.end()) {
+        ref.names = j.at("names").get<std::vector<std::string>>();
+        return ref;
+    }
+    ref.faces = faces->get<std::vector<FaceKey>>();
+    const auto isNameless = [](const FaceKey& key) {
+        return key.empty() || std::ranges::any_of(key, [](const std::string& name) { return name.empty(); });
+    };
+    if (ref.faces.empty() || std::ranges::any_of(ref.faces, isNameless)) {
+        refuse("a picked face has no name");
+    }
+    ref.kind = j.at("kind").get<std::string>();
+    if (const auto twin = j.find("twin"); twin != j.end()) {
+        const gp_Vec fromMiddle = vecFrom(twin->at("from_middle"));
+        const auto inBody = twin->find("from_middle_in_body");
+        ref.twin = Twin{.of = twin->at("of").get<int>(),
+                        .fromMiddle = fromMiddle,
+                        .fromMiddleInBody = inBody == twin->end() ? fromMiddle : vecFrom(*inBody),
+                        .apart = twin->at("apart").get<double>(),
+                        .merged = twin->value("merged", false),
+                        .lost = twin->value("lost", false),
+                        .beside = twin->value("beside", std::set<std::string>())};
+        if (ref.twin->of < 2 || ref.twin->apart < 0.0) {
+            refuse("a pick is one of several, but the others don't add up");
+        }
+    }
+    return ref;
+}
+
 std::vector<TopoRef> refsFrom(const json& j)
 {
     std::vector<TopoRef> result;
     for (const json& ref : j) {
-        result.push_back(ref.is_array() ? TopoRef(pointFrom(ref)) : refFrom(ref));
+        result.push_back(refFrom(ref));
     }
     return result;
-}
-
-TopoRef projectionRefFrom(const json& j)
-{
-    if (!j.is_object()) {
-        refuse("a projection ref is not an object");
-    }
-    if (!j.contains("faces") && !j.contains("names")) {
-        refuse("a projection names no faces");
-    }
-    return refFrom(j);
 }
 
 json profilesToJson(const ProfileRef& ref)

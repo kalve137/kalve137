@@ -36,4 +36,4 @@ Pull requests squash-merge after quick checks. Every merge into `dev` runs the f
 
 ## Versions
 
-Versions follow [Semantic Versioning](https://semver.org/), with the `.k137` format and the command line as the public interface. Older files always keep loading. Release tags are `vX.Y.Z`.
+Versions follow [Semantic Versioning](https://semver.org/), with the `.k137` format and the command line as the public interface. From 1.0 on older files always keep loading. Release tags are `vX.Y.Z`.

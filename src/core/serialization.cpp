@@ -120,9 +120,9 @@ sketch::Sketch sketchFrom(const json& j)
 {
     sketch::Sketch s;
     for (const json& p : j.at("points")) {
-        s.insertPoint(
-            p.at("id").get<int>(),
-            {{p.at("x").get<double>(), p.at("y").get<double>()}, p.value("fixed", false), p.value("projected", false)});
+        s.insertPoint(p.at("id").get<int>(), {{p.at("x").get<double>(), p.at("y").get<double>()},
+                                              p.at("fixed").get<bool>(),
+                                              p.value("projected", false)});
     }
     for (const json& c : j.at("curves")) {
         const auto kind = sketch::curveKindFromString(c.at("kind").get<std::string>());
@@ -132,9 +132,9 @@ sketch::Sketch sketchFrom(const json& j)
         sketch::Curve curve;
         curve.kind = *kind;
         curve.points = c.at("points").get<std::vector<int>>();
-        curve.radius = c.value("radius", 0.0);
-        curve.construction = c.value("construction", false);
-        curve.fixed = c.value("fixed", false);
+        curve.radius = c.at("radius").get<double>();
+        curve.construction = c.at("construction").get<bool>();
+        curve.fixed = c.at("fixed").get<bool>();
         curve.projected = c.value("projected", false);
         s.insertCurve(c.at("id").get<int>(), std::move(curve));
     }
@@ -143,7 +143,7 @@ sketch::Sketch sketchFrom(const json& j)
         if (!kind) {
             throw std::runtime_error("Unknown sketch constraint kind " + c.at("kind").get<std::string>());
         }
-        sketch::Constraint constraint{*kind, c.at("refs").get<std::vector<int>>(), c.value("value", 0.0)};
+        sketch::Constraint constraint{*kind, c.at("refs").get<std::vector<int>>(), c.at("value").get<double>()};
         if (const auto label = c.find("label"); label != c.end()) {
             const auto xy = label->get<std::array<double, 2>>();
             constraint.labelOffset = sketch::Vec2{xy[0], xy[1]};
@@ -201,7 +201,7 @@ std::vector<Projection> projectionsFrom(const json& j)
     std::vector<Projection> result;
     for (const json& entry : j) {
         result.push_back({enumFrom(entry.at("kind"), projectionKindFromString, "projection kind"),
-                          entry.value("curve", 0), entry.value("point", 0), projectionRefFrom(entry.at("ref"))});
+                          entry.value("curve", 0), entry.value("point", 0), refFrom(entry.at("ref"))});
     }
     return result;
 }
@@ -217,7 +217,7 @@ json axisToJson(const AxisRef& axis)
 
 AxisRef axisFrom(const json& j)
 {
-    return {enumFrom(j.at("kind"), axisKindFromString, "axis"), j.value("sketch", 0), j.value("line", 0),
+    return {enumFrom(j.at("kind"), axisKindFromString, "axis"), j.at("sketch").get<int>(), j.at("line").get<int>(),
             j.value("construction", 0)};
 }
 
@@ -257,19 +257,23 @@ json planeFeatureToJson(const PlaneFeature& f)
 PlaneFeature planeFeatureFrom(const json& j)
 {
     PlaneFeature f;
-    f.kind = j.contains("kind") ? enumFrom(j.at("kind"), planeKindFromString, "plane kind") : PlaneKind::Offset;
+    f.kind = enumFrom(j.at("kind"), planeKindFromString, "plane kind");
     f.base = planeFrom(j.at("base"));
     f.baseName = j.at("base_name").get<std::string>();
     f.center = pointFrom(j.at("center"));
-    f.offset = j.value("offset", f.offset);
-    if (j.contains("hinge")) {
+    switch (f.kind) {
+    case PlaneKind::Offset:
+        f.offset = j.at("offset").get<double>();
+        break;
+    case PlaneKind::Angle:
         f.hinge = lineFrom(j.at("hinge"));
-    }
-    f.angleDegrees = j.value("angle", f.angleDegrees);
-    if (j.contains("second")) {
+        f.angleDegrees = j.at("angle").get<double>();
+        break;
+    case PlaneKind::Midplane:
         f.second = planeFrom(j.at("second"));
-        f.secondName = j.value("second_name", std::string());
+        f.secondName = j.at("second_name").get<std::string>();
         f.secondCenter = pointFrom(j.at("second_center"));
+        break;
     }
     return f;
 }
@@ -292,16 +296,16 @@ HoleFeature holeFrom(const json& j)
     HoleFeature f;
     f.kind = enumFrom(j.at("kind"), holeKindFromString, "hole kind");
     f.facePoints = pickListFrom(j, "face_points", refsFrom(j.at("face_points")));
-    f.sketch = j.value("sketch", 0);
-    f.sketchPoints = pickListFrom(j, "sketch_points", j.value("sketch_points", std::vector<sketch::Id>()));
+    f.sketch = j.at("sketch").get<int>();
+    f.sketchPoints = pickListFrom(j, "sketch_points", j.at("sketch_points").get<std::vector<sketch::Id>>());
     f.diameter = j.at("diameter").get<double>();
     f.depth = j.at("depth").get<double>();
-    f.throughAll = j.value("through_all", false);
-    f.headDiameter = j.value("head_diameter", f.headDiameter);
-    f.headDepth = j.value("head_depth", f.headDepth);
-    f.countersinkAngle = j.value("countersink_angle", f.countersinkAngle);
-    f.tipAngle = j.value("tip_angle", f.tipAngle);
-    f.flip = j.value("flip", false);
+    f.throughAll = j.at("through_all").get<bool>();
+    f.headDiameter = j.at("head_diameter").get<double>();
+    f.headDepth = j.at("head_depth").get<double>();
+    f.countersinkAngle = j.at("countersink_angle").get<double>();
+    f.tipAngle = j.at("tip_angle").get<double>();
+    f.flip = j.at("flip").get<bool>();
     return f;
 }
 
@@ -334,16 +338,16 @@ MoveFeature moveFrom(const json& j)
     for (const json& key : j.at("bodies")) {
         bodies.emplace_back(key.at(0).get<int>(), key.at(1).get<int>());
     }
-    const auto copyNames = j.value("copy_names", std::vector<std::string>());
+    const auto copyNames = j.at("copy_names").get<std::vector<std::string>>();
     for (std::size_t i = 0; i < std::min(bodies.size(), copyNames.size()); ++i) {
         bodies[i].copyName = copyNames[i];
     }
     f.bodies = pickListFrom(j, "bodies", std::move(bodies));
     f.translation = vecFrom(j.at("translation"));
     f.rotateAxis = enumFrom(j.at("rotate_axis"), axisKindFromString, "axis");
-    f.angleDegrees = j.value("angle", 0.0);
+    f.angleDegrees = j.at("angle").get<double>();
     f.pivot = pointFrom(j.at("pivot"));
-    f.copy = j.value("copy", false);
+    f.copy = j.at("copy").get<bool>();
     return f;
 }
 
@@ -389,7 +393,7 @@ json dataToJson(const FeatureData& data, ShapeStore& shapes)
                     result["plane_feature"] = f.planeFeature;
                 }
                 if (f.face) {
-                    result["face"] = refsToJson({*f.face}).front();
+                    result["face"] = refToJson(*f.face);
                 }
                 if (!f.projections.empty()) {
                     result["projections"] = projectionsToJson(f.projections);
@@ -415,7 +419,7 @@ json dataToJson(const FeatureData& data, ShapeStore& shapes)
                     result["end"] = toString(f.end);
                 }
                 if (f.toFace) {
-                    result["to_face"] = refsToJson({*f.toFace}).front();
+                    result["to_face"] = refToJson(*f.toFace);
                 }
                 if (f.toPlane != 0) {
                     result["to_plane"] = f.toPlane;
@@ -477,23 +481,15 @@ json dataToJson(const FeatureData& data, ShapeStore& shapes)
         data);
 }
 
-TopoDS_Shape partShapeFrom(const json& j, ShapeStore& shapes)
-{
-    if (j.contains("shape")) {
-        return shapes.get(j.at("shape").get<std::string>());
-    }
-    return geometry::fromBrep(j.at("brep").get<std::string>());
-}
-
 FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
 {
     if (type == "sketch") {
         SketchFeature f;
         f.plane = planeFrom(j.at("plane"));
-        f.planeName = j.value("plane_name", std::string("XY"));
+        f.planeName = j.at("plane_name").get<std::string>();
         f.planeFeature = j.value("plane_feature", 0);
         if (j.contains("face")) {
-            f.face = refsFrom(json::array({j.at("face")})).front();
+            f.face = refFrom(j.at("face"));
         }
         f.sketch = sketchFrom(j.at("sketch"));
         if (const auto projections = j.find("projections"); projections != j.end()) {
@@ -530,23 +526,15 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
         ExtrudeFeature f;
         f.profiles = profilesFrom(j.at("profiles"));
         f.distance = j.at("distance").get<double>();
-        if (j.contains("extent")) {
-            const auto extent = extrudeExtentFromString(j.at("extent").get<std::string>());
-            if (!extent) {
-                throw std::runtime_error("Unknown extent " + j.at("extent").get<std::string>());
-            }
-            f.extent = *extent;
-        } else if (j.value("symmetric", false)) {
-            f.extent = ExtrudeExtent::Symmetric;
-        }
-        f.secondDistance = j.value("second_distance", f.secondDistance);
+        f.extent = enumFrom(j.at("extent"), extrudeExtentFromString, "extent");
+        f.secondDistance = j.at("second_distance").get<double>();
         f.operation = operationFrom(j.at("operation"));
-        f.bodyName = j.value("body_name", std::string());
+        f.bodyName = j.at("body_name").get<std::string>();
         if (j.contains("end")) {
             f.end = enumFrom(j.at("end"), extrudeEndFromString, "extrude end");
         }
         if (j.contains("to_face")) {
-            f.toFace = refsFrom(json::array({j.at("to_face")})).front();
+            f.toFace = refFrom(j.at("to_face"));
         }
         f.toPlane = j.value("to_plane", 0);
         f.taperDegrees = j.value("taper", 0.0);
@@ -558,13 +546,10 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
         f.axis = axisFrom(j.at("axis"));
         f.angleDegrees = j.at("angle").get<double>();
         f.operation = operationFrom(j.at("operation"));
-        f.bodyName = j.value("body_name", std::string());
+        f.bodyName = j.at("body_name").get<std::string>();
         return f;
     }
     if (type == "fillet") {
-        if (!j.contains("sets")) {
-            return FilletFeature{{FilletSet{refsFrom(j.at("edges")), j.at("radius").get<double>()}}};
-        }
         FilletFeature f;
         f.sets.clear();
         for (const json& set : j.at("sets")) {
@@ -579,32 +564,28 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
         return ChamferFeature{refsFrom(j.at("edges")), j.at("distance").get<double>()};
     }
     if (type == "shell") {
-        return ShellFeature{refsFrom(j.at("faces")), j.at("thickness").get<double>(), j.value("inside", true)};
+        return ShellFeature{refsFrom(j.at("faces")), j.at("thickness").get<double>(), j.at("inside").get<bool>()};
     }
     if (type == "pattern") {
         PatternFeature f;
-        f.body = {j.at("body").get<int>(), j.value("body_part", 0)};
-        f.kind = j.value("kind", std::string("linear")) == "circular" ? PatternKind::Circular : PatternKind::Linear;
+        f.body = {j.at("body").get<int>(), j.at("body_part").get<int>()};
+        f.kind = j.at("kind").get<std::string>() == "circular" ? PatternKind::Circular : PatternKind::Linear;
         f.axis = axisFrom(j.at("axis"));
         f.count = j.at("count").get<int>();
         if (f.count > kMaxPatternCount) {
             throw std::runtime_error("A pattern in the design has " + std::to_string(f.count) + " copies, more than " +
                                      std::to_string(kMaxPatternCount));
         }
-        f.spacing = j.value("spacing", 20.0);
-        f.angleDegrees = j.value("angle", 360.0);
+        f.spacing = j.at("spacing").get<double>();
+        f.angleDegrees = j.at("angle").get<double>();
         return f;
     }
     if (type == "import") {
         ImportFeature f;
-        f.source = j.value("source", std::string());
-        if (!j.contains("parts")) {
-            f.parts.push_back(
-                {j.value("body_name", std::string()), geometry::fromBrep(j.at("brep").get<std::string>()), {}});
-            return f;
-        }
+        f.source = j.at("source").get<std::string>();
         for (const json& part : j.at("parts")) {
-            geometry::StepPart p{part.value("name", std::string()), partShapeFrom(part, shapes), {}};
+            geometry::StepPart p{
+                part.at("name").get<std::string>(), shapes.get(part.at("shape").get<std::string>()), {}};
             if (part.contains("color")) {
                 const json& c = part.at("color");
                 p.color = geometry::Color{c.at(0).get<double>(), c.at(1).get<double>(), c.at(2).get<double>()};
@@ -684,6 +665,10 @@ json parseDesign(const std::string& text)
         throw std::runtime_error("The design was saved by a newer Kalve 137 (format version " +
                                  std::to_string(version) + ")");
     }
+    if (version < kDesignFormatVersion) {
+        throw std::runtime_error("The design was saved by an older Kalve 137 (format version " +
+                                 std::to_string(version) + ") and this version can't open it");
+    }
     return root;
 }
 
@@ -749,15 +734,14 @@ Document fromJson(const std::string& text, ShapeStore& shapes)
                                          " is not unique");
             }
             feature.name = f.at("name").get<std::string>();
-            feature.suppressed = f.value("suppressed", false);
+            feature.suppressed = f.at("suppressed").get<bool>();
             feature.data = dataFrom(f.at("type").get<std::string>(), f.at("data"), shapes);
             feature.expressions = f.at("data").value("expressions", std::map<std::string, std::string>());
             features.push_back(std::move(feature));
         }
-        const std::size_t marker = root.value("marker", features.size());
         Document document;
-        document.restore(std::move(features), marker, root.value("counters", std::map<std::string, int>()),
-                         root.value("next_id", 1));
+        document.restore(std::move(features), root.at("marker").get<std::size_t>(),
+                         root.at("counters").get<std::map<std::string, int>>(), root.at("next_id").get<int>());
         if (const auto list = root.find("parameters"); list != root.end()) {
             std::vector<Parameter> parameters;
             for (const json& p : list->get<std::vector<json>>()) {
@@ -838,10 +822,8 @@ DesignInfo peekDesign(const std::filesystem::path& path)
             if (f.at("type") != "import") {
                 continue;
             }
-            for (const json& part : f.at("data").value("parts", json::array())) {
-                if (part.contains("shape")) {
-                    info.shapes.insert(part.at("shape").get<std::string>());
-                }
+            for (const json& part : f.at("data").at("parts")) {
+                info.shapes.insert(part.at("shape").get<std::string>());
             }
         }
         return info;
