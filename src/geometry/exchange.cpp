@@ -15,6 +15,7 @@
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -48,6 +49,7 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Solid.hxx>
 #include <TopoDS_TShape.hxx>
 #include <TransferBRep.hxx>
 #include <Transfer_TransientProcess.hxx>
@@ -188,6 +190,18 @@ std::optional<TopoDS_Shape> checkedSolid(const TopoDS_Shape& solid, SolidCheck c
     }
 }
 
+TopoDS_Shape solidIfClosed(const TopoDS_Shape& surface)
+{
+    if (surface.ShapeType() != TopAbs_SHELL || !BRep_Tool::IsClosed(surface)) {
+        return surface;
+    }
+    BRep_Builder builder;
+    TopoDS_Solid solid;
+    builder.MakeSolid(solid);
+    builder.Add(solid, surface);
+    return checkedSolid(solid, SolidCheck::Everything).value_or(surface);
+}
+
 BodyMap outwardSolids(const NCollection_Sequence<TDF_Label>& roots, SolidCheck check)
 {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
@@ -214,7 +228,7 @@ BodyMap outwardSolids(const NCollection_Sequence<TDF_Label>& roots, SolidCheck c
 }
 
 void collectSurfaces(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, StepPart part,
-                     BodyMap& bodies, StepContent& content)
+                     bool named, BodyMap& bodies, StepContent& content)
 {
     const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
     const std::vector<TopoDS_Shape> surfaces = looseSurfaces(shape);
@@ -222,9 +236,17 @@ void collectSurfaces(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Loca
         return;
     }
     if (!bodies.IsBound(shape)) {
-        bodies.Bind(shape, surfaces.size() == 1 ? surfaces.front() : compound(surfaces));
+        TopoDS_Shape body = surfaces.size() == 1 ? surfaces.front() : compound(surfaces);
+        if (surfaces.size() == 1 && !holdsSolid(shape)) {
+            body = solidIfClosed(body);
+        }
+        bodies.Bind(shape, body);
     }
     part.shape = bodies.Find(shape).Moved(location);
+    const bool closed = holdsSolid(part.shape);
+    if (!closed && !named) {
+        part.name += " surfaces";
+    }
     const auto colorOfPiece = [&](const TopoDS_Shape& surface) { return ownColorOf(xcaf, label, surface); };
     if (std::ranges::all_of(surfaces, [&](const auto& surface) { return colorOfPiece(surface).has_value(); })) {
         part.color = colorOfPiece(surfaces.front());
@@ -233,7 +255,7 @@ void collectSurfaces(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Loca
         part.faceColors.merge(faceColorsOf(xcaf, label, surface, part.color));
     }
     content.parts.push_back(std::move(part));
-    ++content.surfaceParts;
+    content.surfaceParts += closed ? 0 : 1;
 }
 
 void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Location& location, const std::string& ownName,
@@ -295,10 +317,8 @@ void collectParts(const Xcaf& xcaf, const TDF_Label& label, const TopLoc_Locatio
         content.parts.push_back({solidName, body, solidColor, faceColorsOf(xcaf, label, it.Current(), solidColor),
                                  solids > 1 ? inner : path});
     }
-    const bool named = !ownName.empty() && solids == 0;
-    collectSurfaces(xcaf, label, location,
-                    {named ? name : name + " surfaces", {}, color, {}, solids > 1 ? inner : path}, surfaceBodies,
-                    content);
+    collectSurfaces(xcaf, label, location, {name, {}, color, {}, solids > 1 ? inner : path},
+                    !ownName.empty() && solids == 0, surfaceBodies, content);
 }
 
 struct Product {

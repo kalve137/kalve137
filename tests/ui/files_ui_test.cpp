@@ -521,11 +521,11 @@ TEST_F(FilesTest, WorkSurvivesFolderAndFileNamesWithAnyLetters)
 TEST_F(FilesTest, ImportSaysHowManyPartsAreSurfacesUntilDismissed)
 {
     const TopoDS_Shape box = geometry::makeBox(kBoxSide, kBoxSide, kBoxSide);
-    const auto apart = [](TopAbs_ShapeEnum kind) {
-        return TopExp_Explorer(geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), kind).Current();
+    const auto side = [] {
+        return TopExp_Explorer(geometry::makeBox(kBoxSide, kBoxSide, kBoxSide), TopAbs_FACE).Current();
     };
-    const TopoDS_Shape skin = apart(TopAbs_SHELL);
-    const TopoDS_Shape patch = apart(TopAbs_FACE);
+    const TopoDS_Shape skin = side();
+    const TopoDS_Shape patch = side();
     const auto choose = [this](const std::vector<geometry::StepPart>& parts) {
         const std::filesystem::path step = scratch() / "mixed.step";
         geometry::writeStep(parts, step);

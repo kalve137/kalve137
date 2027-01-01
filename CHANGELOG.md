@@ -43,6 +43,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Repeat runs last command available in current mode
 - Window and crossing selection over large imports takes about a second instead of minutes
 - Large STEP imports show up sooner since faces are meshed in parallel
+- STEP import makes solid from watertight surface when it is only shape in its part
 - View cube is a shaded rhombicuboctahedron with larger edge and corner targets
 - View cube parts stand apart in both themes, with larger labels and solid gold hover
 - View cube in new view has soft lines between its parts and around its outline

@@ -942,12 +942,25 @@ TEST(Exchange, StepWithoutProductsTakesItsNamesFromSolidsAndFile)
     std::filesystem::remove_all(folder);
 }
 
+TopoDS_Shape openSkin(double side)
+{
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    TopExp_Explorer face(makeBox(side, side, side), TopAbs_FACE);
+    for (face.Next(); face.More(); face.Next()) {
+        builder.Add(shell, face.Current());
+    }
+    return shell;
+}
+
 TEST(Exchange, StepSurfacesBecomeOneBodyPerComponent)
 {
     const auto folder = std::filesystem::temp_directory_path() / "kalve137-test-surfaces";
     std::filesystem::create_directories(folder);
     const TopoDS_Shape box = makeBox(10.0, 10.0, 10.0);
     const TopoDS_Shape skin = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL).Moved(shifted(20.0));
+    const TopoDS_Shape openShell = openSkin(5.0).Moved(shifted(20.0));
     const TopoDS_Shape patch = firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_FACE).Moved(shifted(40.0));
     const TopoDS_Shape wire = firstOf(makeBox(2.0, 2.0, 2.0), TopAbs_EDGE).Moved(shifted(60.0));
     const std::string alone = "Mixed";
@@ -959,18 +972,23 @@ TEST(Exchange, StepSurfacesBecomeOneBodyPerComponent)
         std::vector<TopoDS_Shape> shapes;
         std::vector<std::string> places;
         double area;
+        double volume = 1000.0;
     };
     const std::vector<Case> cases{
         {"one solid", {box}, {alone}, 0.0},
         {"an edge is no surface", {box, wire}, {alone}, 0.0},
-        {"a shell", {skin}, {alone}, 150.0},
-        {"a face", {patch}, {alone}, 9.0},
-        {"a shell and a face", {skin, patch}, {alone}, 159.0},
+        {"a closed shell", {skin}, {alone}, 0.0, 125.0},
+        {"a closed shell that faces inward", {skin.Reversed()}, {alone}, 0.0, 125.0},
+        {"a closed shell and an edge", {skin, wire}, {alone}, 0.0, 125.0},
+        {"a shell with a face missing", {openShell}, {alone}, 125.0, 0.0},
+        {"two closed shells", {skin, skin.Moved(shifted(30.0))}, {alone}, 300.0, 0.0},
+        {"a face", {patch}, {alone}, 9.0, 0.0},
+        {"a shell and a face", {skin, patch}, {alone}, 159.0, 0.0},
         {"a solid and a shell", {box, skin}, {alone, beside}, 150.0},
         {"a solid and a face", {box, patch}, {alone, beside}, 9.0},
         {"a solid, a shell and a face", {box, skin, patch}, {alone, beside}, 159.0},
         {"one shell in two places", {box, skin, skin.Moved(shifted(30.0))}, {alone, beside}, 300.0},
-        {"two solids and a shell", {box, shiftedBox(100.0), skin}, pair, 150.0},
+        {"two solids and a shell", {box, shiftedBox(100.0), skin}, pair, 150.0, 2000.0},
     };
     for (const Case& test : cases) {
         std::vector<std::pair<std::string, TopoDS_Shape>> bodies;
@@ -988,6 +1006,11 @@ TEST(Exchange, StepSurfacesBecomeOneBodyPerComponent)
         if (test.area > 0.0) {
             EXPECT_NEAR(area(content.parts.back().shape), test.area, 1e-6) << test.what;
         }
+        double solids = 0.0;
+        for (const StepPart& part : content.parts) {
+            solids += holdsSolid(part.shape) ? volume(part.shape) : 0.0;
+        }
+        EXPECT_NEAR(solids, test.volume, 1e-6) << test.what;
     }
     std::filesystem::remove_all(folder);
 }
@@ -1105,7 +1128,7 @@ TEST(Exchange, SurfaceBodyKeepsNameFolderAndColors)
     std::filesystem::create_directories(folder);
     const Color gray{0.5, 0.5, 0.5};
     const Color blue{0.2, 0.4, 0.8};
-    const TopoDS_Shape shell = firstOf(makeBox(5.0, 5.0, 5.0), TopAbs_SHELL);
+    const TopoDS_Shape shell = openSkin(5.0);
     const TopoDS_Shape jack = together({shell, firstOf(makeBox(3.0, 3.0, 3.0), TopAbs_SHELL).Moved(shifted(20.0))});
     FaceColors marked;
     marked.set(TopoDS::Face(firstOf(shell, TopAbs_FACE)), blue);
