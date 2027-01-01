@@ -65,9 +65,15 @@ signals:
     void failed();
 
 private:
+    struct Written {
+        std::size_t pushes = 0;
+        std::size_t position = 0;
+    };
+
     void claimFile();
     void write();
     void onWritten(bool complete);
+    bool holdsUndoneWork() const;
 
     DesignSession& m_session;
     QTimer* m_timer = nullptr;
@@ -75,6 +81,7 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     core::ShapeStore m_shapes;
     std::shared_future<void> m_writing;
+    std::optional<Written> m_written;
     bool m_failing = false;
 };
 

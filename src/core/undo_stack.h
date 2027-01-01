@@ -26,6 +26,10 @@ public:
     std::optional<std::string> undoLabel() const;
     std::optional<std::string> redoLabel() const;
 
+    bool holdsRedo() const { return !m_redo.empty(); }
+    std::size_t position() const { return m_dropped + m_undo.size(); }
+    std::size_t pushes() const { return m_pushes; }
+
     void undo(Document& current);
     void redo(Document& current);
     void clear();
@@ -46,6 +50,8 @@ private:
     std::vector<Entry> m_undo;
     std::vector<Entry> m_redo;
     std::size_t m_limit;
+    std::size_t m_dropped = 0;
+    std::size_t m_pushes = 0;
     std::optional<std::size_t> m_saved = 0;
     std::optional<Scope> m_scope;
 };

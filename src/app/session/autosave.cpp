@@ -60,6 +60,7 @@ void removeFiles(const std::filesystem::path& file)
     std::filesystem::remove(file, error);
     std::filesystem::remove(withExtension(file, ".json"), error);
     std::filesystem::remove_all(withExtension(file, ".shapes"), error);
+    core::removeUnfinishedWrites(file.parent_path(), log::utf8(file.stem()), {});
 }
 
 QJsonObject noteOf(const DesignSession& session)
@@ -119,11 +120,20 @@ Autosave::Autosave(DesignSession& session, QObject* parent) : QObject(parent), m
     connect(m_timer, &QTimer::timeout, this, &Autosave::write);
     connect(&m_session, &DesignSession::fileStateChanged, this, [this] {
         if (!m_session.isDirty()) {
-            discard();
+            if (!holdsUndoneWork()) {
+                discard();
+            }
         } else if (!m_timer->isActive()) {
             m_timer->start();
         }
     });
+}
+
+bool Autosave::holdsUndoneWork() const
+{
+    const core::UndoStack& steps = m_session.undoStack();
+    return steps.holdsRedo() && m_written && m_written->pushes == steps.pushes() &&
+           m_written->position > steps.position();
 }
 
 void Autosave::claimFile()
@@ -143,6 +153,7 @@ Autosave::~Autosave()
 void Autosave::discard()
 {
     m_timer->stop();
+    m_written.reset();
     waitForWrite();
     removeFiles(m_file);
 }
@@ -171,6 +182,9 @@ void Autosave::writeNow()
 
 void Autosave::write()
 {
+    if (holdsUndoneWork()) {
+        return;
+    }
     if (!m_session.isDirty()) {
         discard();
         return;
@@ -181,6 +195,7 @@ void Autosave::write()
         return;
     }
     claimFile();
+    m_written = {m_session.undoStack().pushes(), m_session.undoStack().position()};
     m_writing = std::async(std::launch::async, [this, document = m_session.document(), note = noteOf(m_session)] {
         bool complete = false;
         try {
@@ -201,6 +216,7 @@ void Autosave::onWritten(bool complete)
         m_failing = false;
         return;
     }
+    m_written.reset();
     if (!m_session.isDirty()) {
         return;
     }

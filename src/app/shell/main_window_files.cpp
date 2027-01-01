@@ -16,23 +16,20 @@
 #include "app/session/paths.h"
 #include "app/session/step_import.h"
 #include "app/shell/command_search.h"
+#include "app/shell/file_prompts.h"
 #include "app/shell/modal_scrim.h"
 #include "app/shell/version_dialog.h"
-#include "app/theme/theme.h"
 #include "app/view/camera_commands.h"
 #include "app/view/scene.h"
 
 #include "core/history.h"
 #include "core/serialization.h"
-#include "geometry/exchange.h"
 #include "log/log.h"
 #include "render/rhi/viewport.h"
 #include "viewer/occt_view_widget.h"
 
 #include <QApplication>
-#include <QCloseEvent>
 #include <QDateTime>
-#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -41,28 +38,20 @@
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QGuiApplication>
-#include <QHBoxLayout>
 #include <QInputDialog>
-#include <QLabel>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QScopedValueRollback>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
-#include <QVBoxLayout>
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <exception>
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -76,167 +65,10 @@ namespace {
 
 constexpr int kMaxRecentProjects = 8;
 const char* const kRecentProjectsKey = "recentProjects";
-const char* const kLastFolderKey = "lastFolder";
-
-QString defaultFolder()
-{
-    QString last = QSettings().value(kLastFolderKey).toString();
-    if (!last.isEmpty() && QDir(last).exists()) {
-        return last;
-    }
-    return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-}
-
-void rememberFolder(const std::filesystem::path& folder)
-{
-    QSettings().setValue(kLastFolderKey, toQString(folder));
-}
 
 QStringList recentProjects()
 {
     return QSettings().value(kRecentProjectsKey).toStringList();
-}
-
-class BusyCursor {
-public:
-    BusyCursor() { QGuiApplication::setOverrideCursor(Qt::WaitCursor); }
-    ~BusyCursor() { QGuiApplication::restoreOverrideCursor(); }
-    BusyCursor(const BusyCursor&) = delete;
-    BusyCursor& operator=(const BusyCursor&) = delete;
-};
-
-constexpr int kImportProgressSteps = 1000;
-constexpr int kImportDialogDelayMs = 300;
-constexpr int kImportPollMs = 50;
-constexpr int kImportDialogWidth = theme::kWidthNarrow;
-
-class ImportDialog : public QDialog {
-public:
-    ImportDialog(QWidget* parent, const QString& fileName, std::function<void()> onCancel)
-        : QDialog(parent, Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint),
-          m_label(new QLabel(MainWindow::tr("Importing %1...").arg(fileName), this)), m_bar(new QProgressBar(this)),
-          m_cancel(new QPushButton(MainWindow::tr("Cancel"), this)), m_onCancel(std::move(onCancel))
-    {
-        setObjectName("importProgress");
-        setWindowTitle(MainWindow::tr("Import STEP"));
-        setWindowModality(Qt::WindowModal);
-        m_bar->setRange(0, 0);
-        auto* layout = new QVBoxLayout(this);
-        layout->addWidget(m_label);
-        layout->addWidget(m_bar);
-        auto* buttons = new QHBoxLayout;
-        buttons->addStretch();
-        buttons->addWidget(m_cancel);
-        layout->addLayout(buttons);
-        setFixedWidth(std::max(sizeHint().width(), kImportDialogWidth));
-        connect(m_cancel, &QPushButton::clicked, this, &ImportDialog::cancel);
-        auto* delay = new QTimer(this);
-        delay->setSingleShot(true);
-        connect(delay, &QTimer::timeout, this, &QDialog::show);
-        delay->start(kImportDialogDelayMs);
-    }
-
-    void setFraction(double done)
-    {
-        if (m_cancel->isEnabled()) {
-            m_bar->setRange(0, kImportProgressSteps);
-            m_bar->setValue(static_cast<int>(done * kImportProgressSteps));
-        }
-    }
-
-    void reject() override { cancel(); }
-
-protected:
-    void closeEvent(QCloseEvent* event) override
-    {
-        event->ignore();
-        cancel();
-    }
-
-private:
-    void cancel()
-    {
-        if (!m_cancel->isEnabled()) {
-            return;
-        }
-        m_cancel->setEnabled(false);
-        m_label->setText(MainWindow::tr("Stopping import..."));
-        m_bar->setRange(0, 0);
-        m_onCancel();
-    }
-
-    QLabel* m_label;
-    QProgressBar* m_bar;
-    QPushButton* m_cancel;
-    std::function<void()> m_onCancel;
-};
-
-ImportedStep readStepInBackground(QWidget* parent, const std::filesystem::path& path)
-{
-    std::atomic<double> fraction = 0.0;
-    std::atomic<bool> stop = false;
-    auto task = std::async(std::launch::async, [&] {
-        return readStepForImport(path, [&](double done) {
-            fraction = done;
-            return !stop;
-        });
-    });
-
-    ImportDialog dialog(parent, toQString(path.filename()), [&] { stop = true; });
-    QEventLoop loop;
-    QTimer poll;
-    poll.start(kImportPollMs);
-    while (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        const QEventLoop::ProcessEventsFlags heard =
-            dialog.isVisible() ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents;
-        loop.processEvents(heard | QEventLoop::WaitForMoreEvents);
-        if (const double done = fraction; done > 0.0) {
-            dialog.setFraction(done);
-        }
-    }
-    return task.get();
-}
-
-void reportFailure(QWidget* parent, const QString& title, const QString& message)
-{
-    K137_ERROR(Io, "{}: {}", title.toStdString(), message.toStdString());
-    QMessageBox::critical(parent, title, message);
-}
-
-void reportFailure(QWidget* parent, const QString& title, const std::exception& error)
-{
-    reportFailure(parent, title, QString::fromUtf8(error.what()));
-}
-
-bool confirmReplace(QWidget* parent, const QString& title, const std::filesystem::path& file)
-{
-    QMessageBox box(QMessageBox::Question, title,
-                    MainWindow::tr("%1 already exists. Replace it?").arg(toQString(file.filename())),
-                    QMessageBox::Cancel, parent);
-    const QPushButton* replace = box.addButton(MainWindow::tr("Replace"), QMessageBox::AcceptRole);
-    box.setDefaultButton(QMessageBox::Cancel);
-    box.exec();
-    return box.clickedButton() == replace;
-}
-
-std::filesystem::path askSavePath(QWidget* parent, const QString& title, QString suggested, const QString& filter,
-                                  const std::function<std::filesystem::path(std::filesystem::path)>& withEnding)
-{
-    while (true) {
-        const QString file =
-            dimmed(parent, [&] { return QFileDialog::getSaveFileName(parent, title, suggested, filter); });
-        if (file.isEmpty()) {
-            return {};
-        }
-        const std::filesystem::path typed = toPath(file);
-        std::filesystem::path path = withEnding(typed);
-        std::error_code error;
-        if (path == typed || !std::filesystem::exists(path, error) || confirmReplace(parent, title, path)) {
-            rememberFolder(path.parent_path());
-            return path;
-        }
-        suggested = toQString(path);
-    }
 }
 
 void rememberProject(const std::filesystem::path& root)
@@ -296,7 +128,9 @@ void MainWindow::offerNextRecovery()
 bool MainWindow::wantsRecovery(const Recovery& recovery)
 {
     const QDateTime sourceSavedAt = QFileInfo(toQString(recovery.source)).lastModified();
-    const bool outdated = sourceSavedAt.isValid() && sourceSavedAt > recovery.savedAt;
+    const bool olderThanOpen =
+        !recovery.source.empty() && recovery.source == m_session->path() && recovery.savedAt < m_recoveredAt;
+    const bool outdated = olderThanOpen || (sourceSavedAt.isValid() && sourceSavedAt > recovery.savedAt);
     const auto shortTime = [](const QDateTime& time) { return QLocale().toString(time, QLocale::ShortFormat); };
     QMessageBox box(this);
     box.setWindowTitle(tr("Recover Design"));
@@ -304,7 +138,11 @@ bool MainWindow::wantsRecovery(const Recovery& recovery)
     QPushButton* recover = box.addButton(tr("Recover"), QMessageBox::AcceptRole);
     QPushButton* discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
     QPushButton* later = box.addButton(tr("Not Now"), QMessageBox::RejectRole);
-    if (outdated) {
+    if (olderThanOpen) {
+        box.setText(tr("This recovery of %1 is older than the one that is open.").arg(recovery.name));
+        box.setInformativeText(tr("It holds changes up to %1, the open one up to %2. Recover the older state?")
+                                   .arg(shortTime(recovery.savedAt), shortTime(m_recoveredAt)));
+    } else if (outdated) {
         box.setText(tr("%1 was saved again after this recovery.").arg(recovery.name));
         box.setInformativeText(tr("The recovery holds changes up to %1, the design was saved %2. "
                                   "Recover the older state?")
@@ -328,11 +166,15 @@ bool MainWindow::wantsRecovery(const Recovery& recovery)
 
 void MainWindow::recover(const std::shared_ptr<Recovery>& recovery)
 {
+    if (recovery->source == m_session->path() && !m_session->isChangedOutside()) {
+        recovery->onDisk = m_session->onDisk();
+    }
     Opening opening{.name = recovery->name,
                     .failureTitle = tr("Recovery Failed"),
                     .doneMessage = tr("Recovered %1, save to keep it").arg(recovery->name),
                     .adopt = [this, recovery](LoadedDesign& design) {
                         m_autosave->takeOver(*recovery);
+                        m_recoveredAt = recovery->savedAt;
                         m_session->adopt(design, true);
                     }};
     startOpening(std::move(opening), [document = std::move(recovery->document), source = recovery->source,
@@ -357,7 +199,7 @@ void MainWindow::showVersionHistory()
         return;
     }
     const std::optional<std::filesystem::path> chosen = chooseVersion(this, m_session->path());
-    if (!chosen) {
+    if (!chosen || !mayDropTool(tr("The open %1 is not finished. Restoring drops it."), tr("Restore"))) {
         return;
     }
     core::Document document;
@@ -377,16 +219,32 @@ void MainWindow::showVersionHistory()
 bool MainWindow::maybeSave()
 {
     const QString openTool = m_featurePanel->unsavedTool();
-    if (!m_session->isDirty() && openTool.isEmpty()) {
+    const bool unsaved = m_session->isDirty() || !openTool.isEmpty();
+    const bool missing = m_session->isMissing();
+    const bool changedOutside = m_session->isChangedOutside();
+    if (!unsaved && !missing && !changedOutside) {
         return true;
     }
     cancelOpening();
-    QMessageBox box(QMessageBox::Question, tr("Kalve 137"), tr("Save changes to %1?").arg(m_session->displayName()),
+    if (!unsaved && changedOutside) {
+        return replaceChangedFile(m_session->path(), true);
+    }
+    const QString file = toQString(m_session->path().filename());
+    QMessageBox box(QMessageBox::Question, tr("Kalve 137"),
+                    unsaved ? tr("Save changes to %1?").arg(m_session->displayName())
+                            : tr("%1 is no longer in its folder. Save it again?").arg(file),
                     QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
     box.button(QMessageBox::Discard)->setText(tr("Don't Save"));
+    QStringList notes;
     if (!openTool.isEmpty()) {
-        box.setInformativeText(tr("The open %1 is not finished and won't be saved.").arg(openTool));
+        notes << tr("The open %1 is not finished and won't be saved.").arg(openTool);
     }
+    if (unsaved && missing) {
+        notes << tr("%1 is no longer in its folder.").arg(file);
+    } else if (changedOutside) {
+        notes << tr("%1 was changed outside this window.").arg(file);
+    }
+    box.setInformativeText(notes.join(QLatin1Char(' ')));
     box.setDefaultButton(QMessageBox::Save);
     const auto answer = static_cast<QMessageBox::StandardButton>(box.exec());
     if (answer == QMessageBox::Save) {
@@ -400,29 +258,38 @@ bool MainWindow::save()
     if (m_session->path().empty()) {
         return saveAs();
     }
-    if (!core::stampOf(m_session->path())) {
+    if (m_session->isMissing()) {
         statusBar()->showMessage(
             tr("%1 is no longer in its folder, choose where to save it").arg(toQString(m_session->path().filename())),
             kMessageTimeoutMs);
         return saveAs();
     }
-    if (m_session->isChangedOutside()) {
-        QMessageBox box(
-            QMessageBox::Warning, tr("Save Design"),
-            tr("%1 was changed outside this window. Replace it?").arg(toQString(m_session->path().filename())),
-            QMessageBox::Cancel, this);
-        const QPushButton* replace = box.addButton(tr("Replace"), QMessageBox::AcceptRole);
-        const QPushButton* elsewhere = box.addButton(tr("Save As"), QMessageBox::ActionRole);
-        box.setDefaultButton(QMessageBox::Cancel);
-        box.exec();
-        if (box.clickedButton() == elsewhere) {
-            return saveAs();
-        }
-        if (box.clickedButton() != replace) {
-            return false;
-        }
+    return m_session->isChangedOutside() ? replaceChangedFile(m_session->path(), false)
+                                         : writeDesign(m_session->path());
+}
+
+bool MainWindow::replaceChangedFile(const std::filesystem::path& path, bool leaving)
+{
+    QMessageBox box(QMessageBox::Warning, tr("Save Design"),
+                    tr("%1 was changed outside this window. Replace it?").arg(toQString(path.filename())),
+                    QMessageBox::Cancel, this);
+    const QPushButton* replace = box.addButton(tr("Replace"), QMessageBox::AcceptRole);
+    const QPushButton* elsewhere = box.addButton(tr("Save As"), QMessageBox::ActionRole);
+    const QPushButton* leave = nullptr;
+    if (leaving) {
+        leave = box.addButton(tr("Don't Save"), QMessageBox::DestructiveRole);
+        box.setInformativeText(tr("The file no longer holds the design this window shows."));
     }
-    return writeDesign(m_session->path());
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    const QAbstractButton* clicked = box.clickedButton();
+    if (clicked == elsewhere) {
+        return saveAs();
+    }
+    if (clicked == replace) {
+        return writeDesign(path);
+    }
+    return leaving && clicked == leave;
 }
 
 core::ShapeStore& MainWindow::shapesOf(const std::filesystem::path& design)
@@ -435,8 +302,8 @@ bool MainWindow::saveAs()
 {
     QString folder = defaultFolder();
     std::error_code error;
-    if (std::filesystem::exists(m_session->path().parent_path(), error)) {
-        folder = toQString(m_session->path().parent_path());
+    if (std::filesystem::exists(m_session->homePath().parent_path(), error)) {
+        folder = toQString(m_session->homePath().parent_path());
     } else if (m_project && std::filesystem::exists(m_project->root(), error)) {
         folder = toQString(m_project->root());
     }
@@ -455,33 +322,46 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
 {
     const bool elsewhere = path != m_session->path();
     const bool changedOutside = !elsewhere && m_session->isChangedOutside();
+    const std::optional<core::FileStamp> known = core::stampOf(path);
     bool tellVersionLost = false;
-    try {
-        if (elsewhere) {
-            core::setForeignHistoryAside(path);
+    const auto keepVersion = [&] {
+        const std::optional<core::FileStamp> now = core::stampOf(path);
+        if (now && now != known) {
+            return false;
         }
-        if (elsewhere || m_session->isDirty() || changedOutside) {
-            core::archiveVersion(path);
-            m_toldVersionLost.reset();
+        try {
+            if (path != m_session->homePath()) {
+                core::setForeignHistoryAside(path);
+            }
+            if (elsewhere || m_session->isDirty() || changedOutside) {
+                core::archiveVersion(path);
+                m_toldVersionLost.reset();
+            }
+        } catch (const std::exception& error) {
+            K137_WARN(Io, "Keeping the previous version failed: {}", error.what());
+            tellVersionLost = changedOutside || m_toldVersionLost != path;
+            m_toldVersionLost = path;
         }
-    } catch (const std::exception& error) {
-        K137_WARN(Io, "Keeping the previous version failed: {}", error.what());
-        tellVersionLost = changedOutside || m_toldVersionLost != path;
-        m_toldVersionLost = path;
-    }
+        return true;
+    };
+    std::optional<core::FileStamp> written;
     try {
         core::keepForeignShapes(path);
-        core::saveDesign(m_session->document(), path, shapesOf(path));
+        written = core::saveDesign(m_session->document(), path, shapesOf(path), keepVersion);
     } catch (const std::exception& error) {
         reportFailure(this, tr("Save Failed"), error);
         return false;
     }
+    if (!written) {
+        return replaceChangedFile(path, false);
+    }
+    m_session->markSaved(path, written);
+    m_autosave->discard();
     try {
         core::pruneShapes(path);
     } catch (const std::exception& error) {
         K137_WARN(Io, "Removing unused shapes failed: {}", error.what());
     }
-    m_session->markSaved(path);
     const QString file = toQString(path.filename());
     const QString openTool = m_featurePanel->unsavedTool();
     const QString saved =
@@ -604,23 +484,29 @@ void MainWindow::openDesignAt(const std::filesystem::path& path)
         return;
     }
     const QString fileName = toQString(path.filename());
+    const std::optional<std::filesystem::path> original = core::designOfVersion(path);
+    const std::filesystem::path home = original.value_or(path);
     Opening opening{.name = fileName,
                     .failureTitle = tr("Open Failed"),
-                    .doneMessage = tr("Opened %1").arg(fileName),
-                    .adopt = [this](LoadedDesign& design) {
-                        const std::filesystem::path folder = design.path.parent_path();
-                        std::error_code ec;
-                        if (core::Project::isProjectFolder(folder) &&
-                            (!m_project || !std::filesystem::equivalent(m_project->root(), folder, ec))) {
-                            try {
-                                setProject(core::Project::open(folder));
-                            } catch (const std::exception& error) {
-                                K137_WARN(Io, "Opening the design's project failed: {}", error.what());
+                    .doneMessage =
+                        original
+                            ? tr("Opened %1 of %2 as a copy").arg(toQString(path.stem()), toQString(home.filename()))
+                            : tr("Opened %1").arg(fileName),
+                    .adopt =
+                        [this, folder = home.parent_path()](LoadedDesign& design) {
+                            std::error_code ec;
+                            if (core::Project::isProjectFolder(folder) &&
+                                (!m_project || !std::filesystem::equivalent(m_project->root(), folder, ec))) {
+                                try {
+                                    setProject(core::Project::open(folder));
+                                } catch (const std::exception& error) {
+                                    K137_WARN(Io, "Opening the design's project failed: {}", error.what());
+                                }
                             }
-                        }
-                        m_shapes = std::move(design.shapes);
-                        m_session->adopt(design, false);
-                    }};
+                            m_shapes = std::move(design.shapes);
+                            m_session->adopt(design, false);
+                        },
+                    .design = home};
     startOpening(std::move(opening), [path](LoadProgress& progress) {
         std::unique_ptr<LoadedDesign> design = readDesign(path, progress);
         prepareDesign(*design, progress);
@@ -696,9 +582,18 @@ void MainWindow::failOpening(const QString& message)
         return;
     }
     const QString title = m_opening->failureTitle;
+    const std::filesystem::path design = m_opening->design;
     endOpening(false);
     statusBar()->clearMessage();
-    reportFailure(this, title, message);
+    const std::vector<ListedVersion> versions = design.empty() ? std::vector<ListedVersion>() : listVersions(design);
+    if (std::ranges::none_of(versions, &ListedVersion::readable)) {
+        reportFailure(this, title, message);
+        return;
+    }
+    K137_ERROR(Io, "{}: {}", title.toStdString(), message.toStdString());
+    if (const auto version = offerVersions(this, toQString(design.filename()), versions, title, message)) {
+        openDesignAt(*version);
+    }
 }
 
 bool MainWindow::cancelOpening()
@@ -874,149 +769,6 @@ void MainWindow::updateRecentProjects()
         recent->setProperty(kHiddenFromCommandSearch, true);
     }
     m_recentMenu->setEnabled(!m_recentMenu->isEmpty());
-}
-
-std::filesystem::path MainWindow::exportPath(const QString& extension, const QString& filter)
-{
-    if (m_session->model().bodies.empty()) {
-        QMessageBox::information(this, tr("Export"), tr("There are no bodies to export yet."));
-        return {};
-    }
-    QString folder = defaultFolder();
-    if (m_project) {
-        try {
-            folder = toQString(m_project->exportsFolder());
-        } catch (const std::exception&) {
-            folder = toQString(m_project->root());
-        }
-    } else if (!m_session->path().empty()) {
-        folder = toQString(m_session->path().parent_path());
-    }
-    return askSavePath(this, tr("Export"), folder + "/" + m_session->displayName() + extension, filter,
-                       [&extension](std::filesystem::path file) {
-                           if (file.extension().empty()) {
-                               file += extension.toStdString();
-                           }
-                           return file;
-                       });
-}
-
-void MainWindow::importStep()
-{
-    const QString folder = m_project ? toQString(m_project->root()) : defaultFolder();
-    const QString file = dimmed(
-        this, [&] { return QFileDialog::getOpenFileName(this, tr("Import STEP"), folder, tr("STEP (*.step *.stp)")); });
-    if (file.isEmpty()) {
-        return;
-    }
-    const std::filesystem::path path = toPath(file);
-    rememberFolder(path.parent_path());
-    if (std::optional<ImportedStep> imported = readStep(path)) {
-        addImport(path, std::move(*imported));
-    }
-}
-
-std::optional<ImportedStep> MainWindow::readStep(const std::filesystem::path& path)
-{
-    statusBar()->showMessage(tr("Importing %1...").arg(toQString(path.filename())));
-    QElapsedTimer timer;
-    timer.start();
-    const QScopedValueRollback reading(m_readingStep, true);
-    try {
-        ImportedStep imported = readStepInBackground(this, path);
-        K137_INFO(Io, "Read {}: {} ms on the worker", log::utf8(path.filename()), timer.elapsed());
-        return imported;
-    } catch (const geometry::ImportCanceled&) {
-        statusBar()->showMessage(tr("Import canceled"), kMessageTimeoutMs);
-    } catch (const std::exception& error) {
-        statusBar()->clearMessage();
-        reportFailure(this, tr("Import Failed"), error);
-    }
-    return std::nullopt;
-}
-
-void MainWindow::addImport(const std::filesystem::path& path, ImportedStep imported)
-{
-    QElapsedTimer timer;
-    timer.start();
-    const bool anySolid = std::ssize(imported.parts) > imported.surfaceParts;
-    leaveModes();
-    {
-        const BusyCursor busy;
-        for (std::size_t i = 0; i < imported.meshes.size(); ++i) {
-            m_session->snapshots().seed(imported.parts[i].shape, imported.meshes[i]);
-        }
-        m_session->edit(tr("Import %1").arg(toQString(path.stem())), [&](core::Document& document) {
-            document.add(importFeature(path, std::move(imported.parts)));
-        });
-        m_cameraCommands->fit(CameraCommands::Move::Jump);
-    }
-    statusBar()->showMessage(tr("Imported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
-    showSurfaceParts(imported.surfaceParts, anySolid);
-    const auto logFirstFrame = [timer, file = log::utf8(path.filename())] {
-        K137_INFO(Io, "Imported {}: {} ms on the UI thread until the first frame", file, timer.elapsed());
-    };
-    if (m_viewport != nullptr) {
-        connect(m_viewport, &QRhiWidget::frameSubmitted, this, logFirstFrame, Qt::SingleShotConnection);
-    } else {
-        connect(m_view, &viewer::OcctViewWidget::rendered, this, logFirstFrame, Qt::SingleShotConnection);
-    }
-}
-
-void MainWindow::showSurfaceParts(int count, bool anySolid)
-{
-    hideSurfaceParts();
-    if (count == 0) {
-        return;
-    }
-    const QString surfaces = count == 1 ? tr("1 part is made of surfaces and can't be cut")
-                                        : tr("%1 parts are made of surfaces and can't be cut").arg(count);
-    m_surfaceParts->setText(anySolid ? surfaces : tr("No solid imported. %1").arg(surfaces));
-    statusBar()->addPermanentWidget(m_surfaceParts);
-    statusBar()->addPermanentWidget(m_surfaceDismiss);
-    m_surfaceParts->show();
-    m_surfaceDismiss->show();
-    updateSoftwareNotice();
-}
-
-void MainWindow::hideSurfaceParts()
-{
-    statusBar()->removeWidget(m_surfaceParts);
-    statusBar()->removeWidget(m_surfaceDismiss);
-    updateSoftwareNotice();
-}
-
-void MainWindow::exportStep()
-{
-    const std::filesystem::path path = exportPath(QStringLiteral(".step"), tr("STEP (*.step *.stp)"));
-    if (path.empty()) {
-        return;
-    }
-    try {
-        geometry::writeStep(m_session->model().stepParts(), path, std::string("Kalve 137 ") + KALVE137_VERSION);
-        statusBar()->showMessage(tr("Exported %1").arg(toQString(path.filename())), kMessageTimeoutMs);
-    } catch (const std::exception& error) {
-        reportFailure(this, tr("Export Failed"), error);
-    }
-}
-
-void MainWindow::exportStl()
-{
-    const std::filesystem::path path = exportPath(QStringLiteral(".stl"), tr("STL (*.stl)"));
-    if (path.empty()) {
-        return;
-    }
-    try {
-        const int leftOut = geometry::writeStl(m_session->model().shapes(), path);
-        const QString file = toQString(path.filename());
-        const QString done =
-            leftOut == 0   ? tr("Exported %1").arg(file)
-            : leftOut == 1 ? tr("Exported %1 without 1 part made of surfaces").arg(file)
-                           : tr("Exported %1 without %2 parts made of surfaces").arg(file, QString::number(leftOut));
-        statusBar()->showMessage(done, kMessageTimeoutMs);
-    } catch (const std::exception& error) {
-        reportFailure(this, tr("Export Failed"), error);
-    }
 }
 
 } // namespace kalve137::app

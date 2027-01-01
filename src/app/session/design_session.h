@@ -44,16 +44,19 @@ public:
     QString redoLabel() const;
     void undo();
     void redo();
+    const core::UndoStack& undoStack() const { return m_undo; }
     void beginUndoScope() { m_undo.beginScope(); }
     void endUndoScope() { m_undo.endScope(); }
 
     void reset(core::Document document, std::filesystem::path path);
     void adopt(LoadedDesign& design, bool dirty);
     const std::filesystem::path& path() const { return m_path; }
+    const std::filesystem::path& homePath() const { return m_path.empty() ? m_copyOf : m_path; }
     bool isDirty() const { return m_visibilityUnsaved || !m_undo.isSaved(); }
-    void markSaved(std::filesystem::path path);
+    void markSaved(std::filesystem::path path, std::optional<core::FileStamp> written = std::nullopt);
     const std::optional<core::FileStamp>& onDisk() const { return m_onDisk; }
     bool isChangedOutside() const;
+    bool isMissing() const { return !m_path.empty() && !core::stampOf(m_path); }
     QString displayName() const;
 
     bool isVisible(core::FeatureId id) const { return m_document.isVisible(id); }
@@ -85,6 +88,7 @@ private:
     pick::SceneRays m_rays;
     core::UndoStack m_undo;
     std::filesystem::path m_path;
+    std::filesystem::path m_copyOf;
     std::optional<core::FileStamp> m_onDisk;
     bool m_visibilityUnsaved = false;
     double m_recomputeMs = 0.0;

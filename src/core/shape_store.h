@@ -5,6 +5,7 @@
 
 #include <TopoDS_Shape.hxx>
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -16,6 +17,7 @@
 namespace kalve137::core {
 
 inline constexpr const char* kShapeFolderName = ".shapes";
+inline constexpr std::chrono::minutes kSaveGrace{60};
 
 std::filesystem::path shapeFolder(const std::filesystem::path& design);
 
@@ -37,6 +39,7 @@ public:
 private:
     std::filesystem::path pathOf(const std::string& key) const;
     bool holds(const std::string& key) const;
+    bool reuse(const std::string& key) const;
     std::string read(const std::string& key) const;
     void write(const std::string& key, const std::string& bytes);
 
@@ -46,8 +49,10 @@ private:
     std::size_t m_writes = 0;
 };
 
-std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep);
+std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep,
+                                                std::chrono::minutes grace);
 
-void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep);
+void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep,
+                      std::chrono::minutes grace);
 
 } // namespace kalve137::core

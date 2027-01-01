@@ -12,6 +12,8 @@ add_library(kalve137_core STATIC
     expression.h
     feature.cpp
     feature.h
+    files.cpp
+    files.h
     history.cpp
     history.h
     naming.cpp

@@ -13,10 +13,10 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <cmath>
+#include <functional>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -26,12 +26,6 @@ namespace {
 
 using core::toJson;
 using nlohmann::json;
-
-std::string utf8(const std::filesystem::path& path)
-{
-    const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
-}
 
 json toJson(const gp_Dir& d)
 {
@@ -481,7 +475,9 @@ json dataToJson(const FeatureData& data, ShapeStore& shapes)
         data);
 }
 
-FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
+using ShapeSource = std::function<TopoDS_Shape(const std::string&)>;
+
+FeatureData dataFrom(const std::string& type, const json& j, const ShapeSource& shapeOf)
 {
     if (type == "sketch") {
         SketchFeature f;
@@ -572,10 +568,6 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
         f.kind = j.at("kind").get<std::string>() == "circular" ? PatternKind::Circular : PatternKind::Linear;
         f.axis = axisFrom(j.at("axis"));
         f.count = j.at("count").get<int>();
-        if (f.count > kMaxPatternCount) {
-            throw std::runtime_error("A pattern in the design has " + std::to_string(f.count) + " copies, more than " +
-                                     std::to_string(kMaxPatternCount));
-        }
         f.spacing = j.at("spacing").get<double>();
         f.angleDegrees = j.at("angle").get<double>();
         return f;
@@ -584,8 +576,7 @@ FeatureData dataFrom(const std::string& type, const json& j, ShapeStore& shapes)
         ImportFeature f;
         f.source = j.at("source").get<std::string>();
         for (const json& part : j.at("parts")) {
-            geometry::StepPart p{
-                part.at("name").get<std::string>(), shapes.get(part.at("shape").get<std::string>()), {}};
+            geometry::StepPart p{part.at("name").get<std::string>(), shapeOf(part.at("shape").get<std::string>()), {}};
             if (part.contains("color")) {
                 const json& c = part.at("color");
                 p.color = geometry::Color{c.at(0).get<double>(), c.at(1).get<double>(), c.at(2).get<double>()};
@@ -678,19 +669,64 @@ json parseDesign(const std::string& text)
     throw std::runtime_error("The design file is damaged");
 }
 
-} // namespace
-
-bool savesTheSame(const FeatureData& a, const FeatureData& b)
+Document documentFrom(const json& root, const ShapeSource& shapeOf)
 {
-    ShapeStore shapes;
-    const auto stored = [&shapes](FeatureData data) {
-        forEachPickList(data, [](auto& list) { list.forgetUnusedNumbers(); });
-        return dataToJson(data, shapes);
-    };
-    return a.index() == b.index() && stored(a) == stored(b);
+    std::vector<Feature> features;
+    std::set<FeatureId> ids;
+    for (const json& f : root.at("features")) {
+        Feature feature;
+        feature.id = f.at("id").get<int>();
+        if (feature.id <= 0 || !ids.insert(feature.id).second) {
+            throw std::runtime_error("The design file is damaged: feature id " + std::to_string(feature.id) +
+                                     " is not unique");
+        }
+        feature.name = f.at("name").get<std::string>();
+        feature.suppressed = f.at("suppressed").get<bool>();
+        feature.data = dataFrom(f.at("type").get<std::string>(), f.at("data"), shapeOf);
+        feature.expressions = f.at("data").value("expressions", std::map<std::string, std::string>());
+        features.push_back(std::move(feature));
+    }
+    Document document;
+    document.restore(std::move(features), root.at("marker").get<std::size_t>(),
+                     root.at("counters").get<std::map<std::string, int>>(), root.at("next_id").get<int>());
+    if (const auto list = root.find("parameters"); list != root.end()) {
+        std::vector<Parameter> parameters;
+        for (const json& p : list->get<std::vector<json>>()) {
+            parameters.push_back({p.at("name").get<std::string>(), p.at("expression").get<std::string>()});
+        }
+        document.setParameters(std::move(parameters));
+    }
+    if (const auto visibility = root.find("visibility"); visibility != root.end()) {
+        document.visibility() = visibilityFrom(*visibility, document);
+    }
+    if (const std::optional<ExpressionError> error = applyStoredParameters(document)) {
+        throw std::runtime_error("The design file is damaged: " + error->message);
+    }
+    return document;
 }
 
-std::string toJson(const Document& document, ShapeStore& shapes)
+bool isFinite(const json& value)
+{
+    if (value.is_structured()) {
+        return std::ranges::all_of(value, isFinite);
+    }
+    return !value.is_number_float() || std::isfinite(value.get<double>());
+}
+
+void checkReadable(const json& root)
+{
+    try {
+        if (!isFinite(root)) {
+            throw std::runtime_error("It holds a number that is not finite");
+        }
+        documentFrom(root, [](const std::string&) { return TopoDS_Shape(); });
+    } catch (const std::exception& error) {
+        throw std::runtime_error("The design was not saved, it could not be opened again. " +
+                                 std::string(error.what()));
+    }
+}
+
+json designToJson(const Document& document, ShapeStore& shapes)
 {
     json features = json::array();
     for (const Feature& feature : document.features()) {
@@ -717,98 +753,61 @@ std::string toJson(const Document& document, ShapeStore& shapes)
     if (json visibility = visibilityToJson(document); !visibility.empty()) {
         root["visibility"] = std::move(visibility);
     }
+    return root;
+}
+
+std::string textOf(const json& root)
+{
     return root.dump(2) + "\n";
+}
+
+} // namespace
+
+bool savesTheSame(const FeatureData& a, const FeatureData& b)
+{
+    ShapeStore shapes;
+    const auto stored = [&shapes](FeatureData data) {
+        forEachPickList(data, [](auto& list) { list.forgetUnusedNumbers(); });
+        return dataToJson(data, shapes);
+    };
+    return a.index() == b.index() && stored(a) == stored(b);
+}
+
+std::string toJson(const Document& document, ShapeStore& shapes)
+{
+    return textOf(designToJson(document, shapes));
 }
 
 Document fromJson(const std::string& text, ShapeStore& shapes)
 {
     try {
-        const json root = parseDesign(text);
-        std::vector<Feature> features;
-        std::set<FeatureId> ids;
-        for (const json& f : root.at("features")) {
-            Feature feature;
-            feature.id = f.at("id").get<int>();
-            if (feature.id <= 0 || !ids.insert(feature.id).second) {
-                throw std::runtime_error("The design file is damaged: feature id " + std::to_string(feature.id) +
-                                         " is not unique");
-            }
-            feature.name = f.at("name").get<std::string>();
-            feature.suppressed = f.at("suppressed").get<bool>();
-            feature.data = dataFrom(f.at("type").get<std::string>(), f.at("data"), shapes);
-            feature.expressions = f.at("data").value("expressions", std::map<std::string, std::string>());
-            features.push_back(std::move(feature));
-        }
-        Document document;
-        document.restore(std::move(features), root.at("marker").get<std::size_t>(),
-                         root.at("counters").get<std::map<std::string, int>>(), root.at("next_id").get<int>());
-        if (const auto list = root.find("parameters"); list != root.end()) {
-            std::vector<Parameter> parameters;
-            for (const json& p : list->get<std::vector<json>>()) {
-                parameters.push_back({p.at("name").get<std::string>(), p.at("expression").get<std::string>()});
-            }
-            document.setParameters(std::move(parameters));
-        }
-        if (const auto visibility = root.find("visibility"); visibility != root.end()) {
-            document.visibility() = visibilityFrom(*visibility, document);
-        }
-        if (const std::optional<ExpressionError> error = applyStoredParameters(document)) {
-            throw std::runtime_error("The design file is damaged: " + error->message);
-        }
-        return document;
+        return documentFrom(parseDesign(text), [&shapes](const std::string& key) { return shapes.get(key); });
     } catch (const json::exception& error) {
         refuseJson(error);
     }
 }
 
-void writeFileAtomically(const std::filesystem::path& path, const std::string& contents)
-{
-    std::filesystem::path temp = path;
-    temp += ".saving";
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            throw std::runtime_error("Could not write " + utf8(path));
-        }
-        out << contents;
-        out.flush();
-        if (!out) {
-            throw std::runtime_error("Could not write " + utf8(path));
-        }
-    }
-    std::error_code error;
-    std::filesystem::rename(temp, path, error);
-    if (error) {
-        std::filesystem::remove(temp, error);
-        throw std::runtime_error("Could not replace " + utf8(path));
-    }
-}
-
-std::string readFile(const std::filesystem::path& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("Could not open " + utf8(path));
-    }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
-}
-
-void saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes)
+std::optional<FileStamp> saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes,
+                                    const std::function<bool()>& mayReplace)
 {
     const std::size_t writesBefore = shapes.writes();
-    const std::string text = toJson(document, shapes);
-    writeFileAtomically(path, text);
+    const json root = designToJson(document, shapes);
+    const std::string text = textOf(root);
+    checkReadable(root);
+    const std::optional<FileStamp> written = writeFileAtomically(path, text, mayReplace);
+    if (!written) {
+        return std::nullopt;
+    }
     K137_INFO(Io, "Saved {} features ({} bytes, {} new shapes) to {}", document.features().size(), text.size(),
-              shapes.writes() - writesBefore, utf8(path));
+              shapes.writes() - writesBefore, log::utf8(path));
+    return written;
 }
 
 Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes)
 {
     const std::string text = readFile(path);
     Document document = fromJson(text, shapes);
-    K137_INFO(Io, "Loaded {} features ({} bytes) from {}", document.features().size(), text.size(), utf8(path));
+    K137_INFO(Io, "Loaded {} features ({} bytes) from {}", document.features().size(), text.size(), log::utf8(path));
     return document;
 }
 

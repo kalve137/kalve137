@@ -40,6 +40,7 @@ private:
 
 struct LoadedDesign {
     std::filesystem::path path;
+    std::filesystem::path copyOf;
     std::optional<core::FileStamp> onDisk;
     core::Document document;
     core::ShapeStore shapes;

@@ -4,10 +4,13 @@
 #pragma once
 
 #include "core/document.h"
+#include "core/files.h"
 #include "core/shape_store.h"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -20,7 +23,8 @@ std::string toJson(const Document& document, ShapeStore& shapes);
 Document fromJson(const std::string& text, ShapeStore& shapes);
 bool savesTheSame(const FeatureData& a, const FeatureData& b);
 
-void saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes);
+std::optional<FileStamp> saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes,
+                                    const std::function<bool()>& mayReplace = {});
 Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes);
 
 struct DesignInfo {
@@ -28,8 +32,5 @@ struct DesignInfo {
     std::set<std::string> shapes;
 };
 DesignInfo peekDesign(const std::filesystem::path& path);
-
-void writeFileAtomically(const std::filesystem::path& path, const std::string& contents);
-std::string readFile(const std::filesystem::path& path);
 
 } // namespace kalve137::core

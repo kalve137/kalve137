@@ -718,6 +718,73 @@ TEST(ParameterFiles, TheExpressionWinsOverAStaleValue)
     EXPECT_EQ(loaded.find(block.extrude)->expressions.at("distance"), "w + 5 mm");
 }
 
+TEST(ParameterFiles, ADesignWithAValueOutOfRangeStillOpens)
+{
+    Document doc;
+    ASSERT_FALSE(addParameter(doc, "turn", "90 deg"));
+    SketchFeature data;
+    sketch::Sketch& s = data.sketch;
+    const sketch::Id corner = s.addPoint({0, 0});
+    const sketch::Id flat = s.addLine(corner, s.addPoint({10, 0}));
+    const sketch::Id slant = s.addLine(corner, s.addPoint({0, 10}));
+    const sketch::Id angle = s.addConstraint(sketch::ConstraintKind::Angle, {flat, slant}, 90.0);
+    const FeatureId id = doc.add(std::move(data));
+    ASSERT_FALSE(setFieldExpression(doc, {id, {}, angle}, "turn"));
+    ShapeStore shapes;
+    nlohmann::json stored = nlohmann::json::parse(toJson(doc, shapes));
+    stored["parameters"][0]["expression"] = "180 deg";
+    stored["features"][0]["data"]["sketch"]["constraints"][0]["value"] = 180.0;
+    const Model model = recompute(fromJson(stored.dump(), shapes));
+    EXPECT_EQ(model.status.at(id).health, FeatureHealth::Failed);
+    EXPECT_EQ(model.status.at(id).message, "Sketch1 angle can't be 180 deg. Angles go from above 0 to below 180");
+}
+
+TEST(ParameterFiles, ValuesOutOfRangeFailTheirFeaturesUntilPutRight)
+{
+    Rectangle block;
+    Document doc = drivenBlock(block);
+    ASSERT_FALSE(addParameter(doc, "copies", "3"));
+    PatternFeature pattern;
+    pattern.body = {block.extrude, 0};
+    pattern.axis = {AxisKind::Z};
+    pattern.spacing = 60.0;
+    pattern.count = 3;
+    const FeatureId row = doc.add(pattern);
+    ASSERT_FALSE(setFieldExpression(doc, {row, "count"}, "copies"));
+    ShapeStore shapes;
+    nlohmann::json stored = nlohmann::json::parse(toJson(doc, shapes));
+    stored["parameters"][0]["expression"] = "200 m";
+    stored["parameters"][1]["expression"] = "5000";
+    stored["features"][1]["data"]["distance"] = 200000.0;
+    stored["features"][2]["data"]["count"] = 5000;
+
+    Document opened = fromJson(stored.dump(), shapes);
+    Model model = recompute(opened);
+    const auto expectFailed = [&](FeatureId id, const std::string& message) {
+        EXPECT_EQ(model.status.at(id).health, FeatureHealth::Failed);
+        EXPECT_EQ(model.status.at(id).message, message);
+    };
+    expectFailed(block.sketch,
+                 "Sketch1 horizontal distance can't be 400000 mm. Use a value from 0.001 mm to 100000 mm");
+    expectFailed(block.extrude, "Extrude1 distance can't be 200000 mm. Use a value from 0.001 mm to 100000 mm");
+    expectFailed(row, "Pattern1 count can't be 5000. Use a value from 2 to 100");
+    const std::string saved = toJson(opened, shapes);
+    EXPECT_EQ(toJson(fromJson(saved, shapes), shapes), saved);
+
+    Document before = opened;
+    opened.find(block.extrude)->name = "Pad";
+    EXPECT_FALSE(applyParameters(opened, &before)) << "A value out of range blocks every other edit";
+    EXPECT_FALSE(setParameterExpression(opened, "copies", "4")) << "One value can't be put right before the other";
+    model = recompute(opened);
+    EXPECT_NE(model.status.at(row).message, "Pattern1 count can't be 5000. Use a value from 2 to 100");
+    EXPECT_TRUE(setParameterExpression(opened, "copies", "5000"));
+    ASSERT_FALSE(setParameterExpression(opened, "w", "40 mm"));
+    model = recompute(opened);
+    for (const FeatureId id : {block.sketch, block.extrude, row}) {
+        EXPECT_EQ(model.status.at(id).health, FeatureHealth::Ok) << model.status.at(id).message;
+    }
+}
+
 TEST(ParameterFiles, RejectsStoredExpressionsThatAreNotCanonicalOrNameNoParameter)
 {
     Rectangle block;
@@ -793,5 +860,4 @@ TEST(ParameterFiles, RejectsDamagedTables)
             [&](nlohmann::json& d) { d["features"][1]["data"]["expressions"]["distance"] = "q"; });
     rejects("expression on a non dimension",
             [&](nlohmann::json& d) { d["features"][0]["data"]["sketch"]["constraints"][0]["expression"] = "w"; });
-    rejects("invalid stamp", [&](nlohmann::json& d) { d["parameters"][0]["expression"] = "-40 mm"; });
 }

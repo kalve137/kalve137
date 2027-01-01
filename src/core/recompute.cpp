@@ -5,6 +5,7 @@
 
 #include "core/body_names.h"
 #include "core/naming.h"
+#include "core/parameter_table.h"
 #include "core/projection.h"
 #include "core/references.h"
 
@@ -79,6 +80,9 @@ public:
     void build(const Feature& feature)
     {
         m_notes = {};
+        if (const std::optional<std::string> problem = valueOutOfRange(feature)) {
+            throw FeatureError(*problem);
+        }
         std::visit([&](const auto& data) { buildFeature(feature, data); }, feature.data);
     }
 
