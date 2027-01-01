@@ -69,7 +69,7 @@ jobs:
 
       - name: Install CMake
         id: cmake
-        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
           ninjaVersion: ${{ env.NINJA_VERSION }}
@@ -203,7 +203,7 @@ jobs:
 
       - name: Install CMake
         id: cmake
-        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
           ninjaVersion: ${{ env.NINJA_VERSION }}
@@ -335,7 +335,7 @@ jobs:
 
       - name: Install CMake
         id: cmake
-        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4
+        uses: lukka/get-cmake@bfa51c43844b33e09e8759b33b95d6b66f879944
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
           ninjaVersion: ${{ env.NINJA_VERSION }}
