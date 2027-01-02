@@ -8,6 +8,7 @@
 #include "core/parameter_table.h"
 #include "core/serialization.h"
 #include "core/shape_store.h"
+#include "geometry/measure.h"
 #include "geometry/shapes.h"
 #include "log/log.h"
 
@@ -246,6 +247,19 @@ protected:
         }
         EXPECT_EQ(std::set<std::string>(all.begin(), all.end()).size(), all.size()) << "every ref names one thing";
         return all;
+    }
+
+    std::string roundFace(std::size_t body, bool hollow)
+    {
+        const std::string ref = refOf(m_session.model().bodies.at(body).key());
+        const Json listed = result("get_body", {{"body", ref}});
+        for (const Json& face : listed.at("faces")) {
+            if (face.at("kind") == "cylinder" && face.at("hollow") == hollow) {
+                return face.at("ref");
+            }
+        }
+        ADD_FAILURE() << "No round face on " << ref;
+        return {};
     }
 
     void saveAndLoad()
@@ -501,6 +515,24 @@ TEST_F(AgentTest, DesignSaysWhatIsThereAndWhetherItCanBeWritten)
     EXPECT_EQ(later.at("busy_reason"), "The user is in a tool");
 }
 
+TEST_F(AgentTest, ImportWithoutItsShapesIsFailedAndNotLeftOut)
+{
+    Document document;
+    document.add(core::ImportFeature{"whole.step", {{"Whole", geometry::makeBox(4.0, 4.0, 4.0)}}});
+    const FeatureId lost =
+        document.add(core::ImportFeature{"lost.step", {{"Kept", geometry::makeBox(2.0, 2.0, 2.0)}, {"Lost", {}}}});
+    open(std::move(document));
+    const Json design = result("get_design");
+    EXPECT_EQ(design.at("features").at(0).at("state"), "ok");
+    EXPECT_EQ(design.at("features").at(1).at("state"), "failed");
+    EXPECT_EQ(design.at("features").at(1).at("message"), "The imported shape is missing");
+    EXPECT_EQ(design.at("bodies").size(), 1U);
+    EXPECT_EQ(result("get_feature", {{"feature", featureRef(lost)}}).at("state"), "failed");
+    const Json check = result("check_design");
+    EXPECT_FALSE(check.at("ok"));
+    EXPECT_EQ(check.at("failed").at(0).at("ref"), featureRef(lost));
+}
+
 TEST_F(AgentTest, FeatureListsOnlyTheValuesThatCount)
 {
     Document document = contractDesign();
@@ -691,17 +723,39 @@ TEST_F(AgentTest, HoleInRoundOfItsOwnBodyLeavesWall)
     ring.sketch.addCircle(ring.sketch.addPoint({0.0, 0.0}), 3.0);
     addExtrude(document, document.add(std::move(ring)), {5.0, 0.0}, 5.0, core::Operation::NewBody);
     open(std::move(document));
-    std::vector<Json> rounds;
-    const Json body = result("get_body", {{"body", refOf(m_session.model().bodies.front().key())}});
-    for (const Json& face : body.at("faces")) {
-        if (face.at("kind") == "cylinder") {
-            rounds.push_back(face.at("ref"));
-        }
-    }
-    ASSERT_EQ(rounds.size(), 2U);
-    const Json wall = result("measure", {{"a", rounds.front()}, {"b", rounds.back()}});
+    const Json wall = result("measure", {{"a", roundFace(0, false)}, {"b", roundFace(0, true)}});
     EXPECT_EQ(wall.at("main"), "wall") << wall.dump(2);
     EXPECT_EQ(wall.at("rows").at(0).at("value"), 7.0);
+}
+
+TEST_F(AgentTest, PinInAHoleGivesClearanceAndDiameterDifference)
+{
+    Document document;
+    core::SketchFeature ring;
+    ring.sketch.addCircle(ring.sketch.addPoint({0.0, 0.0}), 10.0);
+    ring.sketch.addCircle(ring.sketch.addPoint({0.0, 0.0}), 3.0);
+    addExtrude(document, document.add(std::move(ring)), {5.0, 0.0}, 5.0, core::Operation::NewBody);
+    core::SketchFeature pin;
+    pin.sketch.addCircle(pin.sketch.addPoint({0.3, 0.0}), 2.8);
+    addExtrude(document, document.add(std::move(pin)), {0.3, 0.0}, 5.0, core::Operation::NewBody);
+    open(std::move(document));
+    const Json fit = result("measure", {{"a", roundFace(0, true)}, {"b", roundFace(1, false)}});
+    EXPECT_EQ(fit.at("main"), "smallest_clearance") << fit.dump(2);
+    const Json& clearance = fit.at("rows").at(0);
+    EXPECT_EQ(clearance.at("name"), "smallest_clearance");
+    EXPECT_EQ(clearance.at("value"), -0.1);
+    EXPECT_TRUE(clearance.contains("from") && clearance.contains("to"));
+    const Json difference{{"name", "diameter_difference"}, {"value", 0.4}, {"unit", "mm"}};
+    EXPECT_EQ(fit.at("rows").at(1), difference) << "a difference lies between no two points";
+}
+
+TEST_F(AgentTest, ContractNamesEveryRowOfMeasure)
+{
+    const std::string contract = contractText();
+    for (int row = 0; row <= static_cast<int>(geometry::MeasuredRow::Z); ++row) {
+        const std::string name(toString(static_cast<geometry::MeasuredRow>(row)));
+        EXPECT_NE(contract.find("`" + name + "`"), std::string::npos) << name;
+    }
 }
 
 TEST_F(AgentTest, SelectionNamesWhatWasPicked)
