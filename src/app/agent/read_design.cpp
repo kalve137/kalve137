@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <format>
+#include <functional>
 
 namespace kalve137::app::agent {
 
@@ -34,18 +35,21 @@ std::string_view nameOf(core::FeatureHealth health)
 
 Json parametersOf(const core::Document& document)
 {
-    const core::ParameterValues values = core::parameterValues(document).value_or(core::ParameterValues{});
+    const std::vector<core::ParameterState> states = core::parameterStates(document);
     Json listed = Json::array();
-    for (const core::Parameter& parameter : document.parameters()) {
-        const auto value = values.find(parameter.name);
-        const bool known = value != values.end();
-        const std::string unit = known ? core::unitFor(value->second.dim) : std::string();
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const core::Parameter& parameter = document.parameters()[i];
+        const std::optional<core::ParameterValue>& value = states[i].value;
+        const std::string unit = value ? core::unitFor(value->dim) : std::string();
         listed.push_back({{"ref", parameterRef(parameter.name)},
                           {"name", parameter.name},
                           {"expression", parameter.expression},
-                          {"value", known ? number(value->second.value) : Json(nullptr)},
+                          {"value", value ? number(value->value) : Json(nullptr)},
                           {"unit", unit.empty() ? Json(nullptr) : Json(unit)},
                           {"used_by", core::usersOf(document, parameter.name)}});
+        if (!value) {
+            listed.back()["message"] = states[i].problem;
+        }
     }
     return listed;
 }
@@ -93,32 +97,30 @@ Json summaryOf(const OpenDesign& design, const core::Feature& feature)
 Json readDesign(const OpenDesign& design, const Json&)
 {
     const DesignSession& session = *design.session;
-    const QString busy = design.busyReason();
     Json answer{{"design", session.displayName().toStdString()},
-                {"revision", design.revision},
                 {"saved", !session.path().empty() && !session.isDirty()},
-                {"writable", busy.isEmpty()}};
-    if (!busy.isEmpty()) {
-        answer["busy_reason"] = busy.toStdString();
-    }
+                {"writable", design.busyReason().isEmpty()}};
     answer["parameters"] = parametersOf(session.document());
     Json& features = answer["features"] = Json::array();
     for (const core::Feature& feature : session.document().features()) {
         features.push_back(summaryOf(design, feature));
     }
     Json& bodies = answer["bodies"] = Json::array();
-    design.memo->keepOnly(session.model());
-    const auto end = std::chrono::steady_clock::now() + design.readTime;
+    const std::function<bool()> sliceIsOver = stopAfter(design.readTime);
+    const std::function<bool()> firstTakesTooLong = stopAfter(design.mostTime);
     bool movedOn = false;
+    int waiting = 0;
     for (const core::Body& body : session.model().bodies) {
-        std::optional<geometry::BodyProperties>& facts = design.memo->of(body).properties;
-        if (!facts) {
-            facts = geometry::propertiesUnless([&] { return movedOn && std::chrono::steady_clock::now() >= end; },
-                                               body.shape);
+        Memo::OfBody& memo = design.memo->of(body);
+        if (!memo.properties && !memo.tooLongToMeasure) {
+            memo.properties = geometry::propertiesUnless(movedOn ? sliceIsOver : firstTakesTooLong, body.shape);
+            memo.tooLongToMeasure = !memo.properties && !movedOn;
             movedOn = true;
+            waiting += memo.properties || memo.tooLongToMeasure ? 0 : 1;
         }
-        bodies.push_back(bodyIn(session, body, facts));
+        bodies.push_back(bodyIn(session, body, memo.properties));
     }
+    answer["waiting"] = waiting;
     return answer;
 }
 

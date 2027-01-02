@@ -11,6 +11,8 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 
+#include <QString>
+
 #include <optional>
 #include <vector>
 
@@ -42,6 +44,12 @@ struct Pick {
     std::optional<gp_Pnt> point;
 
     core::BodyKey body() const { return {feature, index}; }
+};
+
+struct HeldPicks {
+    QString tool;
+    std::vector<Pick> picks;
+    std::vector<core::BodyKey> bodies;
 };
 
 enum class PickMode {

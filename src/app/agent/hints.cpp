@@ -3,6 +3,7 @@
 
 #include "app/agent/hints.h"
 
+#include "core/naming.h"
 #include "core/parameters.h"
 #include "geometry/modeling.h"
 #include "geometry/shapes.h"
@@ -20,6 +21,7 @@
 #include <gp_Torus.hxx>
 #include <gp_Trsf.hxx>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -207,7 +209,11 @@ std::string_view Hints::wordFor(const FaceFacts& facts) const
 
 std::string Hints::makerOf(const BodyRefs::Entry& entry) const
 {
-    const core::Feature* feature = entry.features.empty() ? nullptr : m_document->find(entry.features.back());
+    core::FeatureId latest = 0;
+    for (const std::string& name : entry.names) {
+        latest = std::max(latest, core::featureOfName(name));
+    }
+    const core::Feature* feature = m_document->find(latest);
     return feature != nullptr ? feature->name : m_refs->body().name;
 }
 

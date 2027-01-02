@@ -10,6 +10,7 @@
 #include <Standard_Failure.hxx>
 
 #include <exception>
+#include <utility>
 
 namespace kalve137::app::agent {
 
@@ -19,7 +20,25 @@ constexpr std::size_t kLoggedName = 80;
 
 Refusal failure(const std::string& reason)
 {
-    return {"failed", reason.empty() ? "Kalve couldn't do it" : reason};
+    return {kFailed, reason.empty() ? "Kalve couldn't do it" : reason,
+            "Ask for something smaller, such as one body or face. If that fails too, tell the user"};
+}
+
+void refuseOtherRevision(const Json& params, std::uint64_t revision)
+{
+    const auto expected = params.find(kExpectedRevision);
+    if (expected == params.end()) {
+        return;
+    }
+    if (!expected->is_number_unsigned()) {
+        throw badField(kExpectedRevision, "\"expected_revision\" takes a whole number from 0");
+    }
+    if (*expected != revision) {
+        throw Refusal("changed",
+                      "The design was changed, it is at revision " + std::to_string(revision) + " and not at " +
+                          expected->dump(),
+                      "Read the design again before you go on");
+    }
 }
 
 } // namespace
@@ -27,6 +46,13 @@ Refusal failure(const std::string& reason)
 std::string Talk::answer(std::string_view line)
 {
     RequestId id;
+    std::string asked;
+    const auto refused = [&](const Refusal& refusal) {
+        if (refusal.code() == kFailed) {
+            K137_WARN(App, "Agent request {} failed: {}", asked, refusal.what());
+        }
+        return errorLine(id, refusal, m_design->revision);
+    };
     try {
         const Json request = parseLine(line);
         const auto number = request.find("id");
@@ -40,13 +66,14 @@ std::string Talk::answer(std::string_view line)
         if (params == request.end() || !params->is_object()) {
             throw badField("params", "\"params\" takes an object");
         }
+        asked = method;
         return resultLine(*id, result(method, *params));
     } catch (const Refusal& refusal) {
-        return errorLine(id, refusal);
+        return refused(refusal);
     } catch (const Standard_Failure& error) {
-        return errorLine(id, failure(error.what() != nullptr ? error.what() : ""));
+        return refused(failure(error.what() != nullptr ? error.what() : ""));
     } catch (const std::exception& error) {
-        return errorLine(id, failure(error.what()));
+        return refused(failure(error.what()));
     }
 }
 
@@ -63,8 +90,17 @@ Json Talk::result(const std::string& method, const Json& params)
         throw Refusal("unknown_method", "There is no method \"" + method + "\"");
     }
     refuseUnknownFields(params, known->fields);
+    refuseOtherRevision(params, m_design->revision);
     const geometry::ShapeChangeLock lock;
-    return known->read(*m_design, params);
+    Json found = known->read(*m_design, params);
+    Json answer{{"revision", m_design->revision}};
+    if (const QString busy = m_design->busyReason(); !busy.isEmpty()) {
+        answer["busy_reason"] = busy.toStdString();
+    }
+    for (const auto& field : found.items()) {
+        answer[field.key()] = std::move(field.value());
+    }
+    return answer;
 }
 
 Json Talk::hello(const Json& params)
@@ -81,9 +117,10 @@ Json Talk::hello(const Json& params)
     }
     refuseUnknownFields(params, {"protocol", "client"});
     const std::string& client = textField(params, "client");
-    K137_INFO(App, "Agent connected: {}",
-              Json(client.substr(0, kLoggedName)).dump(-1, ' ', true, Json::error_handler_t::replace));
-    m_greeted = true;
+    if (!std::exchange(m_greeted, true)) {
+        K137_INFO(App, "Agent connected: {}",
+                  Json(client.substr(0, kLoggedName)).dump(-1, ' ', true, Json::error_handler_t::replace));
+    }
     return {{"protocol", kProtocol},
             {"app", "Kalve 137 " KALVE137_VERSION},
             {"design", m_design->session->displayName().toStdString()},

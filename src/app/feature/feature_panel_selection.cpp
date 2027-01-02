@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numeric>
 #include <variant>
 
@@ -160,6 +161,58 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
         },
         *m_data);
     return resolved;
+}
+
+HeldPicks FeaturePanel::held() const
+{
+    HeldPicks held{title(), {}, {}};
+    core::ShapeAncestors shapes(m_baseModel.bodies);
+    const auto addShape = [&](Pick::Kind kind, std::size_t body, const TopoDS_Shape& shape) {
+        Pick pick;
+        pick.kind = kind;
+        pick.feature = m_baseModel.bodies[body].id;
+        pick.index = m_baseModel.bodies[body].part;
+        pick.shape = shape;
+        held.picks.push_back(std::move(pick));
+    };
+    core::forEachRef(*m_data, [&](const core::TopoRef& ref, core::RefTo to) {
+        if (to == core::RefTo::Face) {
+            for (const core::FaceHit& hit : core::resolveFaces(shapes, ref)) {
+                addShape(Pick::Kind::Face, hit.body, hit.face);
+            }
+        } else if (to == core::RefTo::Edge) {
+            for (const core::EdgeHit& hit : core::resolveEdges(shapes, ref)) {
+                addShape(Pick::Kind::Edge, hit.body, hit.edge);
+            }
+        }
+    });
+    const auto addProfiles = [&](const core::ProfileRef& ref) {
+        const auto state = m_baseModel.sketches.find(ref.sketch);
+        if (state == m_baseModel.sketches.end()) {
+            return;
+        }
+        for (const std::optional<std::size_t>& index : core::resolveProfiles(state->second, ref.seeds.items())) {
+            if (index) {
+                Pick pick;
+                pick.kind = Pick::Kind::Profile;
+                pick.feature = ref.sketch;
+                pick.index = static_cast<int>(*index);
+                held.picks.push_back(std::move(pick));
+            }
+        }
+    };
+    std::visit(core::Overloaded{
+                   [&](const core::ExtrudeFeature& f) { addProfiles(f.profiles); },
+                   [&](const core::RevolveFeature& f) { addProfiles(f.profiles); },
+                   [&](const core::PatternFeature& f) { held.bodies = {f.body}; },
+                   [&](const core::MoveFeature& f) {
+                       std::ranges::transform(f.bodies, std::back_inserter(held.bodies), &core::MovedBody::key);
+                   },
+                   [&](const core::AppearanceFeature& f) { held.bodies = f.bodies; },
+                   [](const auto&) {},
+               },
+               *m_data);
+    return held;
 }
 
 void FeaturePanel::onSelectionChanged()

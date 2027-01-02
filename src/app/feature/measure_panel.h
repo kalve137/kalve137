@@ -32,6 +32,7 @@ public:
     void start();
     void stop();
     bool isActive() const { return m_active; }
+    HeldPicks held() const { return {tr("Measure"), m_picks, {}}; }
 
 signals:
     void activeChanged(bool active);

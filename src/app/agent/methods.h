@@ -27,9 +27,11 @@ namespace kalve137::app::agent {
 struct OpenDesign {
     const DesignSession* session = nullptr;
     std::function<QString()> busyReason;
-    std::function<std::vector<Pick>()> selected;
+    std::function<HeldPicks()> selected;
     std::uint64_t revision = 0;
     std::chrono::milliseconds readTime{1000};
+    std::chrono::milliseconds pairTime{250};
+    std::chrono::milliseconds mostTime{10000};
     std::shared_ptr<Memo> memo = std::make_shared<Memo>();
 };
 
@@ -39,9 +41,13 @@ struct Method {
     Json (*read)(const OpenDesign& design, const Json& params);
 };
 
+inline constexpr const char* kExpectedRevision = "expected_revision";
+
 const Method* methodNamed(std::string_view name);
 
 Target targetIn(const OpenDesign& design, const Json& params, const char* field, std::initializer_list<RefKind> kinds);
+std::function<bool()> stopAfter(std::chrono::milliseconds time);
+Refusal tookTooLong(const OpenDesign& design, const std::string& work, std::string hint);
 Json summaryOf(const OpenDesign& design, const core::Feature& feature);
 
 Json readDesign(const OpenDesign& design, const Json& params);

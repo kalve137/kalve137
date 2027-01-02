@@ -122,10 +122,10 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         });
         connect(m_scene.get(), &Scene::pickModeChanged, this, &MainWindow::showPickModeOpacity);
     }
-    m_agents =
-        new agent::Server(*m_session, [this] { return busyReason(); }, [this] { return m_picks->selected(); }, this);
+    m_agents = new agent::Server(*m_session, [this] { return busyReason(); }, [this] { return heldPicks(); }, this);
     connect(m_agents, &agent::Server::failed, this,
             [this] { statusBar()->showMessage(tr("AI agents can't connect, see log for reason"), kMessageTimeoutMs); });
+    connect(m_agents, &agent::Server::reading, this, &MainWindow::showAgentReading);
     m_viewProjection = new ViewProjection(m_view, m_viewport, this);
     m_sketchEditor = new SketchEditor(*m_session, *m_scene, *m_viewProjection, this);
     m_cameraCommands = new CameraCommands(m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);
@@ -174,6 +174,9 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         m_softwareDismissed = true;
         updateSoftwareNotice();
     });
+    m_agentReading = new QLabel(tr("An AI agent is reading the design"), this);
+    m_agentReading->setObjectName(QStringLiteral("agentReading"));
+    m_agentReading->hide();
     m_openPoll = new QTimer(this);
     m_openPoll->setInterval(kOpenPollMs);
     connect(m_openPoll, &QTimer::timeout, this,
@@ -300,6 +303,7 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
 
 MainWindow::~MainWindow()
 {
+    m_agents->setListening(false);
     m_loader->cancel();
     if (m_opening) {
         QGuiApplication::restoreOverrideCursor();
@@ -339,6 +343,18 @@ void MainWindow::updateSoftwareNotice()
         statusBar()->removeWidget(m_softwareNotice);
         statusBar()->removeWidget(m_softwareDismiss);
     }
+}
+
+void MainWindow::showAgentReading(bool reading)
+{
+    if (!reading) {
+        statusBar()->removeWidget(m_agentReading);
+        return;
+    }
+    statusBar()->addPermanentWidget(m_agentReading);
+    m_agentReading->show();
+    statusBar()->layout()->activate();
+    statusBar()->repaint();
 }
 
 void MainWindow::showPickModeOpacity()

@@ -9,8 +9,12 @@
 #include "core/serialization.h"
 #include "core/shape_store.h"
 #include "geometry/shapes.h"
+#include "log/log.h"
 
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Shell.hxx>
 
@@ -25,6 +29,7 @@
 #include <numbers>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -40,6 +45,7 @@ using core::test::addExtrude;
 using core::test::addRectangle;
 
 constexpr double kTolerance = 1e-6;
+constexpr int kCrossHoleRequest = 27;
 
 struct Example {
     std::string kind;
@@ -98,6 +104,12 @@ void collectFields(const Json& value, const std::string& parent, std::set<std::s
     }
 }
 
+std::ptrdiff_t linesLoggedWith(const std::string& text)
+{
+    return std::ranges::count_if(log::recentLines(),
+                                 [&](const std::string& line) { return line.find(text) != std::string::npos; });
+}
+
 std::set<std::string> fieldsOf(const Json& value)
 {
     std::set<std::string> fields;
@@ -115,6 +127,25 @@ TopoDS_Shape boxWithoutLid()
         builder.Add(shell, face.Current());
     }
     return BRepBuilderAPI_MakeSolid(shell).Solid();
+}
+
+struct Counts {
+    int bodies = 0;
+    int surfaceBodies = 0;
+    int hiddenBodies = 0;
+    int rolledBack = 0;
+    int suppressed = 0;
+    int pairsGivenUp = 0;
+};
+
+Json checkedCounts(const Counts& counts)
+{
+    return {{"bodies", counts.bodies},
+            {"surface_bodies", counts.surfaceBodies},
+            {"hidden_bodies", counts.hiddenBodies},
+            {"rolled_back_features", counts.rolledBack},
+            {"suppressed_features", counts.suppressed},
+            {"pairs_given_up", counts.pairsGivenUp}};
 }
 
 void addPoint(Document& document)
@@ -153,7 +184,7 @@ protected:
     {
         m_design.session = &m_session;
         m_design.busyReason = [this] { return m_busy; };
-        m_design.selected = [this] { return m_selected; };
+        m_design.selected = [this] { return HeldPicks{m_tool, m_selected, m_bodies}; };
         m_design.revision = 12;
     }
 
@@ -229,7 +260,9 @@ protected:
 
     DesignSession m_session;
     QString m_busy;
+    QString m_tool;
     std::vector<Pick> m_selected;
+    std::vector<BodyKey> m_bodies;
 
     OpenDesign m_design;
 
@@ -251,7 +284,9 @@ TEST_F(AgentTest, EveryExampleOfTheContractParsesAndItsRequestsAreAccepted)
         const Json answer = send(example.json);
         EXPECT_EQ(answer.at("id"), example.json.at("id"));
         const std::string method = example.json.at("method");
-        if (method == "hello" || methodNamed(method) != nullptr) {
+        if (example.json.at("id") == kCrossHoleRequest) {
+            EXPECT_EQ(answer.at("error").at("code"), "unknown_ref") << "the design has no cross hole";
+        } else if (method == "hello" || methodNamed(method) != nullptr) {
             EXPECT_TRUE(answer.contains("result")) << answer.dump(2);
         } else {
             EXPECT_EQ(answer.at("error").at("code"), "unknown_method") << method;
@@ -272,7 +307,14 @@ TEST_F(AgentTest, AnswersHaveTheFieldsOfTheExamples)
     const std::string contract = contractText();
     for (const int id : {1, 2, 3, 4, 5, 6, 25}) {
         const std::set<std::string> expected = fieldsOf(exampleOf("answer", id).at("result"));
+        m_busy = id == 25 ? "The user is in a tool, reads give the design without it" : "";
+        m_tool = id == 25 ? "Shell" : "";
         const Json answer = send(exampleOf("request", id));
+        if (id == 25) {
+            const Json example = exampleOf("answer", id).at("result");
+            EXPECT_EQ(answer.at("result").value("busy_reason", Json()), example.at("busy_reason"));
+            EXPECT_EQ(answer.at("result").value("note", Json()), example.at("note"));
+        }
         const std::set<std::string> real = fieldsOf(answer.at("result"));
         for (const std::string& field : expected) {
             EXPECT_TRUE(real.contains(field)) << id << " lacks " << field;
@@ -314,6 +356,51 @@ TEST_F(AgentTest, ConnectionRulesHoldBeforeAnythingIsRead)
     EXPECT_EQ(code(nested(500000)), "bad_json");
 }
 
+TEST_F(AgentTest, ObjectWithTooManyKeysIsRefusedWhileItIsRead)
+{
+    const auto withKeys = [](int count, const std::string& name) {
+        std::string line = "{";
+        for (int i = 0; i < count; ++i) {
+            line += (i > 0 ? ",\"" : "\"") + name + (name.empty() ? std::to_string(i) : "") + "\":1";
+        }
+        return line + "}";
+    };
+    const auto code = [this](const std::string& line) {
+        Talk talk{m_design};
+        return Json::parse(talk.answer(line)).at("error").at("code").get<std::string>();
+    };
+    const auto begin = std::chrono::steady_clock::now();
+    EXPECT_EQ(code(withKeys(100000, "")), "bad_json");
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::milliseconds(200));
+    EXPECT_EQ(code(withKeys(kMaxKeys, "")), "bad_params") << "refused for its fields and not for their number";
+    EXPECT_EQ(code(withKeys(kMaxKeys + 1, "")), "bad_json");
+    EXPECT_EQ(code(withKeys(kMaxKeys + 1, "id")), "bad_json") << "a repeated key counts each time";
+    const std::string half = withKeys(kMaxKeys / 2 + 1, "");
+    EXPECT_EQ(code("{\"a\": [" + half + "," + half + "], \"b\": " + half + "}"), "bad_params")
+        << "every object counts its own keys";
+}
+
+TEST_F(AgentTest, RequestWithoutGoodIdSaysSo)
+{
+    for (const char* id : {"", "\"id\": null, ", "\"id\": -1, ", "\"id\": 1.5, ", "\"id\": \"1\", "}) {
+        Talk talk{m_design};
+        const Json answer = Json::parse(talk.answer("{" + std::string(id) + R"("method": "hello", "params": {}})"));
+        EXPECT_TRUE(answer.at("id").is_null()) << id;
+        EXPECT_EQ(answer.at("error").at("code"), "bad_params") << id;
+        EXPECT_EQ(answer.at("error").at("data").at("field"), "id") << id;
+    }
+}
+
+TEST_F(AgentTest, OnlyTheFirstHelloIsLogged)
+{
+    for (const char* client : {"first hello", "second hello"}) {
+        EXPECT_TRUE(send({{"id", 1}, {"method", "hello"}, {"params", {{"protocol", 1}, {"client", client}}}})
+                        .contains("result"));
+    }
+    EXPECT_EQ(linesLoggedWith("first hello"), 1);
+    EXPECT_EQ(linesLoggedWith("second hello"), 0);
+}
+
 TEST_F(AgentTest, WrongParametersAreRefusedByName)
 {
     open(contractDesign());
@@ -332,6 +419,55 @@ TEST_F(AgentTest, WrongParametersAreRefusedByName)
     EXPECT_EQ(refusedField("get_body", {{"body", "body:4.0"}, {"offset", -1}}), "offset");
     EXPECT_EQ(refusedField("measure", {{"a", "param:wall"}}), "a");
     EXPECT_EQ(refusedField("measure", {{"a", "face:4.0:F4/p0/end"}, {"b", "body:4.0"}}), "b");
+}
+
+TEST_F(AgentTest, EveryAnswerCarriesTheRevision)
+{
+    open(contractDesign());
+    for (const std::string line :
+         {"{", "[1]", R"({"method": "hello"})", R"({"id": 1, "method": "paint", "params": {}})"}) {
+        Talk talk{m_design};
+        EXPECT_EQ(Json::parse(talk.answer(line)).at("error").value("revision", 0), 12) << line;
+    }
+    for (const auto& [method, params] : std::vector<std::pair<std::string, Json>>{
+             {"get_design", Json::object()},
+             {"get_feature", {{"feature", "feature:4"}}},
+             {"get_body", {{"body", "body:4.0"}}},
+             {"get_selection", Json::object()},
+             {"measure", {{"a", "body:4.0"}}},
+             {"check_design", Json::object()},
+         }) {
+        EXPECT_EQ(result(method, params).value("revision", 0), 12) << method;
+        Json later = params;
+        later["expected_revision"] = 12;
+        EXPECT_EQ(result(method, later).value("revision", 0), 12) << method;
+        later["expected_revision"] = 11;
+        const Json changed = error(method, later);
+        EXPECT_EQ(changed.at("code"), "changed") << method;
+        EXPECT_EQ(changed.value("revision", 0), 12) << method;
+        later["expected_revision"] = "12";
+        EXPECT_EQ(error(method, later).at("code"), "bad_params") << method;
+    }
+    EXPECT_EQ(error("measure", {{"a", "body:99.0"}, {"expected_revision", 11}}).at("code"), "changed")
+        << "nothing is looked at in another design";
+}
+
+TEST_F(AgentTest, RefsOfOneRevisionNeedIt)
+{
+    open(contractDesign());
+    m_design.revision = 13;
+    EXPECT_TRUE(send(exampleOf("request", 1)).contains("result"));
+    Json request = exampleOf("request", kCrossHoleRequest);
+    EXPECT_EQ(send(request), exampleOf("answer", kCrossHoleRequest));
+    request.at("params").erase("expected_revision");
+    request.at("id") = 28;
+    EXPECT_EQ(send(request), exampleOf("answer", 28));
+
+    const Json profile = error("get_feature", {{"feature", "profile:3:0"}});
+    EXPECT_EQ(profile.at("code"), "bad_params");
+    EXPECT_EQ(profile.at("data").at("field"), "expected_revision");
+    EXPECT_EQ(error("get_feature", {{"feature", "profile:3:0"}, {"expected_revision", 13}}).at("data").at("field"),
+              "feature");
 }
 
 TEST_F(AgentTest, NumbersAreFiniteAndRounded)
@@ -460,7 +596,9 @@ TEST_F(AgentTest, NameThatFitsSeveralIsRefusedWithAllOfThem)
     const Json refusal = error("measure", {{"a", name}});
     EXPECT_EQ(refusal.at("code"), "ambiguous_ref");
     EXPECT_EQ(refusal.at("data").at("candidates"), Json::array({name + "#1", name + "#2"}));
-    EXPECT_EQ(error("measure", {{"a", name + "#3"}}).at("code"), "unknown_ref");
+    EXPECT_EQ(error("measure", {{"a", name + "#3"}, {"expected_revision", 12}}).at("code"), "unknown_ref");
+    EXPECT_EQ(error("measure", {{"a", *twin}}).at("code"), "bad_params");
+    EXPECT_EQ(result("measure", {{"a", *twin}, {"expected_revision", 12}}).at("main"), "diameter");
 }
 
 TEST_F(AgentTest, RefThatIsWrittenAnotherWayIsUnknown)
@@ -469,7 +607,7 @@ TEST_F(AgentTest, RefThatIsWrittenAnotherWayIsUnknown)
     for (const char* ref : {"body:4", "body:04.0", "body:4.0 ", "feature:+4", "feature:99", "face:4.0", "face:4.0:top",
                             "edge:4.0:F4/p0/end", "profile:3", "profile:3:9", "param:", "param:none", "plane:XY",
                             "axis:construction", "top", ""}) {
-        EXPECT_EQ(error("get_feature", {{"feature", ref}}).at("code"), "unknown_ref") << ref;
+        EXPECT_EQ(error("get_feature", {{"feature", ref}, {"expected_revision", 12}}).at("code"), "unknown_ref") << ref;
     }
 }
 
@@ -592,6 +730,141 @@ TEST_F(AgentTest, SelectionNamesWhatWasPicked)
     EXPECT_TRUE(listed.at(3).at("ref").is_null());
 }
 
+TEST_F(AgentTest, EveryReadSaysWhatTheUserIsDoing)
+{
+    open(contractDesign());
+    for (const auto& [method, params] : std::vector<std::pair<std::string, Json>>{
+             {"get_design", Json::object()},
+             {"get_feature", {{"feature", "feature:4"}}},
+             {"get_body", {{"body", "body:4.0"}}},
+             {"get_selection", Json::object()},
+             {"measure", {{"a", "body:4.0"}}},
+             {"check_design", Json::object()},
+         }) {
+        m_busy = "The user is measuring";
+        EXPECT_EQ(result(method, params).value("busy_reason", ""), "The user is measuring") << method;
+        m_busy.clear();
+        EXPECT_FALSE(result(method, params).contains("busy_reason")) << method;
+    }
+}
+
+TEST_F(AgentTest, SelectionNamesTheToolAndItsBodies)
+{
+    open(contractDesign());
+    EXPECT_FALSE(result("get_selection").contains("note"));
+    m_tool = "Move";
+    m_bodies = {{4, 0}};
+    Pick old;
+    old.feature = 4;
+    old.index = 0;
+    old.shape = TopExp_Explorer(geometry::makeBox(1.0, 1.0, 1.0), TopAbs_FACE).Current();
+    m_selected = {old};
+    const Json selection = result("get_selection");
+    EXPECT_EQ(selection.at("note"), "These are the picks of Move, which the user has open");
+    EXPECT_EQ(selection.at("selected"), Json::parse(R"([{"ref": "body:4.0", "hint": "Body1"},
+                              {"ref": null, "hint": "face of Body1 as it was before Move"}])"));
+}
+
+TEST_F(AgentTest, PatternFindsItsCopies)
+{
+    Document document;
+    const FeatureId pad =
+        addExtrude(document, addRectangle(document, 0.0, 0.0, 10.0, 10.0), {5.0, 5.0}, 5.0, core::Operation::NewBody);
+    core::PatternFeature row;
+    row.body = {pad, 0};
+    row.axis.kind = core::AxisKind::X;
+    row.count = 3;
+    row.spacing = 20.0;
+    const FeatureId pattern = document.add(row);
+    open(std::move(document));
+    const std::string body = refOf(BodyKey{pad, 0});
+    const auto facesFrom = [&](FeatureId feature) {
+        return result("get_body", {{"body", body}, {"from_feature", featureRef(feature)}}).at("faces").size();
+    };
+    EXPECT_EQ(facesFrom(pad), 18U);
+    EXPECT_EQ(facesFrom(pattern), 12U) << "the copies";
+    EXPECT_EQ(result("get_feature", {{"feature", featureRef(pattern)}}).at("bodies"), Json::array({body}));
+}
+
+TEST_F(AgentTest, FailureHasAHintAndALogLine)
+{
+    m_design.selected = []() -> HeldPicks { throw std::runtime_error("no luck today"); };
+    const Json refusal = error("get_selection");
+    EXPECT_EQ(refusal.at("code"), "failed");
+    EXPECT_EQ(refusal.at("message"), "no luck today");
+    EXPECT_FALSE(refusal.value("hint", "").empty());
+    EXPECT_EQ(linesLoggedWith("get_selection failed: no luck today"), 1);
+}
+
+TEST_F(AgentTest, BrokenParameterIsNamedAndTheOthersKeepTheirValues)
+{
+    Document document;
+    document.setParameters({{"good", "2 mm"}, {"bad", "nothing + 1"}, {"next", "bad * 2"}, {"last", "good + 1 mm"}});
+    open(std::move(document));
+    const Json parameters = result("get_design").at("parameters");
+    ASSERT_EQ(parameters.size(), 4U);
+    EXPECT_EQ(parameters.at(0).at("value"), 2.0);
+    EXPECT_FALSE(parameters.at(0).contains("message"));
+    EXPECT_TRUE(parameters.at(1).at("value").is_null());
+    EXPECT_NE(parameters.at(1).value("message", "").find("nothing"), std::string::npos);
+    EXPECT_TRUE(parameters.at(2).at("value").is_null());
+    EXPECT_EQ(parameters.at(2).value("message", ""), "Parameter next: bad has no value");
+    EXPECT_EQ(parameters.at(3).at("value"), 3.0);
+}
+
+TEST_F(AgentTest, LargeSelectionComesInPart)
+{
+    constexpr int kSides = 1000;
+    BRepBuilderAPI_MakePolygon outline;
+    for (int i = 0; i < kSides; ++i) {
+        const double angle = 2.0 * std::numbers::pi * i / kSides;
+        outline.Add(gp_Pnt(100.0 * std::cos(angle), 100.0 * std::sin(angle), 0.0));
+    }
+    outline.Close();
+    const TopoDS_Shape drum =
+        BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(outline.Wire()).Face(), gp_Vec(0.0, 0.0, 10.0)).Shape();
+    Document document;
+    const FeatureId import = document.add(core::ImportFeature{"drum.step", {{"Drum", drum}}});
+    open(document);
+    for (TopExp_Explorer face(m_session.model().bodies.front().shape, TopAbs_FACE); face.More(); face.Next()) {
+        Pick pick;
+        pick.feature = import;
+        pick.index = 0;
+        pick.shape = face.Current();
+        m_selected.push_back(pick);
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    const Json selection = result("get_selection");
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::seconds(1));
+    EXPECT_EQ(selection.at("selected").size(), 100U);
+    EXPECT_EQ(selection.value("more", 0), kSides + 2 - 100);
+}
+
+TEST_F(AgentTest, WorkThatTakesTooLongIsStopped)
+{
+    open(contractDesign());
+    m_design.mostTime = std::chrono::milliseconds(0);
+    const Json single = error("measure", {{"a", "body:4.0"}});
+    EXPECT_EQ(single.at("code"), "failed");
+    EXPECT_TRUE(single.contains("hint"));
+    const Json listed = error("get_body", {{"body", "body:4.0"}});
+    EXPECT_EQ(listed.at("code"), "failed");
+    EXPECT_TRUE(listed.contains("hint"));
+    const BodyRefs refs(m_session.model().bodies.front());
+    const Json pair = error("measure", {{"a", refs.faces().front().ref}, {"b", refs.faces().back().ref}});
+    EXPECT_EQ(pair.at("code"), "failed");
+    EXPECT_TRUE(pair.contains("hint"));
+
+    const auto known = [this] {
+        const Json design = result("get_design");
+        return std::pair(design.at("waiting"), design.at("bodies").front().at("size").is_null());
+    };
+    m_design.readTime = std::chrono::milliseconds(0);
+    EXPECT_EQ(known(), std::pair(Json(2), true)) << "the first body is given up and doesn't wait";
+    m_design.mostTime = std::chrono::seconds(10);
+    EXPECT_EQ(known(), std::pair(Json(1), true)) << "and isn't tried again";
+}
+
 TEST_F(AgentTest, CheckFindsFailedFeaturesOpenBodiesAndOverlaps)
 {
     open(contractDesign());
@@ -604,12 +877,85 @@ TEST_F(AgentTest, CheckFindsFailedFeaturesOpenBodiesAndOverlaps)
     ASSERT_EQ(check.at("overlaps").size(), 1U);
     EXPECT_EQ(check.at("overlaps").at(0).at("volume"), 200.0);
     ASSERT_EQ(check.at("unchecked").size(), 1U) << "the open body can't be compared with the plate";
+    EXPECT_EQ(check.at("unchecked").at(0).value("message", ""), "Comparing Body1 and Open failed: Not a closed solid");
+    EXPECT_EQ(check.value("waiting", -1), 0);
+    EXPECT_EQ(check.value("checked", Json::object()), checkedCounts({.bodies = 3, .pairsGivenUp = 1}));
 
     Document sound;
     addExtrude(sound, addRectangle(sound, 0.0, 0.0, 10.0, 10.0), {5.0, 5.0}, 5.0, core::Operation::NewBody);
     addExtrude(sound, addRectangle(sound, 10.0, 0.0, 20.0, 10.0), {15.0, 5.0}, 5.0, core::Operation::NewBody);
     open(std::move(sound));
     EXPECT_TRUE(result("check_design").at("ok")) << "touching isn't an overlap";
+}
+
+TEST_F(AgentTest, CheckSaysWhatItLeftOut)
+{
+    const Json empty = result("check_design");
+    EXPECT_TRUE(empty.at("ok"));
+    EXPECT_EQ(empty.value("checked", Json::object()), checkedCounts({}));
+
+    const TopoDS_Shape sheet = TopExp_Explorer(geometry::makeBox(4.0, 4.0, 4.0), TopAbs_FACE).Current();
+    Document document;
+    const FeatureId import = document.add(core::ImportFeature{"sheet.step", {{"Sheet", sheet}}});
+    core::MoveFeature copy;
+    copy.bodies.add(BodyKey{import, 0});
+    copy.copy = true;
+    document.add(copy);
+    const FeatureId pad =
+        addExtrude(document, addRectangle(document, 0.0, 0.0, 10.0, 10.0), {5.0, 5.0}, 5.0, core::Operation::NewBody);
+    const FeatureId other =
+        addExtrude(document, addRectangle(document, 5.0, 0.0, 15.0, 10.0), {12.0, 5.0}, 5.0, core::Operation::NewBody);
+    document.visibility().hiddenBodies.insert({other, 0});
+    open(document);
+    const Json sheets = result("check_design");
+    EXPECT_TRUE(sheets.at("ok")) << "a surface that was imported as one is fine" << sheets.dump(2);
+    EXPECT_EQ(sheets.value("checked", Json::object()),
+              checkedCounts({.bodies = 2, .surfaceBodies = 2, .hiddenBodies = 1}));
+
+    m_session.edit("Suppress", [other](Document& edited) { edited.find(other)->suppressed = true; });
+    const Json suppressed = result("check_design");
+    EXPECT_TRUE(suppressed.at("ok")) << "the user chose that";
+    EXPECT_EQ(suppressed.value("checked", Json::object()),
+              checkedCounts({.bodies = 1, .surfaceBodies = 2, .suppressed = 1}));
+
+    m_session.edit("Marker",
+                   [pad](Document& edited) { edited.setMarker(static_cast<std::size_t>(edited.indexOf(pad)) + 1); });
+    const Json rolledBack = result("check_design");
+    EXPECT_FALSE(rolledBack.at("ok")) << "what lies behind the marker isn't checked";
+    EXPECT_EQ(rolledBack.value("checked", Json::object()),
+              checkedCounts({.bodies = 1, .surfaceBodies = 2, .rolledBack = 2}));
+}
+
+TEST_F(AgentTest, SurfacesWhereASolidShouldBeAreInvalid)
+{
+    LoadedDesign loaded;
+    addExtrude(loaded.document, addRectangle(loaded.document, 0.0, 0.0, 10.0, 10.0), {5.0, 5.0}, 5.0,
+               core::Operation::NewBody);
+    loaded.model = core::recompute(loaded.document);
+    core::Body& body = loaded.model.bodies.front();
+    body.shape = TopExp_Explorer(body.shape, TopAbs_SHELL).Current();
+    m_session.adopt(loaded, false);
+    const Json check = result("check_design");
+    EXPECT_FALSE(check.at("ok"));
+    EXPECT_EQ(check.value("checked", Json::object()), checkedCounts({.surfaceBodies = 1}));
+    ASSERT_EQ(check.at("invalid_bodies").size(), 1U);
+    EXPECT_EQ(check.at("invalid_bodies").at(0).at("name"), body.name);
+}
+
+TEST_F(AgentTest, PairThatTakesTooLongIsGivenUp)
+{
+    Document document;
+    for (const double x : {0.0, 5.0}) {
+        addExtrude(document, addRectangle(document, x, 0.0, x + 10.0, 10.0), {x + 1.0, 5.0}, 5.0,
+                   core::Operation::NewBody);
+    }
+    open(std::move(document));
+    m_design.pairTime = std::chrono::milliseconds(0);
+    const Json check = result("check_design");
+    EXPECT_FALSE(check.at("ok"));
+    EXPECT_EQ(check.at("waiting"), 0) << "another call won't change that";
+    EXPECT_EQ(check.at("checked"), checkedCounts({.bodies = 2, .pairsGivenUp = 1}));
+    EXPECT_EQ(check.at("unchecked").at(0).at("message"), "Comparing Body1 and Body2 takes too long");
 }
 
 TEST_F(AgentTest, LargeDesignIsMeasuredAndCheckedOverSeveralCalls)
@@ -623,15 +969,21 @@ TEST_F(AgentTest, LargeDesignIsMeasuredAndCheckedOverSeveralCalls)
     m_design.readTime = std::chrono::milliseconds(0);
     const auto measured = [this] {
         const Json design = result("get_design");
-        return std::ranges::count_if(design.at("bodies"), [](const Json& body) { return body.at("size").is_array(); });
+        const auto known =
+            std::ranges::count_if(design.at("bodies"), [](const Json& body) { return body.at("size").is_array(); });
+        EXPECT_EQ(design.value("waiting", -1), 3 - known);
+        return known;
     };
     EXPECT_EQ(measured(), 1);
     EXPECT_EQ(measured(), 2);
     EXPECT_EQ(measured(), 3);
 
+    EXPECT_EQ(result("get_design").value("waiting", -1), 0);
+
     const auto left = [this] {
         const Json check = result("check_design");
         EXPECT_FALSE(check.at("ok"));
+        EXPECT_EQ(check.value("waiting", 0U), check.at("unchecked").size());
         return check.at("unchecked").size();
     };
     EXPECT_EQ(left(), 3U) << "two bodies and one of the two pairs";

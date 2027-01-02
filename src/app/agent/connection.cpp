@@ -17,12 +17,16 @@ constexpr qsizetype kMostReceived = static_cast<qsizetype>(kMaxRequest) + 1;
 } // namespace
 
 Connection::Connection(QLocalSocket* socket, const OpenDesign& design, QObject* parent)
-    : QObject(parent), m_socket(socket), m_talk(design)
+    : QObject(parent), m_socket(socket), m_design(&design), m_talk(design)
 {
+    m_lastWord.start();
     m_socket->setParent(this);
     m_socket->setReadBufferSize(kMostReceived);
     connect(m_socket, &QLocalSocket::readyRead, this, &Connection::read);
-    connect(m_socket, &QLocalSocket::bytesWritten, this, &Connection::queueNext);
+    connect(m_socket, &QLocalSocket::bytesWritten, this, [this] {
+        m_lastWord.restart();
+        queueNext();
+    });
     connect(m_socket, &QLocalSocket::disconnected, this, &Connection::left);
     QTimer::singleShot(kHelloMs, this, [this] {
         if (!m_talk.greeted()) {
@@ -39,7 +43,7 @@ void Connection::turnAway(const Refusal& refusal)
     }
     m_leaving = true;
     m_received.clear();
-    m_socket->write(QByteArray::fromStdString(errorLine(std::nullopt, refusal)));
+    m_socket->write(QByteArray::fromStdString(errorLine(std::nullopt, refusal, m_design->revision)));
     m_socket->flush();
     QTimer::singleShot(kGoodbyeMs, m_socket, &QLocalSocket::abort);
 }
@@ -50,6 +54,7 @@ void Connection::read()
         m_socket->readAll();
         return;
     }
+    m_lastWord.restart();
     m_received += m_socket->read(kMostReceived - m_received.size());
     queueNext();
 }
@@ -69,13 +74,13 @@ void Connection::queueNext()
     }
     m_searched = end;
     m_queued = true;
-    QMetaObject::invokeMethod(this, &Connection::answerNext, Qt::QueuedConnection);
+    emit requested();
 }
 
 void Connection::answerNext()
 {
     m_queued = false;
-    if (m_leaving) {
+    if (m_leaving || m_socket->state() != QLocalSocket::ConnectedState) {
         return;
     }
     const QByteArray line = m_received.first(m_searched);

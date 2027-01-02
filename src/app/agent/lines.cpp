@@ -24,35 +24,44 @@ Refusal::Refusal(std::string code, const std::string& message, std::string hint,
     : std::runtime_error(message), m_code(std::move(code)), m_hint(std::move(hint)), m_data(std::move(data))
 {}
 
-Json Refusal::json() const
+Json Refusal::json(std::uint64_t revision) const
 {
     Json error{{"code", m_code}, {"message", what()}};
     if (!m_hint.empty()) {
         error["hint"] = m_hint;
     }
+    error["revision"] = revision;
     if (!m_data.is_null()) {
         error["data"] = m_data;
     }
     return error;
 }
 
-Refusal badField(const std::string& field, const std::string& message)
+Refusal badField(const std::string& field, const std::string& message, std::string hint)
 {
-    return {"bad_params", message, {}, Json{{"field", field}}};
+    return {"bad_params", message, std::move(hint), Json{{"field", field}}};
 }
 
 Json parseLine(std::string_view line)
 {
-    const auto refuseDeep = [](int depth, Json::parse_event_t event, Json&) {
-        const bool opens = event == Json::parse_event_t::object_start || event == Json::parse_event_t::array_start;
-        if (opens && depth >= kMaxDepth) {
+    std::vector<int> keysOfOpenObjects;
+    const auto refuseLarge = [&keysOfOpenObjects](int depth, Json::parse_event_t event, Json&) {
+        const bool object = event == Json::parse_event_t::object_start;
+        if ((object || event == Json::parse_event_t::array_start) && depth >= kMaxDepth) {
             throw Refusal("bad_json", "The line is nested deeper than " + std::to_string(kMaxDepth) + " levels");
+        }
+        if (object) {
+            keysOfOpenObjects.push_back(0);
+        } else if (event == Json::parse_event_t::object_end) {
+            keysOfOpenObjects.pop_back();
+        } else if (event == Json::parse_event_t::key && ++keysOfOpenObjects.back() > kMaxKeys) {
+            throw Refusal("bad_json", "An object in the line has more than " + std::to_string(kMaxKeys) + " keys");
         }
         return true;
     };
     Json parsed;
     try {
-        parsed = Json::parse(line, refuseDeep);
+        parsed = Json::parse(line, refuseLarge);
     } catch (const Json::exception&) {
         throw Refusal("bad_json", "The line isn't valid JSON");
     }
@@ -94,10 +103,10 @@ std::string resultLine(std::uint64_t id, Json result)
     return text;
 }
 
-std::string errorLine(RequestId id, const Refusal& refusal)
+std::string errorLine(RequestId id, const Refusal& refusal, std::uint64_t revision)
 {
     Json line{{"id", id ? Json(*id) : Json(nullptr)}};
-    line["error"] = refusal.json();
+    line["error"] = refusal.json(revision);
     return dumped(line);
 }
 

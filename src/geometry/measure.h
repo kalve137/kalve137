@@ -99,6 +99,8 @@ bool isDelta(MeasuredRow row);
 
 Measured measure(const MeasuredPick& pick);
 Measured measure(const MeasuredPick& a, const MeasuredPick& b);
+std::optional<Measured> measureUnless(const std::function<bool()>& stopped, const MeasuredPick& a,
+                                      const MeasuredPick& b);
 std::optional<Measured> measureUnless(const std::function<bool()>& stopped, const OwnPicks& own);
 
 struct BodyProperties {

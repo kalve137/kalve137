@@ -64,6 +64,7 @@ public:
 
     bool isActive() const { return m_data.has_value(); }
     QString title() const;
+    HeldPicks held() const;
     QString unsavedTool();
     void refreshPreview();
     void accept();

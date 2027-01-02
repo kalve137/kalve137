@@ -1303,10 +1303,20 @@ Measured measure(const MeasuredPick& a, const MeasuredPick& b)
     return measurePair(a, b, {});
 }
 
+std::optional<Measured> measureUnless(const std::function<bool()>& stopped, const MeasuredPick& a,
+                                      const MeasuredPick& b)
+{
+    Measured m = measurePair(a, b, stopped);
+    return stopped && stopped() ? std::nullopt : std::optional(std::move(m));
+}
+
 std::optional<Measured> measureUnless(const std::function<bool()>& stopped, const OwnPicks& own)
 {
     const std::vector<MeasuredPick>& picks = own.picks();
-    Measured m = picks.size() == 1 ? measure(picks.front()) : measurePair(picks.front(), picks.back(), stopped);
+    if (picks.size() == 2) {
+        return measureUnless(stopped, picks.front(), picks.back());
+    }
+    Measured m = measure(picks.front());
     return stopped && stopped() ? std::nullopt : std::optional(std::move(m));
 }
 

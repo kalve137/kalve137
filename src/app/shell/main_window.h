@@ -71,6 +71,7 @@ class ViewControls;
 class ViewProjection;
 class LoadProgress;
 struct FindingState;
+struct HeldPicks;
 struct ImportedStep;
 struct LoadedDesign;
 struct Pick;
@@ -87,6 +88,7 @@ public:
     void openDesignWhenShown(const std::filesystem::path& path);
     bool isOpening() const { return m_opening.has_value(); }
     QString busyReason() const;
+    HeldPicks heldPicks() const;
     bool waitUntilOpened();
     void addImport(const std::filesystem::path& path, ImportedStep imported);
     viewer::OcctViewWidget* oldView() const { return m_view; }
@@ -184,6 +186,7 @@ private:
     void hideSurfaceParts();
     void showDevice();
     void updateSoftwareNotice();
+    void showAgentReading(bool reading);
     void exportStep();
     void exportStl();
     bool mayDropTool(const QString& question, const QString& action);
@@ -264,6 +267,7 @@ private:
     QLabel* m_softwareNotice = nullptr;
     QToolButton* m_softwareDismiss = nullptr;
     bool m_softwareDismissed = false;
+    QLabel* m_agentReading = nullptr;
     std::vector<QAction*> m_designActions;
     std::optional<std::filesystem::path> m_requestedDesign;
     bool m_opensWhenShown = false;
