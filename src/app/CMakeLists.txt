@@ -296,6 +296,7 @@ qt_add_resources(kalve137_app kalve137_resources
         ${asset_dir}/icons/concentric.svg
         ${asset_dir}/icons/constrained_orbit.svg
         ${asset_dir}/icons/construct_point.svg
+        ${asset_dir}/icons/combine.svg
         ${asset_dir}/icons/construction.svg
         ${asset_dir}/icons/create_sketch.svg
         ${asset_dir}/icons/dimension.svg

@@ -52,6 +52,7 @@ public:
     void startPressPull();
     void startHole();
     void startMove();
+    void startCombine();
     void startAppearance();
     void startAppearanceOn(std::vector<core::BodyKey> bodies);
     void startOffsetPlane();
@@ -108,6 +109,7 @@ private:
     void buildHoleForm(core::HoleFeature& f, QFormLayout* fields);
     void buildMoveForm(core::MoveFeature& f, QFormLayout* fields);
     void buildAppearanceForm(core::AppearanceFeature& f, QFormLayout* fields);
+    void buildCombineForm(core::CombineFeature& f, QFormLayout* fields);
     void buildPlaneForm(core::PlaneFeature& f, QFormLayout* fields);
     core::Operation* openOperation();
     void updatePreview();
@@ -132,6 +134,8 @@ private:
     void toggleHolePosition(core::HoleFeature& hole, const Pick& pick);
     void toggleBody(core::MoveFeature& move, const Pick& pick);
     void toggleAppearanceTarget(core::AppearanceFeature& appearance, const Pick& pick);
+    void toggleCombined(core::CombineFeature& combine, const Pick& pick);
+    static void dropTarget(core::CombineFeature& combine);
     bool pickAxisRef(core::AxisRef& axis, const Pick& pick);
     std::optional<PlaneSource> planeSourceOf(const Pick& pick);
     void pickPlaneBase(core::PlaneFeature& plane, const Pick& pick);

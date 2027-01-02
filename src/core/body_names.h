@@ -12,6 +12,7 @@
 #include <gp_Trsf.hxx>
 
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,8 @@ void giveOwnFaces(Body& body);
 void reshape(Body& body, const TopoDS_Shape& shape, const BRepTools_History& history, FeatureId id,
              const TopoDS_Shape& tool = {}, const geometry::FaceNames& toolNames = {});
 void absorb(Body& body, Body& other, FeatureId id);
+bool combineWith(Body& body, Body& tool, Operation operation, FeatureId id);
+void markNames(Body& body, const std::string& mark);
 Body copyOf(const Body& body, BodyKey key);
 void turnBody(Body& body, const gp_Trsf& placement);
 void patternBody(Body& body, const std::vector<gp_Trsf>& placements, FeatureId id);

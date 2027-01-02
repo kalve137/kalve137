@@ -35,6 +35,7 @@
 
 namespace kalve137::app {
 
+using feature_panel_detail::combinedBodies;
 using feature_panel_detail::counted;
 using feature_panel_detail::kMatchTolerance;
 
@@ -93,72 +94,78 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
         }
         resolved.complete = !refs.empty();
     };
-    std::visit(core::Overloaded{
-                   [](const core::SketchFeature&) {},
-                   [&](const core::ExtrudeFeature& f) {
-                       collectProfiles(f.profiles);
-                       if (f.end == core::ExtrudeEnd::ToObject) {
-                           if (f.toFace) {
-                               if (const auto hit = core::resolveFace(shapes, *f.toFace)) {
-                                   resolved.faces.push_back(hit->face);
-                               }
-                           }
-                           resolved.complete = resolved.complete && (f.toFace || f.toPlane != 0);
-                       }
-                   },
-                   [&](const core::RevolveFeature& f) { collectProfiles(f.profiles); },
-                   [&](const core::FilletFeature& f) {
-                       const core::FilletSet& active = activeSet(f);
-                       for (const core::FilletSet& set : f.sets) {
-                           if (&set == &active) {
-                               continue;
-                           }
-                           for (const core::TopoRef& ref : set.edges) {
-                               for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
-                                   resolved.edges.push_back(piece.edge);
-                               }
-                           }
-                       }
-                       collectEdges(active.edges);
-                       resolved.complete =
-                           std::ranges::any_of(f.sets, [](const auto& set) { return !set.edges.empty(); });
-                   },
-                   [&](const core::ChamferFeature& f) { collectEdges(f.edges); },
-                   [&](const core::ShellFeature& f) { collectFaces(f.faces); },
-                   [&](const core::PatternFeature& f) { resolved.complete = f.body.feature != 0; },
-                   [](const core::ImportFeature&) {},
-                   [&](const core::PlaneFeature& f) { resolvePlane(f, resolved); },
-                   [&](const core::OffsetFaceFeature& f) { collectFaces(f.faces); },
-                   [&](const core::HoleFeature& f) { resolveHole(f, resolved); },
-                   [&](const core::MoveFeature& f) {
-                       for (const core::MovedBody& moved : f.bodies) {
-                           resolved.items.push_back(bodyItem(moved.key));
-                       }
-                       resolved.complete = !f.bodies.empty();
-                   },
-                   [&](const core::AxisFeature& f) {
-                       if (m_firstAxisPoint) {
-                           resolved.items.push_back(tr("First point"));
-                       } else if (!f.baseName.empty()) {
-                           resolved.items.push_back(QString::fromStdString(f.baseName));
-                       }
-                       resolved.complete = !f.baseName.empty() && !m_firstAxisPoint;
-                   },
-                   [&](const core::PointFeature& f) {
-                       if (!f.baseName.empty()) {
-                           resolved.items.push_back(QString::fromStdString(f.baseName));
-                       }
-                       resolved.complete = !f.baseName.empty();
-                   },
-                   [&](const core::AppearanceFeature& f) {
-                       for (const core::BodyKey& key : f.bodies) {
-                           resolved.items.push_back(bodyItem(key));
-                       }
-                       collectFaces(f.faces);
-                       resolved.complete = (!f.bodies.empty() || !f.faces.empty()) && (f.color || f.clear);
-                   },
-               },
-               *m_data);
+    std::visit(
+        core::Overloaded{
+            [](const core::SketchFeature&) {},
+            [&](const core::ExtrudeFeature& f) {
+                collectProfiles(f.profiles);
+                if (f.end == core::ExtrudeEnd::ToObject) {
+                    if (f.toFace) {
+                        if (const auto hit = core::resolveFace(shapes, *f.toFace)) {
+                            resolved.faces.push_back(hit->face);
+                        }
+                    }
+                    resolved.complete = resolved.complete && (f.toFace || f.toPlane != 0);
+                }
+            },
+            [&](const core::RevolveFeature& f) { collectProfiles(f.profiles); },
+            [&](const core::FilletFeature& f) {
+                const core::FilletSet& active = activeSet(f);
+                for (const core::FilletSet& set : f.sets) {
+                    if (&set == &active) {
+                        continue;
+                    }
+                    for (const core::TopoRef& ref : set.edges) {
+                        for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
+                            resolved.edges.push_back(piece.edge);
+                        }
+                    }
+                }
+                collectEdges(active.edges);
+                resolved.complete = std::ranges::any_of(f.sets, [](const auto& set) { return !set.edges.empty(); });
+            },
+            [&](const core::ChamferFeature& f) { collectEdges(f.edges); },
+            [&](const core::ShellFeature& f) { collectFaces(f.faces); },
+            [&](const core::PatternFeature& f) { resolved.complete = f.body.feature != 0; },
+            [](const core::ImportFeature&) {},
+            [&](const core::PlaneFeature& f) { resolvePlane(f, resolved); },
+            [&](const core::OffsetFaceFeature& f) { collectFaces(f.faces); },
+            [&](const core::HoleFeature& f) { resolveHole(f, resolved); },
+            [&](const core::MoveFeature& f) {
+                for (const core::MovedBody& moved : f.bodies) {
+                    resolved.items.push_back(bodyItem(moved.key));
+                }
+                resolved.complete = !f.bodies.empty();
+            },
+            [&](const core::AxisFeature& f) {
+                if (m_firstAxisPoint) {
+                    resolved.items.push_back(tr("First point"));
+                } else if (!f.baseName.empty()) {
+                    resolved.items.push_back(QString::fromStdString(f.baseName));
+                }
+                resolved.complete = !f.baseName.empty() && !m_firstAxisPoint;
+            },
+            [&](const core::PointFeature& f) {
+                if (!f.baseName.empty()) {
+                    resolved.items.push_back(QString::fromStdString(f.baseName));
+                }
+                resolved.complete = !f.baseName.empty();
+            },
+            [&](const core::AppearanceFeature& f) {
+                for (const core::BodyKey& key : f.bodies) {
+                    resolved.items.push_back(bodyItem(key));
+                }
+                collectFaces(f.faces);
+                resolved.complete = (!f.bodies.empty() || !f.faces.empty()) && (f.color || f.clear);
+            },
+            [&](const core::CombineFeature& f) {
+                for (const core::BodyKey& key : combinedBodies(f)) {
+                    resolved.items.push_back(key == f.target ? tr("Target: %1").arg(bodyItem(key)) : bodyItem(key));
+                }
+                resolved.complete = f.target.feature != 0 && !f.tools.empty();
+            },
+        },
+        *m_data);
     return resolved;
 }
 
@@ -208,6 +215,7 @@ HeldPicks FeaturePanel::held() const
                        std::ranges::transform(f.bodies, std::back_inserter(held.bodies), &core::MovedBody::key);
                    },
                    [&](const core::AppearanceFeature& f) { held.bodies = f.bodies; },
+                   [&](const core::CombineFeature& f) { held.bodies = combinedBodies(f); },
                    [](const auto&) {},
                },
                *m_data);
@@ -328,6 +336,7 @@ void FeaturePanel::togglePick(const Pick& pick)
                    [&](core::AxisFeature& f) { pickAxisSource(f, pick); },
                    [&](core::PointFeature& f) { pickPointSource(f, pick); },
                    [&](core::AppearanceFeature& f) { toggleAppearanceTarget(f, pick); },
+                   [&](core::CombineFeature& f) { toggleCombined(f, pick); },
                },
                *m_data);
 }
@@ -670,6 +679,13 @@ void FeaturePanel::removeItem(std::size_t index)
                            eraseAt(f.bodies);
                        }
                    },
+                   [this, index](core::CombineFeature& f) {
+                       if (index == 0) {
+                           dropTarget(f);
+                       } else if (index <= f.tools.size()) {
+                           f.tools.eraseAt(index - 1);
+                       }
+                   },
                },
                *m_data);
     K137_DEBUG(Input, "Removed selection item {}", index + 1);
@@ -848,6 +864,13 @@ QString FeaturePanel::selectionText() const
                     text += tr(", pick a color");
                 }
                 return text;
+            },
+            [this](const core::CombineFeature& f) {
+                if (f.target.feature == 0) {
+                    return tr("Click the body to keep");
+                }
+                return f.tools.empty() ? tr("Click bodies to combine with %1").arg(bodyItem(f.target))
+                                       : tr("%1 bodies selected").arg(f.tools.size() + 1);
             },
         },
         *m_data);

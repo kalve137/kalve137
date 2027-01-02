@@ -100,6 +100,12 @@ Json optionsOf(const core::FeatureData& data)
                                   {"angle", number(f.angleDegrees)},
                                   {"pivot", triple(f.pivot)}};
                    },
+                   [&](const core::CombineFeature& f) {
+                       options = {{"operation", core::toString(f.operation)},
+                                  {"target", refOf(f.target)},
+                                  {"tools", bodyRefs(f.tools.items())},
+                                  {"keep_tools", f.keepTools}};
+                   },
                    [](const auto&) {},
                },
                data);
@@ -139,6 +145,12 @@ std::set<core::FeatureId> usedBy(const core::FeatureData& data)
                    [&](const core::AppearanceFeature& f) {
                        for (const core::BodyKey& body : f.bodies) {
                            used.insert(body.feature);
+                       }
+                   },
+                   [&](const core::CombineFeature& f) {
+                       used.insert(f.target.feature);
+                       for (const core::BodyKey& tool : f.tools) {
+                           used.insert(tool.feature);
                        }
                    },
                    [](const auto&) {},

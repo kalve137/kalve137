@@ -187,6 +187,8 @@ void MainWindow::createActions()
         m_featurePanel->cancel();
         m_featurePanel->startMove();
     });
+    m_combine = featureAction("combine", tr("Combine"), QKeySequence(), &FeaturePanel::startCombine);
+    m_combine->setToolTip(tr("Combine: joins, cuts or intersects body with others"));
     m_appearance =
         featureAction("appearance", tr("Appearance"), QKeySequence(Qt::Key_A), &FeaturePanel::startAppearance);
     m_appearance->setToolTip(tr("Appearance (A): colors whole bodies or single faces"));
@@ -314,8 +316,8 @@ void MainWindow::createActions()
     m_repeat->setShortcut(QKeySequence(Qt::Key_Space));
     connect(m_repeat, &QAction::triggered, this, &MainWindow::repeatLastCommand);
     for (QAction* action :
-         {m_createSketch, m_extrude, m_revolve, m_fillet, m_chamfer, m_shell, m_pressPull, m_hole, m_move, m_appearance,
-          m_pattern, m_offsetPlane, m_planeAtAngle, m_midplane, m_axis, m_point, m_measure}) {
+         {m_createSketch, m_extrude, m_revolve, m_fillet, m_chamfer, m_shell, m_pressPull, m_hole, m_move, m_combine,
+          m_appearance, m_pattern, m_offsetPlane, m_planeAtAngle, m_midplane, m_axis, m_point, m_measure}) {
         trackCommand(action);
     }
     for (const auto& [tool, action] : m_toolActions) {
@@ -386,6 +388,7 @@ void MainWindow::createMenus()
     modifyMenu->addAction(m_pressPull);
     modifyMenu->addSeparator();
     modifyMenu->addAction(m_move);
+    modifyMenu->addAction(m_combine);
     modifyMenu->addSeparator();
     modifyMenu->addAction(m_appearance);
 
@@ -455,6 +458,7 @@ void MainWindow::createToolBars()
     create->addAction(m_shell);
     create->addAction(m_pressPull);
     create->addAction(m_move);
+    create->addAction(m_combine);
     create->addAction(m_appearance);
     create->addSeparator();
     addGroup(create, {m_offsetPlane, m_planeAtAngle, m_midplane, m_axis, m_point});
@@ -657,8 +661,8 @@ void MainWindow::updateActions()
     m_revolve->setEnabled(ready && !inFeature);
     m_fillet->setEnabled(ready && !sketching && !inFeature);
     m_chamfer->setEnabled(ready && !sketching && !inFeature);
-    for (QAction* action : {m_shell, m_pressPull, m_hole, m_appearance, m_pattern, m_offsetPlane, m_planeAtAngle,
-                            m_midplane, m_axis, m_point}) {
+    for (QAction* action : {m_shell, m_pressPull, m_hole, m_combine, m_appearance, m_pattern, m_offsetPlane,
+                            m_planeAtAngle, m_midplane, m_axis, m_point}) {
         action->setEnabled(ready && !sketching && !inFeature);
     }
     m_move->setEnabled(ready && !inFeature);

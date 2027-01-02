@@ -48,7 +48,7 @@ No release includes macOS yet. Test builds are not signed, so macOS blocks them.
 - Sketches with lines, arcs, circles, rectangles, polygons, trim, fillet, mirror and construction geometry
 - Geometric constraints and driving dimensions solved by PlaneGCS, with labels placed where you click and a live preview while typing a value
 - Sketches on construction planes or body faces that follow the face when the model changes
-- Extrude with distance, symmetric, To Object and All extents and taper, revolve, fillet with several radius sets, chamfer, shell, hole, pattern, move and press pull
+- Extrude with distance, symmetric, To Object and All extents and taper, revolve, fillet with several radius sets, chamfer, shell, hole, pattern, move, combine and press pull
 - Face and edge picks stored as topological names, so features rebuild after upstream edits
 - Window and crossing selection that skips hidden edges
 - Construction planes, axes and points

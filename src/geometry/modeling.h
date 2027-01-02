@@ -5,6 +5,7 @@
 
 #include <BRepTools_History.hxx>
 #include <Bnd_Box.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
@@ -52,7 +53,9 @@ TopoDS_Shape withOwnFaces(const TopoDS_Shape& shape, BRepTools_History& history)
 bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b);
 bool touches(const TopoDS_Shape& a, const TopoDS_Shape& b);
 std::size_t touchSearches();
+TopoDS_Compound compound(const std::vector<TopoDS_Shape>& shapes);
 bool holdsSolid(const TopoDS_Shape& shape);
+std::size_t solidCount(const TopoDS_Shape& shape);
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,
                     BRepTools_History* history = nullptr);

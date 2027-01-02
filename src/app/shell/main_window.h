@@ -295,6 +295,7 @@ private:
     QAction* m_pressPull = nullptr;
     QAction* m_hole = nullptr;
     QAction* m_move = nullptr;
+    QAction* m_combine = nullptr;
     QAction* m_appearance = nullptr;
     QAction* m_pattern = nullptr;
     QAction* m_offsetPlane = nullptr;

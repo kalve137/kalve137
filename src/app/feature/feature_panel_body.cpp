@@ -375,6 +375,64 @@ void FeaturePanel::toggleAppearanceTarget(core::AppearanceFeature& appearance, c
     }
 }
 
+std::vector<core::BodyKey> feature_panel_detail::combinedBodies(const core::CombineFeature& combine)
+{
+    std::vector<core::BodyKey> bodies;
+    if (combine.target.feature != 0) {
+        bodies.push_back(combine.target);
+    }
+    bodies.insert(bodies.end(), combine.tools.begin(), combine.tools.end());
+    return bodies;
+}
+
+void FeaturePanel::toggleCombined(core::CombineFeature& combine, const Pick& pick)
+{
+    const auto key = bodyBefore(pick, tr("Pick a body that exists before this feature"));
+    if (!key) {
+        return;
+    }
+    if (combine.target.feature == 0) {
+        combine.target = *key;
+    } else if (combine.target == *key) {
+        dropTarget(combine);
+    } else {
+        combine.tools.toggle(*key, [&key](const core::BodyKey& tool) { return tool == *key; });
+    }
+}
+
+void FeaturePanel::dropTarget(core::CombineFeature& combine)
+{
+    combine.target = {};
+    if (!combine.tools.empty()) {
+        combine.target = combine.tools.front();
+        combine.tools.eraseAt(0);
+    }
+}
+
+void FeaturePanel::buildCombineForm(core::CombineFeature& f, QFormLayout* fields)
+{
+    auto* operation = new QComboBox(m_form);
+    for (const auto& [name, value] : {std::pair(tr("Join"), core::Operation::Join),
+                                      {tr("Cut"), core::Operation::Cut},
+                                      {tr("Intersect"), core::Operation::Intersect}}) {
+        operation->addItem(name, static_cast<int>(value));
+    }
+    operation->setCurrentIndex(operation->findData(static_cast<int>(f.operation)));
+    auto* keep = new QCheckBox(tr("Keep tools"), m_form);
+    keep->setChecked(f.keepTools);
+    keep->setToolTip(tr("Leaves the other bodies in place beside the result"));
+    fields->addRow(tr("Operation"), operation);
+    fields->addRow(QString(), keep);
+    const auto apply = [this, operation, keep] {
+        auto& data = std::get<core::CombineFeature>(*m_data);
+        data.operation = static_cast<core::Operation>(operation->currentData().toInt());
+        data.keepTools = keep->isChecked();
+        updatePreview();
+    };
+    connect(operation, &QComboBox::currentIndexChanged, this, apply);
+    connect(keep, &QCheckBox::toggled, this, apply);
+}
+
 void FeaturePanel::buildAppearanceForm(core::AppearanceFeature& f, QFormLayout* fields)
 {
     auto* target = new QComboBox(m_form);

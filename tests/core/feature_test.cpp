@@ -86,6 +86,55 @@ double removedBy(const HoleFeature& hole)
     return 8000.0 - totalVolume(model);
 }
 
+TopoDS_Shape boxAt(double x, double y, double z, double dx, double dy, double dz)
+{
+    gp_Trsf place;
+    place.SetTranslation(gp_Vec(x, y, z));
+    return geometry::makeBox(dx, dy, dz).Moved(TopLoc_Location(place));
+}
+
+std::vector<double> tolerancesOf(const TopoDS_Shape& shape)
+{
+    std::vector<double> tolerances;
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        tolerances.push_back(BRep_Tool::Tolerance(TopoDS::Edge(it.Current())));
+    }
+    for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
+        tolerances.push_back(BRep_Tool::Tolerance(TopoDS::Vertex(it.Current())));
+    }
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        tolerances.push_back(BRep_Tool::Tolerance(TopoDS::Face(it.Current())));
+    }
+    return tolerances;
+}
+
+struct Combined {
+    Combined(const std::vector<TopoDS_Shape>& shapes, Operation operation, bool keepTools = false)
+    {
+        ImportFeature import;
+        import.source = "parts.step";
+        for (const TopoDS_Shape& shape : shapes) {
+            import.parts.push_back({.name = "Body" + std::to_string(import.parts.size() + 1), .shape = shape});
+        }
+        const FeatureId bodies = doc.add(std::move(import));
+        CombineFeature data;
+        data.operation = operation;
+        data.keepTools = keepTools;
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            keys.push_back({bodies, static_cast<int>(i)});
+            if (i > 0) {
+                data.tools.add(keys.back());
+            }
+        }
+        data.target = keys.front();
+        combine = doc.add(std::move(data));
+    }
+
+    Document doc;
+    FeatureId combine = 0;
+    std::vector<BodyKey> keys;
+};
+
 } // namespace
 
 TEST(OffsetFace, PushesAndPullsAFlatFace)
@@ -449,6 +498,138 @@ TEST(Appearance, ReportsTargetsThatAreGone)
 
     const Model model = recompute(doc);
     EXPECT_EQ(model.status.at(lost).health, FeatureHealth::Failed);
+}
+
+TEST(Combine, JoinsCutsAndIntersects)
+{
+    struct Case {
+        Operation operation;
+        double volume;
+    };
+    for (const auto& [operation, volume] :
+         {Case{Operation::Join, 6000.0}, {Operation::Cut, 2000.0}, {Operation::Intersect, 2000.0}}) {
+        for (const bool keepTools : {false, true}) {
+            SCOPED_TRACE(std::string(toString(operation)) + (keepTools ? " and keeps" : ""));
+            Combined parts({boxAt(0, 0, 0, 20, 20, 10), boxAt(10, 0, 0, 20, 20, 10)}, operation, keepTools);
+            const Model model = recompute(parts.doc);
+            EXPECT_EQ(model.status.at(parts.combine).message, "");
+            ASSERT_EQ(model.bodies.size(), keepTools ? 2U : 1U);
+            EXPECT_EQ(model.bodies.front().key(), parts.keys.front());
+            EXPECT_EQ(model.bodies.front().name, "Body1");
+            EXPECT_NEAR(geometry::volume(model.bodies.front().shape), volume, 1e-6);
+            if (keepTools) {
+                EXPECT_NEAR(geometry::volume(model.bodies.back().shape), 4000.0, 1e-6);
+            }
+        }
+    }
+}
+
+TEST(Combine, IntersectKeepsWhatEveryBodyHasInCommon)
+{
+    const Combined parts({boxAt(0, 0, 0, 20, 20, 10), boxAt(10, 0, 0, 20, 20, 10), boxAt(0, 15, 0, 40, 10, 10)},
+                         Operation::Intersect);
+    const Model model = recompute(parts.doc);
+    ASSERT_EQ(model.bodies.size(), 1U);
+    EXPECT_NEAR(geometry::volume(model.bodies.front().shape), 10.0 * 5.0 * 10.0, 1e-6);
+}
+
+TEST(Combine, AKeptToolComesOutUntouched)
+{
+    const double almost = 1.5e-7;
+    gp_Trsf turn;
+    turn.SetRotation(gp::OZ(), 0.7);
+    for (const Operation operation : {Operation::Join, Operation::Cut, Operation::Intersect}) {
+        SCOPED_TRACE(toString(operation));
+        const Combined parts({geometry::makeCylinder(gp_Pnt(0, 0, 0), 5.0, 20.0),
+                              geometry::makeCylinder(gp_Pnt(almost, 0, 10), 5.0, 20.0).Moved(TopLoc_Location(turn))},
+                             operation, true);
+        const TopoDS_Shape tool = std::get<ImportFeature>(parts.doc.features().front().data).parts.back().shape;
+        const std::vector<double> before = tolerancesOf(tool);
+        const Model model = recompute(parts.doc);
+        ASSERT_EQ(model.status.at(parts.combine).health, FeatureHealth::Ok) << model.status.at(parts.combine).message;
+        ASSERT_EQ(model.bodies.size(), 2U);
+        EXPECT_TRUE(model.bodies.back().shape.IsSame(tool));
+        EXPECT_EQ(tolerancesOf(model.bodies.back().shape), before);
+        EXPECT_FALSE(geometry::sharesFaces(model.bodies.front().shape, tool));
+        EXPECT_NEAR(geometry::volume(model.bodies.back().shape), std::numbers::pi * 25.0 * 20.0, 1e-3);
+    }
+}
+
+TEST(Combine, SaysWhatIsWrong)
+{
+    const TopoDS_Shape block = boxAt(0, 0, 0, 20, 20, 10);
+    const TopoDS_Shape inside = boxAt(5, 5, 5, 5, 5, 20);
+    const TopoDS_Shape around = boxAt(-5, -5, -5, 40, 40, 40);
+    const TopoDS_Shape far = boxAt(100, 0, 0, 20, 20, 10);
+    const TopoDS_Shape beside = boxAt(20, 0, 0, 20, 20, 10);
+    const TopoDS_Shape sheet = TopExp_Explorer(far, TopAbs_FACE).Current();
+    struct Case {
+        std::vector<TopoDS_Shape> bodies;
+        Operation operation;
+        FeatureHealth health;
+        std::string message;
+        std::size_t left;
+    };
+    const std::vector<Case> cases{
+        {{block}, Operation::Join, FeatureHealth::Failed, "Pick at least two bodies", 1},
+        {{block, sheet},
+         Operation::Join,
+         FeatureHealth::Failed,
+         "This feature uses a body made of surfaces, which it can't change",
+         2},
+        {{block, far}, Operation::Cut, FeatureHealth::Failed, "The cut does not intersect Body1", 2},
+        {{block, beside}, Operation::Cut, FeatureHealth::Failed, "The cut does not intersect Body1", 2},
+        {{block, around}, Operation::Cut, FeatureHealth::Failed, "The cut leaves nothing of Body1", 2},
+        {{block, far}, Operation::Intersect, FeatureHealth::Failed, "The intersection leaves nothing of Body1", 2},
+        {{block, inside, far},
+         Operation::Cut,
+         FeatureHealth::Warning,
+         "Body3 does not intersect Body1, so it cuts nothing",
+         1},
+        {{block, far},
+         Operation::Join,
+         FeatureHealth::Warning,
+         "Body2 does not touch Body1, so the result has separate pieces",
+         1},
+        {{block, boxAt(40, 0, 0, 20, 20, 10), beside}, Operation::Join, FeatureHealth::Ok, "", 1},
+    };
+    for (const Case& wrong : cases) {
+        SCOPED_TRACE(std::string(toString(wrong.operation)) + ": " + wrong.message);
+        const Combined parts(wrong.bodies, wrong.operation);
+        const Model model = recompute(parts.doc);
+        EXPECT_EQ(model.status.at(parts.combine).health, wrong.health);
+        EXPECT_EQ(model.status.at(parts.combine).message, wrong.message);
+        EXPECT_EQ(model.bodies.size(), wrong.left);
+    }
+}
+
+TEST(Combine, SaysWhichBodiesAreGone)
+{
+    Combined parts({boxAt(0, 0, 0, 20, 20, 10), boxAt(10, 0, 0, 20, 20, 10), boxAt(0, 10, 0, 20, 20, 10)},
+                   Operation::Join);
+    const auto told = [&](BodyKey target, PickList<BodyKey> tools) {
+        auto& data = std::get<CombineFeature>(parts.doc.find(parts.combine)->data);
+        data.target = target;
+        data.tools = std::move(tools);
+        return recompute(parts.doc).status.at(parts.combine);
+    };
+    const BodyKey gone{99, 0};
+    EXPECT_EQ(told(gone, {parts.keys[1]}).message, "The body this combine keeps no longer exists");
+    EXPECT_EQ(told(parts.keys[0], {gone}).message, "The bodies this combine uses no longer exist");
+    const FeatureStatus some = told(parts.keys[0], {parts.keys[1], gone});
+    EXPECT_EQ(some.health, FeatureHealth::Warning);
+    EXPECT_EQ(some.message, "1 of the selected bodies no longer exist");
+}
+
+TEST(Serialization, ACombineThatMakesANewBodyIsRefused)
+{
+    const Combined parts({boxAt(0, 0, 0, 20, 20, 10), boxAt(10, 0, 0, 20, 20, 10)}, Operation::Cut, true);
+    ShapeStore shapes;
+    const std::string text = toJson(parts.doc, shapes);
+    EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
+    nlohmann::json damaged = nlohmann::json::parse(text);
+    damaged["features"].back()["data"]["operation"] = "new_body";
+    EXPECT_THROW(fromJson(damaged.dump(), shapes), std::runtime_error);
 }
 
 TEST(Serialization, AppearanceRoundTrips)

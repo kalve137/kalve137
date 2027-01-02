@@ -273,9 +273,17 @@ struct AppearanceFeature {
     bool clear = false;
 };
 
-using FeatureData = std::variant<SketchFeature, ExtrudeFeature, RevolveFeature, FilletFeature, ChamferFeature,
-                                 ShellFeature, PatternFeature, ImportFeature, PlaneFeature, OffsetFaceFeature,
-                                 HoleFeature, MoveFeature, AxisFeature, PointFeature, AppearanceFeature>;
+struct CombineFeature {
+    BodyKey target;
+    PickList<BodyKey> tools;
+    Operation operation = Operation::Join;
+    bool keepTools = false;
+};
+
+using FeatureData =
+    std::variant<SketchFeature, ExtrudeFeature, RevolveFeature, FilletFeature, ChamferFeature, ShellFeature,
+                 PatternFeature, ImportFeature, PlaneFeature, OffsetFaceFeature, HoleFeature, MoveFeature, AxisFeature,
+                 PointFeature, AppearanceFeature, CombineFeature>;
 
 enum class Take { One, EveryPiece, Drilled };
 
@@ -322,6 +330,7 @@ void forEachPickList(FeatureData& data, Visit&& visit)
                    [](AxisFeature&) {},
                    [](PointFeature&) {},
                    [](AppearanceFeature&) {},
+                   [&](CombineFeature& f) { visit(f.tools); },
                },
                data);
 }
@@ -366,6 +375,7 @@ void forEachRef(Data& data, Visit&& visit)
                    [](LikeConst<Data, AxisFeature>&) {},
                    [](LikeConst<Data, PointFeature>&) {},
                    [&](LikeConst<Data, AppearanceFeature>& f) { visitAll(f.faces, RefTo::Face); },
+                   [](LikeConst<Data, CombineFeature>&) {},
                },
                data);
 }

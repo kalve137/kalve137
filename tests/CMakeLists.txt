@@ -155,6 +155,7 @@ add_executable(kalve137_uitests
     ui/pair_shots.cpp
     ui/pair_shots.h
     ui/panel_pick_ui_test.cpp
+    ui/part_tool_ui_test.cpp
     ui/parameters_ui_test.cpp
     ui/plane_pair_ui_test.cpp
     ui/preferences_ui_test.cpp
@@ -228,6 +229,7 @@ set(ui_new_only
     *PairTest.*
     ExtrudeGhostTest.*
     PanelPickTest.*
+    PartToolTest.*
     ShellCavityTest.*
     SketchInputTest.ActiveSketchFollowsTheCameraHereAndOnOpenGl
     SketchInputTest.CubeClickTurnsTheViewAndLeavesTheSketchAlone

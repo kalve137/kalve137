@@ -628,6 +628,51 @@ TEST_P(EditTasks, AJoinedTopGetsAStep)
     expectHeights(0, 15);
 }
 
+TEST_P(EditTasks, ACombinedBodyKeepsItsFilletWhenItGrows)
+{
+    const FeatureId base = addBox(0, 0, 40, 20, 10);
+    const FeatureId tower = addBox(20, 0, 30, 20, 25);
+    CombineFeature data;
+    data.target = {base, 0};
+    data.tools.add({tower, 0});
+    const FeatureId combine = add(std::move(data));
+    FilletFeature rounded;
+    rounded.sets = {{{wholeEdge(gp_Pnt(20, 10, 25))}, 2.0}};
+    add(std::move(rounded));
+    const double removed = kRoundedPerLength * 20.0;
+    expectRight(8000.0 + 3000.0 - removed, 1);
+    saveAndOpenAgain();
+
+    change<ExtrudeFeature>(tower, [](ExtrudeFeature& edited) { edited.distance = 32.0; });
+    expectRight(8000.0 + 4400.0 - removed, 1);
+    expectHeights(0, 32);
+    expectNoFace(gp_Pnt(20, 10, 32));
+
+    change<CombineFeature>(combine, [](CombineFeature& edited) { edited.keepTools = true; });
+    expectLoud(m_session.document().features().back().id, kEdgesGone, 8000.0 + 4400.0 + 6400.0, 2);
+}
+
+TEST_P(EditTasks, ACutBodyKeepsTheFilletOnItsWall)
+{
+    const FeatureId base = addBox(0, 0, 40, 20, 10);
+    const FeatureId slotted = addBox(15, 0, 25, 20, 6);
+    CombineFeature data;
+    data.target = {base, 0};
+    data.tools.add({slotted, 0});
+    data.operation = Operation::Cut;
+    add(std::move(data));
+    FilletFeature rounded;
+    rounded.sets = {{{wholeEdge(gp_Pnt(15, 10, 0))}, 2.0}};
+    add(std::move(rounded));
+    const double removed = kRoundedPerLength * 20.0;
+    expectRight(8000.0 - 1200.0 - removed, 1);
+    saveAndOpenAgain();
+
+    change<ExtrudeFeature>(slotted, [](ExtrudeFeature& edited) { edited.distance = 8.0; });
+    expectRight(8000.0 - 1600.0 - removed, 1);
+    expectNoFace(gp_Pnt(15, 10, 0));
+}
+
 TEST_P(EditTasks, ABodyOfItsOwnBecomesAJoin)
 {
     addBox(0, 0, 20, 20, 10);

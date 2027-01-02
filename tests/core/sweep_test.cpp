@@ -179,6 +179,16 @@ std::vector<Step> everyKindSteps()
         }
         doc.add(std::move(data));
     });
+    steps.emplace_back([](Document& doc) { doc.add(rectangle(0, 60, 20, 80)); });
+    steps.emplace_back([](Document& doc) { extrudeLast(doc, {5, 65}, 10.0); });
+    steps.emplace_back([](Document& doc) { doc.add(rectangle(10, 60, 30, 80)); });
+    steps.emplace_back([](Document& doc) { extrudeLast(doc, {25, 65}, 5.0); });
+    steps.emplace_back([](Document& doc) {
+        CombineFeature combine;
+        combine.target = {idAt(doc, 21), 0};
+        combine.tools = {{lastId(doc), 0}};
+        doc.add(combine);
+    });
     return steps;
 }
 
@@ -248,7 +258,7 @@ TEST(Sweep, EveryKindRecomputesCleanly)
             << feature.name << ": " << model.status.at(feature.id).message;
     }
     expectSound(model);
-    EXPECT_EQ(model.bodies.size(), 3u);
+    EXPECT_EQ(model.bodies.size(), 4u);
 }
 
 TEST(Sweep, EveryKindRoundTripsThroughJson)
@@ -282,6 +292,7 @@ TEST(Sweep, EveryReferenceAndListOfEveryKindIsVisited)
             savedLists += j.contains("face_points") ? 1 : 0;
             savedLists += j.contains("sketch_points") ? 1 : 0;
             savedLists += j.contains("pivot") ? 1 : 0;
+            savedLists += j.contains("tools") ? 1 : 0;
         }
         if (j.is_structured()) {
             std::ranges::for_each(j, count);
@@ -877,7 +888,7 @@ TEST(Sweep, EveryKindFixtureLoadsItsOffset)
         EXPECT_EQ(model.status.at(feature.id).health, FeatureHealth::Ok) << feature.name;
     }
     expectSameVolumes(model, recompute(everyKind()));
-    const sketch::Sketch& s = std::get<SketchFeature>(loaded.features().back().data).sketch;
+    const sketch::Sketch& s = std::get<SketchFeature>(loaded.featureNamed("Sketch4")->data).sketch;
     const auto offset = std::ranges::find(s.constraints(), sketch::ConstraintKind::Offset,
                                           [](const auto& entry) { return entry.second.kind; });
     ASSERT_NE(offset, s.constraints().end());
@@ -920,7 +931,7 @@ TEST(Sweep, EveryKindFixtureLoadsItsProjections)
 {
     ShapeStore shapes;
     const Document loaded = fromJson(readFile(kFixtures / "every-kind.k137"), shapes);
-    const SketchFeature& data = std::get<SketchFeature>(loaded.features().back().data);
+    const SketchFeature& data = std::get<SketchFeature>(loaded.featureNamed("Sketch4")->data);
     const sketch::Sketch& s = data.sketch;
     ASSERT_EQ(data.projections.size(), 4U);
     const auto at = [&](sketch::Id point) { return s.point(point)->pos; };
