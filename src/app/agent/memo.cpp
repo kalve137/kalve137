@@ -25,7 +25,7 @@ Memo::OfBody& Memo::of(const core::Body& body)
 {
     OfBody& memo = m_bodies[body.key()];
     if (!memo.shape.IsSame(body.shape)) {
-        memo = {body.shape, {}, {}};
+        memo = OfBody{.shape = body.shape};
     }
     return memo;
 }

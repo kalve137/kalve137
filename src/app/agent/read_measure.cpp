@@ -5,7 +5,7 @@
 
 #include "geometry/measure.h"
 
-#include <algorithm>
+#include <optional>
 
 namespace kalve137::app::agent {
 
@@ -67,7 +67,10 @@ Json measureBody(const OpenDesign& design, const core::Body& body)
 {
     std::optional<geometry::BodyProperties>& known = design.memo->of(body).properties;
     if (!known) {
-        known = geometry::properties(body.shape);
+        known = geometry::propertiesUnless(stopAfter(design.mostTime), body.shape);
+    }
+    if (!known) {
+        throw tookTooLong(design, "Measuring " + body.name, "Measure single faces and edges of it");
     }
     const geometry::BodyProperties& facts = *known;
     const gp_XYZ size = facts.boxMax.XYZ() - facts.boxMin.XYZ();
@@ -97,7 +100,12 @@ Json measure(const OpenDesign& design, const Json& params)
     }
     const Target a = targetIn(design, params, "a", {RefKind::Face, RefKind::Edge});
     const Target b = targetIn(design, params, "b", {RefKind::Face, RefKind::Edge});
-    return answerOf(geometry::measure(pickOf(a), pickOf(b)));
+    const std::optional<geometry::Measured> measured =
+        geometry::measureUnless(stopAfter(design.mostTime), pickOf(a), pickOf(b));
+    if (!measured) {
+        throw tookTooLong(design, "Measuring this", "Measure smaller faces or edges near the place you mean");
+    }
+    return answerOf(*measured);
 }
 
 } // namespace kalve137::app::agent

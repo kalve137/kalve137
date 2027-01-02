@@ -28,7 +28,7 @@ std::string copyMark(BodyKey copy);
 FeatureId featureOfName(const std::string& name);
 FeatureId featureOfFace(const Body& body, const TopoDS_Face& face);
 FeatureId featureOfEdge(const Body& body, const TopoDS_Edge& edge);
-bool namesFeature(const Body& body, FeatureId id);
+bool comesFrom(const std::string& name, const Feature& feature);
 std::vector<BodyKey> bodiesOf(const Model& model, const Feature& feature);
 
 std::optional<ProfilePick> profilePick(const SketchState& state, std::size_t profile);

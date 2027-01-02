@@ -164,8 +164,15 @@ TEST(Naming, BodiesOfFindWhatEachFeatureShaped)
     const FeatureId other =
         addExtrude(b.doc, addRectangle(b.doc, 100, 0, 120, 20), {110, 10}, 10.0, Operation::NewBody);
     const FeatureId slot = addExtrude(b.doc, addRectangle(b.doc, 40, 5, 110, 15), {50, 10}, 10.0, Operation::Cut);
+    PatternFeature row;
+    row.body = {b.pad, 0};
+    row.axis.kind = AxisKind::Y;
+    row.count = 2;
+    row.spacing = 100.0;
+    const FeatureId pattern = b.doc.add(row);
     const Model model = recompute(b.doc);
     ASSERT_EQ(model.status.at(slot).health, FeatureHealth::Ok) << model.status.at(slot).message;
+    ASSERT_EQ(model.status.at(pattern).health, FeatureHealth::Ok) << model.status.at(pattern).message;
     const BodyKey padBody{b.pad, 0};
     const BodyKey otherBody{other, 0};
 
@@ -173,6 +180,7 @@ TEST(Naming, BodiesOfFindWhatEachFeatureShaped)
     EXPECT_EQ(bodiesOf(model, *b.doc.find(fillet)), std::vector{padBody});
     EXPECT_EQ(bodiesOf(model, *b.doc.find(other)), std::vector{otherBody});
     EXPECT_EQ(bodiesOf(model, *b.doc.find(slot)), (std::vector{padBody, otherBody}));
+    EXPECT_EQ(bodiesOf(model, *b.doc.find(pattern)), std::vector{padBody});
     EXPECT_TRUE(bodiesOf(model, *b.doc.find(b.sketch)).empty());
 }
 

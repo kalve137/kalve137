@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <span>
 #include <utility>
 #include <variant>
 
@@ -286,24 +287,55 @@ bool names(std::string_view text, std::string_view name)
 struct Table {
     ParameterValues values;
     std::vector<std::string> canonical;
+    std::vector<ParameterState> states;
     std::optional<ExpressionError> error;
 };
+
+std::optional<ExpressionError> problemWithName(const Document& document, const Table& table, const std::string& name)
+{
+    if (std::optional<ExpressionError> invalid = checkParameterName(name)) {
+        return labelled("Parameter " + name, *invalid);
+    }
+    const auto before = std::span(document.parameters()).first(table.states.size());
+    if (std::ranges::find(before, name, &Parameter::name) != before.end() || document.featureNamed(name) != nullptr) {
+        return ExpressionError{"duplicate", "'" + name + "' is already defined",
+                               "Every parameter and feature needs its own name"};
+    }
+    return std::nullopt;
+}
+
+std::string brokenNameIn(const Document& document, const Table& table, std::string_view text)
+{
+    for (const std::string& name : namesIn(text)) {
+        for (std::size_t i = 0; i < table.states.size(); ++i) {
+            if (document.parameters()[i].name == name && !table.states[i].value) {
+                return name;
+            }
+        }
+    }
+    return {};
+}
 
 Table evaluateTable(const Document& document)
 {
     Table table;
     const std::vector<Parameter>& parameters = document.parameters();
+    const auto refuse = [&table](const ExpressionError& error) {
+        table.states.push_back({std::nullopt, error.message});
+        if (!table.error) {
+            table.error = error;
+        }
+    };
     for (std::size_t i = 0; i < parameters.size(); ++i) {
         const Parameter& parameter = parameters[i];
-        const std::string label = "Parameter " + parameter.name;
-        if (std::optional<ExpressionError> invalid = checkParameterName(parameter.name)) {
-            table.error = labelled(label, *invalid);
-            return table;
+        if (const std::optional<ExpressionError> problem = problemWithName(document, table, parameter.name)) {
+            refuse(*problem);
+            continue;
         }
-        if (table.values.contains(parameter.name) || document.featureNamed(parameter.name) != nullptr) {
-            table.error = ExpressionError{"duplicate", "'" + parameter.name + "' is already defined",
-                                          "Every parameter and feature needs its own name"};
-            return table;
+        const std::string label = "Parameter " + parameter.name;
+        if (const std::string broken = brokenNameIn(document, table, parameter.expression); !broken.empty()) {
+            refuse(labelled(label, {"unknown", broken + " has no value", {}}));
+            continue;
         }
         ExpressionScope scope{&table.values, {}};
         for (std::size_t j = i + 1; j < parameters.size(); ++j) {
@@ -311,11 +343,13 @@ Table evaluateTable(const Document& document)
         }
         const ExpressionResult result = evaluateParameter(parameter.expression, scope);
         if (!result.ok()) {
-            table.error = labelled(label, *result.error);
-            return table;
+            refuse(labelled(label, *result.error));
+            continue;
         }
-        table.values[parameter.name] = {result.value, result.dim, result.anyDim};
+        const ParameterValue value{result.value, result.dim, result.anyDim};
+        table.values[parameter.name] = value;
         table.canonical.push_back(result.canonical);
+        table.states.push_back({value, {}});
     }
     return table;
 }
@@ -604,6 +638,11 @@ void reconcileExpressions(const Document& before, Document& after)
             }
         }
     }
+}
+
+std::vector<ParameterState> parameterStates(const Document& document)
+{
+    return evaluateTable(document).states;
 }
 
 std::optional<ParameterValues> parameterValues(const Document& document)

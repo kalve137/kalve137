@@ -22,6 +22,7 @@ public:
         TopoDS_Shape shape;
         std::optional<geometry::BodyProperties> properties;
         std::optional<bool> valid;
+        bool tooLongToMeasure = false;
     };
 
     struct OfPair {

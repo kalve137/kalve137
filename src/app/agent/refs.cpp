@@ -68,18 +68,15 @@ std::string nameOf(const core::Body& body, const NCollection_List<TopoDS_Shape>&
     return joined(std::move(names), '|');
 }
 
-std::vector<core::FeatureId> featuresOf(const core::Body& body, const NCollection_List<TopoDS_Shape>& faces)
+std::vector<std::string> allNames(const core::Body& body, const NCollection_List<TopoDS_Shape>& faces)
 {
-    std::vector<core::FeatureId> features;
+    std::vector<std::string> all;
     for (const TopoDS_Shape& face : faces) {
         if (const std::vector<std::string>* names = body.faceNames.find(face)) {
-            std::ranges::transform(*names, std::back_inserter(features), core::featureOfName);
+            all.insert(all.end(), names->begin(), names->end());
         }
     }
-    std::ranges::sort(features);
-    const auto repeated = std::ranges::unique(features);
-    features.erase(repeated.begin(), repeated.end());
-    return features;
+    return all;
 }
 
 std::optional<int> wholeNumber(std::string_view text)
@@ -165,10 +162,10 @@ Target shapeAt(const core::Model& model, const std::string& ref, RefKind kind)
         }
     }
     if (count > 0) {
-        throw Refusal("ambiguous_ref",
-                      "\"" + name + "\" fits " + std::to_string(count) + " " + word + "s of " + body.name,
-                      "Take one of data.candidates, get_body tells them apart",
-                      Json{{"ref", ref}, {"candidates", std::move(twins)}});
+        throw Refusal(
+            "ambiguous_ref", "\"" + name + "\" fits " + std::to_string(count) + " " + word + "s of " + body.name,
+            "Take one of data.candidates with this revision as \"expected_revision\", get_body tells them apart",
+            Json{{"ref", ref}, {"candidates", std::move(twins)}});
     }
     throw unknown(ref, body.name + " has no " + word + " \"" + name + "\"",
                   "Call get_body for the faces and edges it has now", nearest(entries, ref));
@@ -260,7 +257,7 @@ std::vector<BodyRefs::Entry> BodyRefs::entries(core::RefTo to)
             continue;
         }
         const NCollection_List<TopoDS_Shape>& faces = map.FindFromIndex(i);
-        listed.push_back({shape, prefix + nameOf(body(), faces, to), featuresOf(body(), faces)});
+        listed.push_back({shape, prefix + nameOf(body(), faces, to), allNames(body(), faces)});
         ++uses[listed.back().ref];
     }
     std::map<std::string, int> given;
@@ -290,6 +287,16 @@ std::vector<const BodyRefs::Entry*> BodyRefs::facesBeside(const Entry& edge) con
         }
     }
     return faces;
+}
+
+bool holdsForOneRevision(std::string_view ref)
+{
+    if (ref.starts_with(kProfile)) {
+        return true;
+    }
+    const std::size_t number = ref.rfind('#');
+    return (ref.starts_with(kFace) || ref.starts_with(kEdge)) && number != std::string_view::npos &&
+           wholeNumber(ref.substr(number + 1));
 }
 
 Target find(const core::Document& document, const core::Model& model, const std::string& ref)

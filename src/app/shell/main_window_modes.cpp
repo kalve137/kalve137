@@ -60,36 +60,53 @@ QString MainWindow::busyReason() const
         return tr("The user has a menu open");
     }
     if (QApplication::activeModalWidget() != nullptr) {
-        return tr("The user has a dialog open");
+        return tr("The user has a dialog open, reads give the design without what it changes");
     }
     if (isOpening() || m_requestedDesign || m_opensWhenShown) {
-        return tr("A design is opening");
+        return tr("A design is opening, reads give the one before it");
     }
     if (m_offeringRecoveries) {
         return tr("Kalve is still starting");
     }
     if (m_readingStep) {
-        return tr("A STEP file is being imported");
+        return tr("A STEP file is being imported, reads give the design without it");
     }
     if (m_featurePanel->isActive()) {
-        return tr("The user is in a tool");
+        return tr("The user is in a tool, reads give the design without it");
+    }
+    if (m_measurePanel->isActive()) {
+        return tr("The user is measuring");
     }
     if (m_sketchEditor->isActive()) {
-        return tr("The user is in a sketch");
+        return tr("The user is in a sketch, reads give what is drawn so far");
     }
     if (m_pickingPlane) {
         return tr("The user is picking a plane for a new sketch");
     }
     if (m_timeline->isDraggingMarker()) {
-        return tr("The user is moving the timeline marker");
+        return tr("The user is moving the timeline marker, reads give the design before that");
     }
     if (m_viewportPicker != nullptr && m_viewportPicker->isBoxing()) {
         return tr("The user is selecting with a box");
     }
     if (m_parameters != nullptr && m_parameters->isTyping()) {
-        return tr("The user is typing in Parameters");
+        return tr("The user is typing in Parameters, reads give the values before that");
+    }
+    if (QGuiApplication::mouseButtons() != Qt::NoButton) {
+        return tr("The user is holding a mouse button");
     }
     return {};
+}
+
+HeldPicks MainWindow::heldPicks() const
+{
+    if (m_measurePanel->isActive()) {
+        return m_measurePanel->held();
+    }
+    if (m_featurePanel->isActive()) {
+        return m_featurePanel->held();
+    }
+    return {{}, m_picks->selected(), {}};
 }
 
 QString MainWindow::idleSelectionSummary() const

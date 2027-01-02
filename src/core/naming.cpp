@@ -110,6 +110,18 @@ void keepSketchPlanes(Document& document, const Model& model)
     }
 }
 
+bool hasFaceFrom(const Body& body, const Feature& feature)
+{
+    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
+        const std::vector<std::string>* names = body.faceNames.find(it.Current());
+        if (names != nullptr &&
+            std::ranges::any_of(*names, [&](const std::string& name) { return comesFrom(name, feature); })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<gp_Pln> planeOf(const TopoDS_Face& face)
 {
     const BRepAdaptor_Surface surface(face);
@@ -161,16 +173,10 @@ FeatureId featureOfEdge(const Body& body, const TopoDS_Edge& edge)
     return latest;
 }
 
-bool namesFeature(const Body& body, FeatureId id)
+bool comesFrom(const std::string& name, const Feature& feature)
 {
-    for (TopExp_Explorer it(body.shape, TopAbs_FACE); it.More(); it.Next()) {
-        const std::vector<std::string>* names = body.faceNames.find(it.Current());
-        if (names != nullptr &&
-            std::ranges::any_of(*names, [id](const std::string& name) { return featureOfName(name) == id; })) {
-            return true;
-        }
-    }
-    return false;
+    return featureOfName(name) == feature.id || (std::holds_alternative<PatternFeature>(feature.data) &&
+                                                 name.find("@" + namePrefix(feature.id) + ".") != std::string::npos);
 }
 
 std::vector<BodyKey> bodiesOf(const Model& model, const Feature& feature)
@@ -184,7 +190,7 @@ std::vector<BodyKey> bodiesOf(const Model& model, const Feature& feature)
     std::vector<BodyKey> keys;
     for (const Body& body : model.bodies) {
         if (body.id == feature.id || std::ranges::find(listed, body.key()) != listed.end() ||
-            namesFeature(body, feature.id)) {
+            hasFaceFrom(body, feature)) {
             keys.push_back(body.key());
         }
     }

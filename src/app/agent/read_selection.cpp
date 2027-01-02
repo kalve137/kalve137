@@ -8,17 +8,28 @@
 
 #include <TopoDS.hxx>
 
+#include <cstddef>
 #include <map>
+#include <ranges>
+#include <vector>
 
 namespace kalve137::app::agent {
 
 namespace {
 
+constexpr std::size_t kMostListed = 100;
+
 class Selected {
 public:
-    explicit Selected(const OpenDesign& design)
-        : m_document(design.session->document()), m_model(design.session->model())
+    Selected(const OpenDesign& design, std::string tool)
+        : m_document(design.session->document()), m_model(design.session->model()), m_tool(std::move(tool))
     {}
+
+    Json entryOf(core::BodyKey key) const
+    {
+        const core::Body* body = m_model.body(key);
+        return entry(body != nullptr ? Json(refOf(key)) : Json(nullptr), bodyName(key));
+    }
 
     Json entryOf(const Pick& pick)
     {
@@ -47,6 +58,13 @@ public:
     }
 
 private:
+    struct Described {
+        Described(const core::Document& document, const core::Body& body) : refs(body), hints(document, refs) {}
+
+        BodyRefs refs;
+        Hints hints;
+    };
+
     static Json entry(Json ref, const std::string& hint) { return {{"ref", std::move(ref)}, {"hint", hint}}; }
 
     static std::string at(const Pick& pick)
@@ -69,32 +87,48 @@ private:
     Json shapeEntry(const Pick& pick)
     {
         const core::Body* body = m_model.body(pick.body());
-        const BodyRefs* refs = body != nullptr ? &m_refs.try_emplace(pick.body(), *body).first->second : nullptr;
-        const BodyRefs::Entry* found = refs != nullptr && !pick.shape.IsNull() ? refs->entryOf(pick.shape) : nullptr;
+        const Described* known =
+            body != nullptr ? &m_bodies.try_emplace(pick.body(), m_document, *body).first->second : nullptr;
+        const BodyRefs::Entry* found =
+            known != nullptr && !pick.shape.IsNull() ? known->refs.entryOf(pick.shape) : nullptr;
         if (found == nullptr) {
-            return entry(nullptr, "part of an unfinished preview");
+            return entry(nullptr, m_tool.empty() ? "part of an unfinished preview"
+                                                 : std::string(pick.kind == Pick::Kind::Face ? "face" : "edge") +
+                                                       " of " + bodyName(pick.body()) + " as it was before " + m_tool);
         }
-        const Hints hints(m_document, *refs);
         return entry(found->ref, pick.kind == Pick::Kind::Face
-                                     ? hints.ofFace(*found, factsOf(TopoDS::Face(found->shape)))
-                                     : hints.ofEdge(*found, factsOf(TopoDS::Edge(found->shape))));
+                                     ? known->hints.ofFace(*found, factsOf(TopoDS::Face(found->shape)))
+                                     : known->hints.ofEdge(*found, factsOf(TopoDS::Edge(found->shape))));
     }
 
     const core::Document& m_document;
     const core::Model& m_model;
-    std::map<core::BodyKey, BodyRefs> m_refs;
+    std::string m_tool;
+    std::map<core::BodyKey, Described> m_bodies;
 };
 
 } // namespace
 
 Json readSelection(const OpenDesign& design, const Json&)
 {
-    Selected selected(design);
+    const HeldPicks held = design.selected();
+    const std::string tool = held.tool.toStdString();
+    Selected selected(design, tool);
     Json listed = Json::array();
-    for (const Pick& pick : design.selected()) {
+    for (const core::BodyKey& body : held.bodies | std::views::take(kMostListed)) {
+        listed.push_back(selected.entryOf(body));
+    }
+    for (const Pick& pick : held.picks | std::views::take(kMostListed - listed.size())) {
         listed.push_back(selected.entryOf(pick));
     }
-    return {{"revision", design.revision}, {"selected", std::move(listed)}};
+    const std::size_t more = held.bodies.size() + held.picks.size() - listed.size();
+    Json answer = Json::object();
+    if (!tool.empty()) {
+        answer["note"] = "These are the picks of " + tool + ", which the user has open";
+    }
+    answer["selected"] = std::move(listed);
+    answer["more"] = more;
+    return answer;
 }
 
 } // namespace kalve137::app::agent

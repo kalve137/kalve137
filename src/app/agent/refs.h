@@ -27,7 +27,7 @@ public:
     struct Entry {
         TopoDS_Shape shape;
         std::string ref;
-        std::vector<core::FeatureId> features;
+        std::vector<std::string> names;
     };
 
     explicit BodyRefs(const core::Body& body);
@@ -60,6 +60,7 @@ struct Target {
     const core::Parameter* parameter = nullptr;
 };
 
+bool holdsForOneRevision(std::string_view ref);
 Target find(const core::Document& document, const core::Model& model, const std::string& ref);
 
 } // namespace kalve137::app::agent

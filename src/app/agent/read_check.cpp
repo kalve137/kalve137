@@ -11,7 +11,10 @@
 #include <Standard_Failure.hxx>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <variant>
 
 namespace kalve137::app::agent {
 
@@ -19,7 +22,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr std::chrono::milliseconds kPairTime{250};
 constexpr double kTouching = 1e-4;
 constexpr double kNoOverlap = 1e-6;
 constexpr std::size_t kMostUnchecked = 50;
@@ -72,10 +74,43 @@ std::vector<Pair> closePairs(const DesignSession& session)
     return pairs;
 }
 
+bool shouldBeSolid(const DesignSession& session, core::BodyKey key)
+{
+    const core::Document& document = session.document();
+    for (std::size_t steps = 0; steps < document.features().size(); ++steps) {
+        const core::Feature* feature = document.find(key.feature);
+        if (feature == nullptr) {
+            return true;
+        }
+        if (const auto* import = std::get_if<core::ImportFeature>(&feature->data)) {
+            const auto part = static_cast<std::size_t>(key.part);
+            return part >= import->parts.size() || geometry::holdsSolid(import->parts[part].shape);
+        }
+        const auto* move = std::get_if<core::MoveFeature>(&feature->data);
+        if (move == nullptr) {
+            return true;
+        }
+        const std::vector<int>& copies = move->bodies.numbers();
+        const auto copy = std::ranges::find(copies, key.part);
+        if (copy == copies.end()) {
+            return true;
+        }
+        key = move->bodies.items().at(static_cast<std::size_t>(copy - copies.begin())).key;
+    }
+    return true;
+}
+
 Json unfinished(const std::vector<std::string>& refs, const std::string& message)
 {
     return {{"refs", refs}, {"message", message}};
 }
+
+struct Checked {
+    int bodies = 0;
+    int surfaceBodies = 0;
+    int hiddenBodies = 0;
+    int pairsGivenUp = 0;
+};
 
 class Check {
 public:
@@ -87,7 +122,14 @@ public:
         bool movedOn = false;
         for (const core::Body& body : m_design->session->model().bodies) {
             if (!geometry::holdsSolid(body.shape)) {
+                ++m_checked.surfaceBodies;
+                if (shouldBeSolid(*m_design->session, body.key())) {
+                    invalid.push_back(problem(body, "The body should be a solid but has only surfaces"));
+                }
                 continue;
+            }
+            if (!m_design->session->isBodyVisible(body.key())) {
+                ++m_checked.hiddenBodies;
             }
             std::optional<bool>& valid = m_design->memo->of(body).valid;
             if (!valid) {
@@ -99,10 +141,9 @@ public:
                 valid = geometry::isValidSolid(body.shape);
                 movedOn = true;
             }
+            ++m_checked.bodies;
             if (!*valid) {
-                invalid.push_back({{"ref", refOf(body.key())},
-                                   {"name", body.name},
-                                   {"message", "The body isn't a valid closed solid"}});
+                invalid.push_back(problem(body, "The body isn't a valid closed solid"));
             }
         }
         return invalid;
@@ -124,6 +165,7 @@ public:
                 m_unchecked.push_back(unfinished(refs, "No time was left to compare " + names));
                 ++m_waiting;
             } else if (!memo.overlap) {
+                ++m_checked.pairsGivenUp;
                 m_unchecked.push_back(unfinished(refs, memo.problem));
             } else if (memo.overlap->volume > kNoOverlap) {
                 found.push_back({{"a", refs.front()},
@@ -135,6 +177,9 @@ public:
         }
         return found;
     }
+
+    const Checked& checked() const { return m_checked; }
+    int waiting() const { return m_waiting; }
 
     Json unchecked()
     {
@@ -150,19 +195,30 @@ public:
     }
 
 private:
+    static Json problem(const core::Body& body, const char* message)
+    {
+        return {{"ref", refOf(body.key())}, {"name", body.name}, {"message", message}};
+    }
+
     Clock::time_point end() const { return m_start + m_design->readTime; }
 
-    static void compare(const Pair& pair, const std::string& names, Memo::OfPair& memo, Clock::time_point end)
+    void compare(const Pair& pair, const std::string& names, Memo::OfPair& memo, Clock::time_point end) const
     {
-        const Clock::time_point pairEnd = Clock::now() + kPairTime;
+        const Clock::time_point pairEnd = Clock::now() + m_design->pairTime;
+        std::atomic<bool> tooLong = false;
+        std::atomic<bool> noTimeLeft = false;
         try {
-            memo.overlap = geometry::overlapOf(pair.a->shape, pair.b->shape,
-                                               [&] { return Clock::now() >= std::min(pairEnd, end); });
+            memo.overlap = geometry::overlapOf(pair.a->shape, pair.b->shape, [&] {
+                const Clock::time_point now = Clock::now();
+                tooLong = tooLong || now >= pairEnd;
+                noTimeLeft = noTimeLeft || now >= end;
+                return tooLong || noTimeLeft;
+            });
         } catch (const std::exception& error) {
-            if (Clock::now() >= pairEnd) {
+            if (tooLong) {
                 memo.problem = "Comparing " + names + " takes too long";
-            } else if (Clock::now() < end) {
-                memo.problem = names + ": " + error.what();
+            } else if (!noTimeLeft) {
+                memo.problem = "Comparing " + names + " failed: " + error.what();
             }
         }
     }
@@ -170,6 +226,7 @@ private:
     const OpenDesign* m_design;
     Clock::time_point m_start;
     std::vector<Json> m_unchecked;
+    Checked m_checked;
     int m_waiting = 0;
 };
 
@@ -187,19 +244,34 @@ Json problemsWith(const OpenDesign& design, core::FeatureHealth health)
     return listed;
 }
 
+std::ptrdiff_t countOf(const OpenDesign& design, core::FeatureHealth health)
+{
+    return std::ranges::count_if(design.session->model().status,
+                                 [health](const auto& entry) { return entry.second.health == health; });
+}
+
 } // namespace
 
 Json checkDesign(const OpenDesign& design, const Json&)
 {
-    design.memo->keepOnly(design.session->model());
     Json failed = problemsWith(design, core::FeatureHealth::Failed);
     Json warnings = problemsWith(design, core::FeatureHealth::Warning);
     Check check(design);
     Json invalid = check.invalidBodies();
     Json overlaps = check.overlaps();
     Json unchecked = check.unchecked();
-    const bool ok = failed.empty() && warnings.empty() && invalid.empty() && overlaps.empty() && unchecked.empty();
+    const std::ptrdiff_t rolledBack = countOf(design, core::FeatureHealth::RolledBack);
+    const bool ok = failed.empty() && warnings.empty() && invalid.empty() && overlaps.empty() && unchecked.empty() &&
+                    rolledBack == 0;
     return {{"ok", ok},
+            {"waiting", check.waiting()},
+            {"checked",
+             {{"bodies", check.checked().bodies},
+              {"surface_bodies", check.checked().surfaceBodies},
+              {"hidden_bodies", check.checked().hiddenBodies},
+              {"rolled_back_features", rolledBack},
+              {"suppressed_features", countOf(design, core::FeatureHealth::Suppressed)},
+              {"pairs_given_up", check.checked().pairsGivenUp}}},
             {"failed", std::move(failed)},
             {"warnings", std::move(warnings)},
             {"invalid_bodies", std::move(invalid)},

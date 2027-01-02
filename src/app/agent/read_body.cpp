@@ -5,12 +5,14 @@
 
 #include "app/agent/hints.h"
 #include "app/session/design_session.h"
+#include "core/naming.h"
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 
 #include <TopoDS.hxx>
 
 #include <algorithm>
+#include <functional>
 
 namespace kalve137::app::agent {
 
@@ -21,7 +23,7 @@ constexpr std::size_t kMostListed = 500;
 struct Wanted {
     bool faces = true;
     bool edges = true;
-    core::FeatureId feature = 0;
+    const core::Feature* feature = nullptr;
     std::size_t offset = 0;
 };
 
@@ -37,7 +39,7 @@ Wanted wantedIn(const OpenDesign& design, const Json& params)
         wanted.edges = std::ranges::find(*kinds, "edges") != kinds->end();
     }
     if (params.contains("from_feature")) {
-        wanted.feature = targetIn(design, params, "from_feature", {RefKind::Feature}).feature->id;
+        wanted.feature = targetIn(design, params, "from_feature", {RefKind::Feature}).feature;
     }
     if (const auto offset = params.find("offset"); offset != params.end()) {
         if (!offset->is_number_unsigned()) {
@@ -110,7 +112,9 @@ Json page(const std::vector<BodyRefs::Entry>& entries, const Wanted& wanted, std
     Json listed = Json::array();
     std::size_t position = 0;
     for (const BodyRefs::Entry& entry : entries) {
-        if (wanted.feature != 0 && std::ranges::find(entry.features, wanted.feature) == entry.features.end()) {
+        if (wanted.feature != nullptr && std::ranges::none_of(entry.names, [&](const std::string& name) {
+                return core::comesFrom(name, *wanted.feature);
+            })) {
             continue;
         }
         if (position++ < wanted.offset) {
@@ -133,18 +137,28 @@ Json readBody(const OpenDesign& design, const Json& params)
     const Wanted wanted = wantedIn(design, params);
     const BodyRefs refs(body);
     const Hints hints(design.session->document(), refs);
+    const std::function<bool()> stopped = stopAfter(design.mostTime);
+    const auto goOn = [&] {
+        if (stopped()) {
+            throw tookTooLong(design, "Listing " + body.name, "Ask for less with \"kinds\" or \"from_feature\"");
+        }
+    };
     std::size_t moreFaces = 0;
     std::size_t moreEdges = 0;
-    Json answer{{"ref", refOf(body.key())}, {"name", body.name}, {"revision", design.revision}};
+    Json answer{{"ref", refOf(body.key())}, {"name", body.name}};
     answer["faces"] = Json::array();
     answer["edges"] = Json::array();
     if (wanted.faces) {
-        answer["faces"] =
-            page(refs.faces(), wanted, moreFaces, [&](const BodyRefs::Entry& entry) { return faceIn(entry, hints); });
+        answer["faces"] = page(refs.faces(), wanted, moreFaces, [&](const BodyRefs::Entry& entry) {
+            goOn();
+            return faceIn(entry, hints);
+        });
     }
     if (wanted.edges) {
-        answer["edges"] = page(refs.edges(), wanted, moreEdges,
-                               [&](const BodyRefs::Entry& entry) { return edgeIn(entry, refs, hints); });
+        answer["edges"] = page(refs.edges(), wanted, moreEdges, [&](const BodyRefs::Entry& entry) {
+            goOn();
+            return edgeIn(entry, refs, hints);
+        });
     }
     answer["more"] = {{"faces", moreFaces}, {"edges", moreEdges}};
     return answer;

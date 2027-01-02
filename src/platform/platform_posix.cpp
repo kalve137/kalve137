@@ -4,6 +4,7 @@
 #include "platform/platform.h"
 
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,11 @@ void onSignal(int)
 } // namespace
 
 void writeDebugger(std::string_view) {}
+
+bool isRunning(std::int64_t processId)
+{
+    return kill(static_cast<pid_t>(processId), 0) == 0 || errno == EPERM;
+}
 
 void installCrashHandler(CrashOptions options)
 {
