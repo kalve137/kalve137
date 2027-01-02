@@ -22,10 +22,12 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -110,6 +112,7 @@ TEST_F(ShapeStoreTest, RoundTripsAShape)
 {
     ShapeStore shapes(shapeFolder(m_design));
     const std::string key = shapes.put(geometry::makeBox(10.0, 20.0, 30.0));
+    shapes.writeFiles();
     EXPECT_TRUE(std::filesystem::is_regular_file(shapeFolder(m_design) / (key + ".brep")));
 
     ShapeStore fresh(shapeFolder(m_design));
@@ -145,6 +148,7 @@ TEST_F(ShapeStoreTest, DamagedShapesAreRefusedAndRepairedByTheNextSave)
     const TopoDS_Shape box = geometry::makeBox(10.0, 20.0, 30.0);
     ShapeStore shapes(shapeFolder(m_design));
     const std::string key = shapes.put(box);
+    shapes.writeFiles();
     const std::filesystem::path file = shapeFolder(m_design) / (key + ".brep");
     const std::string intact = readFile(file);
     ASSERT_GT(intact.size(), 2048u);
@@ -163,6 +167,7 @@ TEST_F(ShapeStoreTest, DamagedShapesAreRefusedAndRepairedByTheNextSave)
 
         ShapeStore saving(shapeFolder(m_design));
         EXPECT_EQ(saving.put(box), key);
+        saving.writeFiles();
         EXPECT_EQ(saving.writes(), 1u);
         EXPECT_EQ(readFile(file), intact);
         EXPECT_NEAR(geometry::volume(saving.get(key)), 6000.0, 1e-6);
@@ -296,6 +301,42 @@ TEST_F(ShapeStoreTest, ASaveOfShapesPastTheLimitFailsAndKeepsTheFile)
     EXPECT_TRUE(readFile(m_design) == saved);
     EXPECT_EQ(fileCount(m_folder), 1U);
     EXPECT_EQ(shapes.pack({{half, rest}}).size(), 1U) << "The refused save lost shapes";
+}
+
+TEST_F(ShapeStoreTest, ARecoveryIsReplacedOnlyWhenItsShapesAreOnDisk)
+{
+    using Write = std::pair<WriteStep, std::filesystem::path>;
+    std::mutex mutex;
+    std::vector<Write> writes;
+    observeWrites([&](WriteStep step, const std::filesystem::path& file) {
+        const std::scoped_lock lock(mutex);
+        writes.emplace_back(step, file);
+    });
+    ShapeStore shapes(shapeFolder(m_design));
+    saveDesign(importOf(kManyParts), m_design, shapes);
+    ASSERT_EQ(writes.size(), 2U * (kManyParts + 1));
+    EXPECT_EQ(writes[writes.size() - 2], Write(WriteStep::Forced, m_design));
+    EXPECT_EQ(writes.back(), Write(WriteStep::Replaced, m_design));
+    EXPECT_EQ(std::set(writes.begin(), writes.end()).size(), writes.size()) << "A shape is written twice";
+
+    const std::string recovery = readFile(m_design);
+    int left = kManyParts / 2;
+    observeWrites([&](WriteStep step, const std::filesystem::path&) {
+        const std::scoped_lock lock(mutex);
+        if (step == WriteStep::Forced && --left < 0) {
+            throw std::runtime_error("The disk is full");
+        }
+    });
+    EXPECT_THROW(saveDesign(importOf(2 * kManyParts), m_design, shapes), std::runtime_error);
+    observeWrites({});
+    EXPECT_EQ(readFile(m_design), recovery);
+    ShapeStore previous(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, previous))), 1000.0 * kManyParts, 1e-6);
+
+    saveDesign(importOf(2 * kManyParts), m_design, shapes);
+    ShapeStore reopened(shapeFolder(m_design));
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 2000.0 * kManyParts, 1e-6);
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 2U * kManyParts);
 }
 
 TEST_F(ShapeStoreTest, PruningKeepsOnlyWhatTheRecoveryNames)
