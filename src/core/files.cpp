@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -38,8 +37,8 @@ WriteObserver& observer()
 
 void tell(WriteStep step, const std::filesystem::path& path)
 {
-    if (observer()) {
-        observer()(step, path);
+    if (const WriteObserver current = observer()) {
+        current(step, path);
     }
 }
 
@@ -88,7 +87,7 @@ void forceNameToDisk([[maybe_unused]] const std::filesystem::path& file)
 
 class UnfinishedFile {
 public:
-    explicit UnfinishedFile(const std::filesystem::path& target) : m_target(target), m_file(target)
+    explicit UnfinishedFile(const std::filesystem::path& target) : m_target(linkTarget(target)), m_file(m_target)
     {
         m_file += std::format(".{}{}", processId(), kUnfinishedExtension);
     }
@@ -103,6 +102,7 @@ public:
     UnfinishedFile& operator=(const UnfinishedFile&) = delete;
 
     const std::filesystem::path& path() const { return m_file; }
+    const std::filesystem::path& target() const { return m_target; }
 
     enum class Force { Yes, No };
 
@@ -182,13 +182,29 @@ bool isYoungerThan(const std::filesystem::directory_entry& file, std::chrono::mi
 
 std::string readFile(const std::filesystem::path& path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::error_code error;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = in ? std::streamoff(in.tellg()) : -1;
+    if (size < 0 || std::filesystem::is_directory(path, error)) {
         throw std::runtime_error("Could not open " + log::utf8(path));
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
+    in.seekg(0);
+    std::string contents(static_cast<std::size_t>(size), '\0');
+    in.read(contents.data(), size);
+    if (in.gcount() != size) {
+        throw std::runtime_error("Could not read all of " + log::utf8(path));
+    }
+    return contents;
+}
+
+std::filesystem::path linkTarget(const std::filesystem::path& path)
+{
+    std::error_code error;
+    if (!std::filesystem::is_symlink(path, error)) {
+        return path;
+    }
+    std::filesystem::path target = std::filesystem::canonical(path, error);
+    return error ? path : target;
 }
 
 std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, const std::string& contents,
@@ -203,9 +219,9 @@ std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, 
     if (mayReplace && !mayReplace(unfinished.path())) {
         return std::nullopt;
     }
-    replace(unfinished.path(), path);
-    forceNameToDisk(path);
-    tell(WriteStep::Replaced, path);
+    replace(unfinished.path(), unfinished.target());
+    forceNameToDisk(unfinished.target());
+    tell(WriteStep::Replaced, unfinished.target());
     return stamp;
 }
 
@@ -213,7 +229,8 @@ void writeFileUnforced(const std::filesystem::path& path, const std::string& con
 {
     UnfinishedFile unfinished(path);
     unfinished.write(contents, UnfinishedFile::Force::No);
-    replace(unfinished.path(), path);
+    replace(unfinished.path(), unfinished.target());
+    tell(WriteStep::Replaced, unfinished.target());
 }
 
 void removeUnfinishedWrites(const std::filesystem::path& folder, std::string_view nameStart, std::chrono::minutes age)

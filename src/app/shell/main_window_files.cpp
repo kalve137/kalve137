@@ -360,9 +360,12 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
     const bool changedOutside = !elsewhere && m_session->isChangedOutside();
     const std::optional<core::FileStamp> known = core::stampOf(path);
     bool tellVersionLost = false;
-    const auto keepVersion = [&] {
+    const auto isStillKnown = [&] {
         const std::optional<core::FileStamp> now = core::stampOf(path);
-        if (now && now != known) {
+        return !now || now == known;
+    };
+    const auto keepVersion = [&] {
+        if (!isStillKnown()) {
             return false;
         }
         try {
@@ -382,7 +385,7 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
             tellVersionLost = changedOutside || m_toldVersionLost != path;
             m_toldVersionLost = path;
         }
-        return true;
+        return isStillKnown();
     };
     std::optional<core::FileStamp> written;
     try {
@@ -397,7 +400,8 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
     m_session->markSaved(path, written);
     m_autosave->discard();
     m_openedWithoutShapes = false;
-    core::removeUnfinishedWrites(path.parent_path(), log::utf8(path.filename()), core::kSaveGrace);
+    const std::filesystem::path target = core::linkTarget(path);
+    core::removeUnfinishedWrites(target.parent_path(), log::utf8(target.filename()), core::kSaveGrace);
     const QString file = toQString(path.filename());
     const QString openTool = m_featurePanel->unsavedTool();
     const QString saved =

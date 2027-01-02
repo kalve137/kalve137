@@ -175,9 +175,6 @@ void archiveVersion(const std::filesystem::path& design, std::size_t keep)
     const std::string contents = readFile(design);
     const std::string text = textOrAll(contents);
     const std::vector<Version> existing = versions(design);
-    if (!existing.empty() && textOrAll(readFile(existing.front().path)) == text) {
-        return;
-    }
     const std::filesystem::path folder = historyFolder(design);
     std::filesystem::create_directories(folder);
     int number = 1;
@@ -193,6 +190,9 @@ void archiveVersion(const std::filesystem::path& design, std::size_t keep)
         if (!added.empty()) {
             writeFileUnforced(folder / (kPackStart + std::to_string(number) + kPackExtension), toShapePack(added));
         }
+    }
+    if (!existing.empty() && textOrAll(readFile(existing.front().path)) == text) {
+        return;
     }
     const std::filesystem::path version = folder / (kVersionStart + std::to_string(number) + kDesignExtension);
     const bool ownsItsShapes = !shapes.empty() && missing.empty();
