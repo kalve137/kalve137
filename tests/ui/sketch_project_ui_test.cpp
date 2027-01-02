@@ -134,7 +134,8 @@ Design projectedAndLost()
     }
     core::TopoRef lost;
     lost.point = gp_Pnt(0, kLostY, kBlockHeight);
-    lost.names = {"f99/side/c1", "f99/end"};
+    lost.faces = {{"F99/p0/end"}, {"F99/p0/side/c1"}};
+    lost.kind = "line";
     core::addProjectedEdge(data, {core::ProjectedShape::Line, {{-kLostEnd, kLostY}, {kLostEnd, kLostY}}, 0.0}, lost);
     return design;
 }

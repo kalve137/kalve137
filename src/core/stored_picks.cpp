@@ -41,8 +41,8 @@ gp_Vec vecFrom(const json& j)
 
 json refToJson(const TopoRef& ref)
 {
-    if (ref.isOlder()) {
-        return {{"point", toJson(ref.point)}, {"names", ref.names}};
+    if (ref.isPointOnly()) {
+        return {{"point", toJson(ref.point)}, {"names", json::array()}};
     }
     json result = {{"point", toJson(ref.point)}, {"faces", ref.faces}, {"kind", ref.kind}};
     if (ref.twin) {
@@ -78,7 +78,9 @@ TopoRef refFrom(const json& j)
     TopoRef ref(pointFrom(j.at("point")));
     const auto faces = j.find("faces");
     if (faces == j.end()) {
-        ref.names = j.at("names").get<std::vector<std::string>>();
+        if (!j.at("names").empty()) {
+            refuse("a picked face has names in an unknown form");
+        }
         return ref;
     }
     ref.faces = faces->get<std::vector<FaceKey>>();

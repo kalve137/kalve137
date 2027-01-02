@@ -46,8 +46,7 @@ public:
                               const std::string& prefix = {});
     FaceNames marked(const std::string& mark) const;
     void prune(const TopoDS_Shape& shape);
-    enum class Rest { Alike, Counted };
-    void nameRest(const TopoDS_Shape& shape, const std::string& prefix, Rest rest = Rest::Alike);
+    void nameRest(const TopoDS_Shape& shape, const std::string& prefix);
 
     std::vector<std::string> edgeNames(const TopoDS_Shape& shape, const TopoDS_Edge& edge) const;
     std::vector<std::string> namesAround(const NCollection_List<TopoDS_Shape>& faces) const;

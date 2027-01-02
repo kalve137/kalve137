@@ -332,51 +332,20 @@ TEST(DesignSessionProfiles, AnOlderPickGainsCurvesAtTheNextEdit)
     EXPECT_EQ(session.model().status.at(extrude).health, core::FeatureHealth::Ok);
 }
 
-TEST(DesignSessionProfiles, AnOlderListGainsNumbersAtTheNextEdit)
-{
-    core::Document older;
-    core::SketchFeature circles;
-    std::vector<core::ProfilePick> picks;
-    for (const double x : {0.0, 10.0, 20.0}) {
-        circles.sketch.addCircle(circles.sketch.addPoint({x, 0}), 2.0);
-        picks.emplace_back(sketch::Vec2{x, 0});
-    }
-    core::ExtrudeFeature pad;
-    pad.profiles = {older.add(std::move(circles)), core::PickList<core::ProfilePick>::withoutNumbers(picks)};
-    const core::FeatureId extrude = older.add(std::move(pad));
-    DesignSession session;
-    session.reset(std::move(older), {});
-    const auto numbers = [&] {
-        return std::get<core::ExtrudeFeature>(session.document().find(extrude)->data).profiles.seeds.numbers();
-    };
-    EXPECT_TRUE(numbers().empty());
-    EXPECT_FALSE(session.isDirty());
-
-    session.edit(QStringLiteral("Remove First"), [&](core::Document& document) {
-        std::get<core::ExtrudeFeature>(document.find(extrude)->data).profiles.seeds.eraseAt(0);
-    });
-    EXPECT_EQ(numbers(), (std::vector<int>{1, 2}));
-    session.undo();
-    EXPECT_TRUE(numbers().empty());
-    EXPECT_FALSE(session.isDirty());
-    session.redo();
-    EXPECT_EQ(numbers(), (std::vector<int>{1, 2}));
-}
-
-TEST(DesignSessionReferences, AnOlderReferenceGainsNamesAtTheNextEdit)
+TEST(DesignSessionReferences, APickOfAPointGainsNamesAtTheNextEdit)
 {
     core::ShapeStore shapes;
-    core::Document older;
+    core::Document picked;
     core::SketchFeature circle;
     circle.sketch.addCircle(circle.sketch.addPoint({0, 0}), 5.0);
     core::ExtrudeFeature pad;
-    pad.profiles = {older.add(std::move(circle)), {{{0, 0}}}};
-    older.add(std::move(pad));
-    const core::FeatureId pull = older.add(core::OffsetFaceFeature{{gp_Pnt(0, 0, 10)}, 2.0});
-    const std::string saved = core::toJson(older, shapes);
+    pad.profiles = {picked.add(std::move(circle)), {{{0, 0}}}};
+    picked.add(std::move(pad));
+    const core::FeatureId pull = picked.add(core::OffsetFaceFeature{{gp_Pnt(0, 0, 10)}, 2.0});
+    const std::string saved = core::toJson(picked, shapes);
     DesignSession session;
-    session.reset(std::move(older), {});
-    EXPECT_EQ(core::toJson(session.document(), shapes), saved) << "Opening alone writes the old form back";
+    session.reset(std::move(picked), {});
+    EXPECT_EQ(core::toJson(session.document(), shapes), saved) << "Opening alone changes the pick";
 
     session.edit(QStringLiteral("Pull"), [&](core::Document& document) {
         std::get<core::OffsetFaceFeature>(document.find(pull)->data).distance = 3.0;

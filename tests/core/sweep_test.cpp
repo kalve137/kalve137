@@ -580,7 +580,7 @@ TEST(SketchOnFace, RoundTripsTheFaceReference)
     EXPECT_EQ(toJson(loaded, shapes), text);
     const auto& sketch = std::get<SketchFeature>(loaded.find(design.sketch)->data);
     ASSERT_TRUE(sketch.face.has_value());
-    EXPECT_FALSE(sketch.face->isOlder());
+    EXPECT_FALSE(sketch.face->isPointOnly());
 }
 
 TEST(FilletSets, EachSetUsesItsOwnRadius)
@@ -751,7 +751,7 @@ TEST(ExtrudeEnds, ToObjectStopsAtAPlaneOrAFlatFace)
     const auto& data = std::get<ExtrudeFeature>(loaded.find(toFace)->data);
     EXPECT_EQ(data.end, ExtrudeEnd::ToObject);
     ASSERT_TRUE(data.toFace.has_value());
-    EXPECT_FALSE(data.toFace->isOlder());
+    EXPECT_FALSE(data.toFace->isPointOnly());
 }
 
 TEST(ExtrudeEnds, ToObjectRejectsATiltedPlane)
@@ -948,8 +948,8 @@ TEST(Sweep, EveryKindFixtureLoadsItsProjections)
     const Projection& corner = data.projections[3];
     EXPECT_EQ(corner.kind, ProjectionKind::Vertex);
     EXPECT_TRUE(near(at(corner.point), {40, 20}));
-    EXPECT_EQ(corner.ref.names.size(), 3U);
+    EXPECT_EQ(corner.ref.faces.size(), 3U);
     for (const Projection& link : {bottom, rim, upright}) {
-        EXPECT_EQ(link.ref.names.size(), 2U);
+        EXPECT_EQ(link.ref.faces.size(), 2U);
     }
 }

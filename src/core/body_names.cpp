@@ -17,24 +17,14 @@ namespace kalve137::core {
 
 namespace {
 
-using Rest = geometry::FaceNames::Rest;
-
 geometry::FaceNames namesOn(const TopoDS_Shape& shape, const std::vector<geometry::NamedShape>& inputs,
-                            const BRepTools_History& history, FeatureId id, Rest rest)
+                            const BRepTools_History& history, FeatureId id)
 {
     const std::string prefix = namePrefix(id);
     geometry::FaceNames names = geometry::FaceNames::followed(inputs, history, prefix);
     names.prune(shape);
-    names.nameRest(shape, prefix, rest);
+    names.nameRest(shape, prefix);
     return names;
-}
-
-void followOldNames(Body& body, const TopoDS_Shape& shape, const std::vector<geometry::NamedShape>& inputs,
-                    const BRepTools_History& history, FeatureId id)
-{
-    if (!body.oldNames.empty()) {
-        body.oldNames = namesOn(shape, inputs, history, id, Rest::Counted);
-    }
 }
 
 std::unordered_map<std::string_view, int> facesPerName(const geometry::FaceNames& names)
@@ -79,22 +69,18 @@ void giveOwnFaces(Body& body)
     const TopoDS_Shape shape = geometry::withOwnFaces(body.shape, history);
     followColors(body, shape, history);
     body.faceNames = geometry::FaceNames::followed({{body.shape, &body.faceNames}}, history);
-    body.oldNames = geometry::FaceNames::followed({{body.shape, &body.oldNames}}, history);
     body.shape = shape;
 }
 
 void reshape(Body& body, const TopoDS_Shape& shape, const BRepTools_History& history, FeatureId id,
-             const TopoDS_Shape& tool, const ToolNames& toolNames)
+             const TopoDS_Shape& tool, const geometry::FaceNames& toolNames)
 {
     std::vector<geometry::NamedShape> inputs{{body.shape, &body.faceNames}};
-    std::vector<geometry::NamedShape> oldInputs{{body.shape, &body.oldNames}};
     if (!tool.IsNull()) {
-        inputs.push_back({tool, &toolNames.now});
-        oldInputs.push_back({tool, &toolNames.old});
+        inputs.push_back({tool, &toolNames});
     }
     followColors(body, shape, history);
-    followOldNames(body, shape, oldInputs, history, id);
-    takeNames(body, namesOn(shape, inputs, history, id, Rest::Alike));
+    takeNames(body, namesOn(shape, inputs, history, id));
     body.shape = shape;
 }
 
@@ -135,9 +121,8 @@ void patternBody(Body& body, const std::vector<gp_Trsf>& placements, FeatureId i
     for (std::size_t i = 0; i < copyNames.size(); ++i) {
         inputs.push_back({steps.copies[i].shape, &copyNames[i]});
     }
-    geometry::FaceNames names = namesOn(shape, inputs, steps.joined, id, Rest::Alike);
+    geometry::FaceNames names = namesOn(shape, inputs, steps.joined, id);
     followColors(body, shape, history);
-    followOldNames(body, shape, {{body.shape, &body.oldNames}}, history, id);
     takeNames(body, std::move(names));
     body.shape = shape;
 }
@@ -152,7 +137,7 @@ std::pair<TopoDS_Shape, geometry::FaceNames> joinNamed(FeatureId id, const std::
     for (std::size_t i = 0; i < shapes.size(); ++i) {
         inputs.push_back({shapes[i], &names[i]});
     }
-    return {joined, namesOn(joined, inputs, history, id, Rest::Alike)};
+    return {joined, namesOn(joined, inputs, history, id)};
 }
 
 } // namespace kalve137::core

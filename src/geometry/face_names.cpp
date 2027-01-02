@@ -163,14 +163,13 @@ void FaceNames::prune(const TopoDS_Shape& shape)
     m_names = std::move(kept);
 }
 
-void FaceNames::nameRest(const TopoDS_Shape& shape, const std::string& prefix, Rest rest)
+void FaceNames::nameRest(const TopoDS_Shape& shape, const std::string& prefix)
 {
     ShapeMap faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
-    int unnamed = 0;
     for (int i = 1; i <= faces.Extent(); ++i) {
         if (find(faces(i)) == nullptr) {
-            add(faces(i), prefix + (rest == Rest::Counted ? "/new/" + std::to_string(unnamed++) : "/new"));
+            add(faces(i), prefix + "/new");
         }
     }
 }

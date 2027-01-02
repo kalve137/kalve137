@@ -54,12 +54,10 @@ struct Twin {
 struct TopoRef {
     TopoRef() = default;
     TopoRef(const gp_Pnt& at) : point(at) {} // NOLINT(google-explicit-constructor) point-only refs match by geometry
-    TopoRef(const gp_Pnt& at, std::vector<std::string> faceNames) : point(at), names(std::move(faceNames)) {}
 
-    bool isOlder() const { return faces.empty(); }
+    bool isPointOnly() const { return faces.empty(); }
 
     gp_Pnt point;
-    std::vector<std::string> names;
     std::vector<FaceKey> faces;
     std::string kind;
     std::optional<Twin> twin;

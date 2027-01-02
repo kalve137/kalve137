@@ -579,6 +579,9 @@ TEST(Serialization, PickNumbersRoundTripAndDamagedOnesAreRefused)
     json damaged = root;
     damaged["features"][1]["data"]["sketch_points_next"] = -1;
     EXPECT_THROW(fromJson(damaged.dump(), shapes), std::runtime_error);
+    damaged = root;
+    damaged["features"][2]["data"].erase("bodies_numbers");
+    EXPECT_THROW(fromJson(damaged.dump(), shapes), std::runtime_error) << "Several picks without numbers";
 }
 
 TEST(Serialization, NumbersThatWereOnlyTriedDontCountAsAChange)

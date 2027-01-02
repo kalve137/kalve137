@@ -812,10 +812,17 @@
             "curve": 21,
             "kind": "edge",
             "ref": {
-              "names": [
-                "F2/side/c6",
-                "F2/start/p0"
+              "faces": [
+                [
+                  "F2/p0/side/c6",
+                  "F6/from(F2/p0/side/c6|F2/p0/side/c9)"
+                ],
+                [
+                  "F2/p0/start",
+                  "F6/from(F2/p0/side/c9|F2/p0/start)"
+                ]
               ],
+              "kind": "line",
               "point": [
                 20.0,
                 0.0,
@@ -827,10 +834,16 @@
             "curve": 23,
             "kind": "edge",
             "ref": {
-              "names": [
-                "F2/end/p0",
-                "F5/hole/f1"
+              "faces": [
+                [
+                  "F2/p0/end",
+                  "F6/from(F2/p0/end|F2/p0/side/c9)"
+                ],
+                [
+                  "F5/p0/wall@F2.0"
+                ]
               ],
+              "kind": "circle",
               "point": [
                 30.0,
                 12.0,
@@ -842,10 +855,16 @@
             "kind": "edge",
             "point": 24,
             "ref": {
-              "names": [
-                "F2/side/c6",
-                "F2/side/c7"
+              "faces": [
+                [
+                  "F2/p0/side/c6",
+                  "F6/from(F2/p0/side/c6|F2/p0/side/c9)"
+                ],
+                [
+                  "F2/p0/side/c7"
+                ]
               ],
+              "kind": "line",
               "point": [
                 40.0,
                 0.0,
@@ -857,11 +876,20 @@
             "kind": "vertex",
             "point": 25,
             "ref": {
-              "names": [
-                "F2/side/c7",
-                "F2/side/c8",
-                "F2/start/p0"
+              "faces": [
+                [
+                  "F2/p0/side/c7"
+                ],
+                [
+                  "F2/p0/side/c8",
+                  "F6/from(F2/p0/side/c8|F2/p0/side/c9)"
+                ],
+                [
+                  "F2/p0/start",
+                  "F6/from(F2/p0/side/c9|F2/p0/start)"
+                ]
               ],
+              "kind": "vertex",
               "point": [
                 40.0,
                 20.0,

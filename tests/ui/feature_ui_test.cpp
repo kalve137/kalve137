@@ -866,18 +866,18 @@ TEST_F(FeatureTest, AnEdgeSplitLaterIsStillOneRowInThePanel)
 
 TEST_F(FeatureTest, PicksPutBackAreNoEdit)
 {
-    core::Document older;
+    core::Document design;
     core::SketchFeature circles;
     for (const double x : {-20.0, 0.0, 20.0}) {
         circles.sketch.addCircle(circles.sketch.addPoint({x, 0}), 6.0);
     }
     core::ExtrudeFeature pad;
-    const core::FeatureId sketch = older.add(std::move(circles));
-    older.visibility().features[sketch] = true;
-    pad.profiles = {sketch, core::PickList<core::ProfilePick>::withoutNumbers({{{-20, 0}}, {{0, 0}}})};
+    const core::FeatureId sketch = design.add(std::move(circles));
+    design.visibility().features[sketch] = true;
+    pad.profiles = {sketch, {{{-20, 0}}, {{0, 0}}}};
     pad.distance = -10.0;
-    const core::FeatureId extrude = older.add(std::move(pad));
-    ui->session().reset(std::move(older), {});
+    const core::FeatureId extrude = design.add(std::move(pad));
+    ui->session().reset(std::move(design), {});
     ui->settle();
     const auto edit = [&](const std::vector<std::pair<double, const char*>>& clicks) {
         ui->doubleClick(ui->timelineChip(extrude));
@@ -891,7 +891,7 @@ TEST_F(FeatureTest, PicksPutBackAreNoEdit)
         ASSERT_FALSE(ui->state()["featurePanel"]) << ui->state().dump(2);
     };
     edit({});
-    EXPECT_FALSE(ui->session().isDirty()) << "An older list alone is no change";
+    EXPECT_FALSE(ui->session().isDirty()) << "Opening the panel alone is no change";
     edit({{0, "1 Profile "}, {3, "2 Profiles "}});
     EXPECT_FALSE(ui->session().isDirty()) << "The same profile removed and picked again";
     edit({{20, "3 Profiles "}, {23, "2 Profiles "}});
