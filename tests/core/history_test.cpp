@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "core/design_file.h"
 #include "core/history.h"
 #include "core/project.h"
+#include "core/recompute.h"
+#include "core/serialization.h"
+#include "geometry/shapes.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -14,6 +20,7 @@
 
 namespace {
 
+using namespace kalve137;
 using namespace kalve137::core;
 
 class History : public ::testing::Test {
@@ -84,6 +91,171 @@ TEST_F(History, ProjectsDoNotListHistoryAsDesigns)
     EXPECT_TRUE(std::filesystem::is_regular_file(m_folder / kHistoryFolderName / "part.k137" / "v1.k137"));
     ASSERT_EQ(project.designs().size(), 1u);
     EXPECT_EQ(project.designs().front().filename(), "part.k137");
+}
+
+class VersionsWithShapes : public History {
+protected:
+    static constexpr double kVolumePerBox = 1000.0;
+
+    static Document boxes(int count)
+    {
+        Document doc;
+        for (int i = 0; i < count; ++i) {
+            const double height = 10.0 * (i + 1);
+            doc.add(ImportFeature{"box.step", {{"Box", geometry::makeBox(10.0, 10.0, height)}}});
+        }
+        return doc;
+    }
+
+    void save(const Document& doc, std::size_t keep = kKeptVersions)
+    {
+        saveDesign(doc, m_design, m_shapes, [this, keep] {
+            archiveVersion(m_design, keep);
+            return true;
+        });
+    }
+
+    std::vector<std::string> packs() const
+    {
+        std::vector<std::string> names;
+        for (const auto& entry : std::filesystem::directory_iterator(historyFolder(m_design))) {
+            if (entry.path().extension() == ".zip") {
+                names.push_back(entry.path().filename().string());
+            }
+        }
+        std::ranges::sort(names);
+        return names;
+    }
+
+    std::filesystem::path pack(const std::string& name) const { return historyFolder(m_design) / name; }
+
+    static double volumeOf(const std::filesystem::path& version)
+    {
+        ShapeStore shapes;
+        double sum = 0.0;
+        for (const Body& body : recompute(loadVersion(version, shapes)).bodies) {
+            sum += geometry::volume(body.shape);
+        }
+        return sum;
+    }
+
+    static void setHoursOld(const std::filesystem::path& file)
+    {
+        std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(2));
+    }
+
+    ShapeStore m_shapes;
+};
+
+TEST_F(VersionsWithShapes, EveryVersionOpensWhenTheDesignIsGone)
+{
+    for (int count = 0; count <= 4; ++count) {
+        save(boxes(count));
+    }
+    const auto saved = std::filesystem::last_write_time(m_design);
+    save(Document{});
+    std::filesystem::remove(m_design);
+    const std::vector<Version> found = versions(m_design);
+    ASSERT_EQ(found.size(), 5U);
+    EXPECT_EQ(std::filesystem::last_write_time(found.front().path), saved) << "A version has the time it was saved";
+    for (int count = 0; count <= 4; ++count) {
+        EXPECT_NEAR(volumeOf(found[static_cast<std::size_t>(4 - count)].path), kVolumePerBox * count * (count + 1) / 2,
+                    1e-6);
+    }
+    EXPECT_EQ(read(found.back().path).front(), '{') << "A version without imports is no longer text";
+}
+
+TEST_F(VersionsWithShapes, ShapesOfManyVersionsAreKeptOnce)
+{
+    Document doc = boxes(2);
+    save(doc);
+    for (int i = 0; i < 5; ++i) {
+        doc.find(doc.features().front().id)->name = "Name " + std::to_string(i);
+        save(doc);
+    }
+    EXPECT_EQ(versions(m_design).size(), 5U);
+    EXPECT_EQ(packs(), std::vector<std::string>{"shapes-1.zip"});
+    EXPECT_EQ(fromFileBytes(read(pack("shapes-1.zip"))).blocks, fromFileBytes(read(m_design)).blocks);
+    for (const Version& version : versions(m_design)) {
+        EXPECT_TRUE(fromFileBytes(read(version.path)).blocks.empty());
+    }
+    archiveVersion(m_design);
+    archiveVersion(m_design);
+    EXPECT_EQ(versions(m_design).size(), 6U) << "The same design is kept twice";
+}
+
+TEST_F(VersionsWithShapes, APackStaysWhileAKeptVersionNeedsIt)
+{
+    constexpr std::size_t kKeep = 2;
+    save(boxes(1), kKeep);
+    save(boxes(2), kKeep);
+    Document one = boxes(1);
+    for (const char* name : {"First", "Second", "Third"}) {
+        one.find(one.features().front().id)->name = name;
+        save(one, kKeep);
+    }
+    ASSERT_EQ(versions(m_design).back().number, 3);
+    const std::vector<std::string> both = {"shapes-1.zip", "shapes-2.zip"};
+    ASSERT_EQ(packs(), both) << "Another window may be about to use the young second pack";
+
+    for (const std::string& name : both) {
+        setHoursOld(pack(name));
+    }
+    Document empty;
+    save(empty, kKeep);
+    EXPECT_EQ(packs(), std::vector<std::string>{"shapes-1.zip"});
+    for (const Version& version : versions(m_design)) {
+        EXPECT_NEAR(volumeOf(version.path), kVolumePerBox, 1e-6);
+    }
+    for (int i = 0; i < 2; ++i) {
+        empty.add(PlaneFeature{});
+        save(empty, kKeep);
+    }
+    EXPECT_TRUE(packs().empty());
+}
+
+TEST_F(VersionsWithShapes, AStopBetweenPackAndVersionLosesNothing)
+{
+    save(boxes(1));
+    save(boxes(2));
+    const std::filesystem::path version = versions(m_design).front().path;
+    archiveVersion(m_design);
+    std::filesystem::remove(versions(m_design).front().path);
+    ASSERT_EQ(packs(), (std::vector<std::string>{"shapes-1.zip", "shapes-2.zip"}));
+    EXPECT_NEAR(volumeOf(version), kVolumePerBox, 1e-6);
+
+    save(boxes(3));
+    save(Document{});
+    ASSERT_EQ(versions(m_design).size(), 3U);
+    EXPECT_EQ(versions(m_design)[1].number, 3) << "A number is used twice";
+    EXPECT_NEAR(volumeOf(versions(m_design)[1].path), 3 * kVolumePerBox, 1e-6);
+    EXPECT_NEAR(volumeOf(versions(m_design)[0].path), 6 * kVolumePerBox, 1e-6);
+}
+
+TEST_F(VersionsWithShapes, ADamagedPackIsWrittenAgain)
+{
+    save(boxes(1));
+    save(boxes(2));
+    std::string damaged = read(pack("shapes-1.zip"));
+    damaged[damaged.find("shapes/1.zst") + 40] ^= 1;
+    std::ofstream(pack("shapes-1.zip"), std::ios::binary) << damaged;
+    EXPECT_EQ(volumeOf(versions(m_design).front().path), 0.0);
+    save(Document{});
+    for (const Version& version : versions(m_design)) {
+        EXPECT_GT(volumeOf(version.path), 0.0) << version.number;
+    }
+}
+
+TEST_F(VersionsWithShapes, ADesignWithADamagedBlockIsKeptWhole)
+{
+    save(boxes(2));
+    std::string damaged = read(m_design);
+    damaged[damaged.find("shapes/2.zst") + 40] ^= 1;
+    write(damaged);
+    save(Document{});
+    ASSERT_EQ(versions(m_design).size(), 1U);
+    EXPECT_EQ(read(versions(m_design).front().path), damaged);
+    EXPECT_NEAR(volumeOf(versions(m_design).front().path), kVolumePerBox, 1e-6);
 }
 
 } // namespace

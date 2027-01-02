@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include "core/document.h"
 #include "core/files.h"
+#include "core/shape_store.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -29,6 +31,8 @@ std::optional<std::filesystem::path> designOfVersion(const std::filesystem::path
 void archiveVersion(const std::filesystem::path& design, std::size_t keep = kKeptVersions);
 
 std::vector<Version> versions(const std::filesystem::path& design);
+
+Document loadVersion(const std::filesystem::path& version, ShapeStore& shapes);
 
 void setForeignHistoryAside(const std::filesystem::path& design);
 

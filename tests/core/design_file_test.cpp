@@ -299,8 +299,8 @@ TEST(DesignFile, BlocksPastALimitAreRefused)
 TEST(DesignFile, BlocksTogetherStayUnderTheLimit)
 {
     const std::string half = "0000000000000000-77359400";
-    const std::vector<ShapeBlock> blocks = {{{half, half, half}, "packed"}, {{"no size"}, "packed"}, {{""}, "packed"}};
-    EXPECT_TRUE(bytesIn(blocks).empty());
+    std::vector<ShapeBlock> blocks = {{{half, half, half}, "packed"}, {{"no size"}, "packed"}, {{""}, "packed"}};
+    EXPECT_TRUE(unpackIntact(blocks).empty());
 }
 
 TEST_F(DesignFileTest, FixtureWithImportsLoadsAndSavesAsItIs)

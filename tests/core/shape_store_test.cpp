@@ -263,45 +263,28 @@ TEST_F(ShapeStoreTest, PruningSparesTheShapesOfASaveInProgress)
     }
 }
 
-TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
+TEST_F(ShapeStoreTest, PruningTakesShapesNoDesignUses)
 {
     ShapeStore shapes(shapeFolder(m_design));
-    Document doc = importOf(2);
-    saveDesign(doc, m_design, shapes);
-    const std::set<std::string> first = peekDesign(m_design).shapes;
-
+    saveDesign(importOf(2), m_design, shapes);
     archiveVersion(m_design);
-    doc.remove(doc.features().front().id);
-    doc.add(ImportFeature{"other.step", {{"Pin", geometry::makeCylinder(gp_Pnt(), 2.0, 10.0), std::nullopt}}});
-    saveDesign(doc, m_design, shapes);
-    std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
-    writeFileAtomically(orphan, "unused");
-    setHoursOld(orphan);
-
+    saveDesign(importOf(1), m_design, shapes);
     std::filesystem::path rest = m_design;
     rest += ".1234.saving";
     writeFileAtomically(rest, "left by a crash");
     pruneShapes(m_design);
     EXPECT_TRUE(std::filesystem::exists(rest)) << "Another window may still write it";
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 2u) << "Shapes went before another window could name them";
+
     setHoursOld(rest);
-
-    pruneShapes(m_design);
-    EXPECT_FALSE(std::filesystem::exists(rest));
-    EXPECT_FALSE(std::filesystem::exists(orphan));
-    EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u);
-    ShapeStore reopened(shapeFolder(m_design));
-    for (const std::string& key : first) {
-        EXPECT_NO_THROW(reopened.get(key));
-    }
-
-    std::filesystem::remove_all(historyFolder(m_design));
-    pruneShapes(m_design);
-    EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u) << "Shapes went before another window could name them";
     for (const auto& entry : std::filesystem::directory_iterator(shapeFolder(m_design))) {
         setHoursOld(entry.path());
     }
     pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(rest));
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
+    ShapeStore restored;
+    EXPECT_NEAR(totalVolume(recompute(loadVersion(versions(m_design).front().path, restored))), 2000.0, 1e-6);
 }
 
 TEST_F(ShapeStoreTest, PruningKeepsShapesOfOtherDesignsInTheFolder)
@@ -354,8 +337,8 @@ TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
     ASSERT_EQ(found.size(), 2u);
     ShapeStore reopened(shapeFolder(m_design));
     EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 3000.0, 1e-6);
-    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[0].path, reopened))), 2000.0, 1e-6);
-    EXPECT_NEAR(totalVolume(recompute(loadDesign(found[1].path, reopened))), 1000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadVersion(found[0].path, reopened))), 2000.0, 1e-6);
+    EXPECT_NEAR(totalVolume(recompute(loadVersion(found[1].path, reopened))), 1000.0, 1e-6);
 }
 
 std::uintmax_t folderSize(const std::filesystem::path& folder)

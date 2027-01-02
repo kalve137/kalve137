@@ -27,6 +27,7 @@ struct DesignFile {
     std::vector<std::string> blocks;
 };
 
+std::string toZipBytes(const std::string& text, const std::vector<ShapeBlock>& blocks);
 std::string toFileBytes(const std::string& text, const std::vector<ShapeBlock>& blocks);
 DesignFile fromFileBytes(std::string_view bytes);
 std::string textInFile(std::string_view bytes);

@@ -3,7 +3,6 @@
 
 #include "core/serialization.h"
 
-#include "core/design_file.h"
 #include "core/parameter_table.h"
 #include "core/projection.h"
 #include "core/stored_picks.h"
@@ -16,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -794,20 +794,18 @@ std::vector<ShapeBlock> blocksOf(const json& root, std::vector<std::string> pack
     return blocks;
 }
 
-Document documentIn(DesignFile file, ShapeStore& shapes)
+Document documentIn(DesignFile file, ShapeStore& shapes, std::vector<ShapeBlock> kept)
 {
     const json root = parseDesign(file.text);
     std::vector<ShapeBlock> blocks = blocksOf(root, std::move(file.blocks));
+    std::ranges::move(kept, std::back_inserter(blocks));
     if (blocks.empty()) {
         return documentFrom(root, [&shapes](const std::string& key) { return shapes.get(key); });
     }
-    const ShapeBytes bytes = bytesIn(blocks);
+    const ShapeBytes bytes = unpackIntact(blocks);
     Document document = documentFrom(root, [&](const std::string& key) {
         const auto found = bytes.find(key);
         return found == bytes.end() ? TopoDS_Shape() : shapes.restore(key, found->second);
-    });
-    std::erase_if(blocks, [&bytes](const ShapeBlock& block) {
-        return !std::ranges::all_of(block.keys, [&bytes](const std::string& key) { return bytes.contains(key); });
     });
     shapes.hold(std::move(blocks));
     return document;
@@ -838,7 +836,7 @@ std::string toJson(const Document& document, ShapeStore& shapes)
 Document fromJson(const std::string& text, ShapeStore& shapes)
 {
     try {
-        return documentIn({text, {}}, shapes);
+        return documentIn({text, {}}, shapes, {});
     } catch (const json::exception& error) {
         refuseJson(error);
     }
@@ -869,11 +867,11 @@ std::optional<FileStamp> saveDesign(const Document& document, const std::filesys
     return written;
 }
 
-Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes)
+Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes, std::vector<ShapeBlock> kept)
 {
     const std::string contents = readFile(path);
     try {
-        Document document = documentIn(fromFileBytes(contents), shapes);
+        Document document = documentIn(fromFileBytes(contents), shapes, std::move(kept));
         K137_INFO(Io, "Loaded {} features ({} bytes) from {}", document.features().size(), contents.size(),
                   log::utf8(path));
         return document;
@@ -884,13 +882,39 @@ Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes)
 
 DesignInfo peekDesign(const std::filesystem::path& path)
 {
+    return describeDesign(textInFile(readFile(path)));
+}
+
+DesignInfo describeDesign(const std::string& text)
+{
     try {
-        const json root = parseDesign(textInFile(readFile(path)));
+        const json root = parseDesign(text);
         DesignInfo info{.features = root.at("features").size(), .shapes = {}};
         for (const std::vector<std::string>& keys : shapesOfImports(root)) {
             info.shapes.insert(keys.begin(), keys.end());
         }
         return info;
+    } catch (const json::exception& error) {
+        refuseJson(error);
+    }
+}
+
+std::string toShapePack(const std::vector<ShapeBlock>& blocks)
+{
+    json index = {{kShapeBlocks, json::array()}};
+    for (const ShapeBlock& block : blocks) {
+        index[kShapeBlocks].push_back(block.keys);
+    }
+    return toZipBytes(textOf(index), blocks);
+}
+
+std::vector<ShapeBlock> shapesInFile(const std::string& contents)
+{
+    try {
+        DesignFile file = fromFileBytes(contents);
+        std::vector<ShapeBlock> blocks = blocksOf(json::parse(file.text), std::move(file.blocks));
+        std::erase_if(blocks, [](const ShapeBlock& block) { return block.packed.empty(); });
+        return blocks;
     } catch (const json::exception& error) {
         refuseJson(error);
     }

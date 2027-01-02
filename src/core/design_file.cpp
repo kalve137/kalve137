@@ -194,17 +194,19 @@ std::string unpackBlock(std::string_view packed, std::uint64_t size)
     return bytes;
 }
 
-std::string toFileBytes(const std::string& text, const std::vector<ShapeBlock>& blocks)
+std::string toZipBytes(const std::string& text, const std::vector<ShapeBlock>& blocks)
 {
-    if (blocks.empty()) {
-        return text;
-    }
     ZipWriter zip;
     zip.add(kTextEntry, text, MZ_BEST_SPEED);
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         zip.add(blockEntry(i), blocks[i].packed, MZ_NO_COMPRESSION);
     }
     return zip.finish();
+}
+
+std::string toFileBytes(const std::string& text, const std::vector<ShapeBlock>& blocks)
+{
+    return blocks.empty() ? text : toZipBytes(text, blocks);
 }
 
 DesignFile fromFileBytes(std::string_view bytes)
