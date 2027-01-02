@@ -242,7 +242,7 @@ TEST(DesignLoad, ReopeningAfterACancelDuringMeshingMeshesEveryBody)
 {
     const QTemporaryDir folder;
     const std::filesystem::path file = std::filesystem::path(folder.path().toStdU16String()) / "posts.k137";
-    core::ShapeStore shapes(core::shapeFolder(file));
+    core::ShapeStore shapes;
     core::saveDesign(slowToMesh(), file, shapes);
     const auto read = [&file](LoadProgress& progress) { return app::readDesign(file, progress); };
     LoadProgress unstopped;

@@ -54,6 +54,7 @@ No release includes macOS yet. Test builds are not signed, so macOS blocks them.
 - Construction planes, axes and points
 - Feature timeline with edit, suppress, roll back and undo
 - STEP import and export with assemblies and colors, STL export
+- Each design is one file to rename, copy or mail, readable JSON text as long as it holds no imports
 - Version history beside each design and autosave
 
 ## Known limits

@@ -13,6 +13,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -219,6 +220,11 @@ struct PatternFeature {
 struct ImportFeature {
     std::string source;
     std::vector<geometry::StepPart> parts;
+
+    bool lacksShapes() const
+    {
+        return std::ranges::any_of(parts, [](const geometry::StepPart& part) { return part.shape.IsNull(); });
+    }
 };
 
 struct OffsetFaceFeature {

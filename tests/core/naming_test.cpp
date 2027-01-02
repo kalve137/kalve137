@@ -634,7 +634,7 @@ TEST(Naming, OlderPicksResolveAsBefore)
 {
     ShapeStore shapes;
     const std::string text =
-        readFile(std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "picks-v8-old.k137");
+        readFile(std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "picks-old.k137");
     const Document doc = fromJson(text, shapes);
     test::expectSameDocument(nlohmann::json::parse(text), nlohmann::json::parse(toJson(doc, shapes)), "");
     expectOldPicks(doc, "as loaded");

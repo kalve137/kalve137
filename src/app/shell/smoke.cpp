@@ -190,7 +190,7 @@ int runSmoke(const StartupOptions& options, const std::filesystem::path& design,
 
     bool loaded = false;
     try {
-        core::ShapeStore shapes(core::shapeFolder(design));
+        core::ShapeStore shapes;
         const core::Document document = core::loadDesign(design, shapes);
         loaded = !document.features().empty();
     } catch (const std::exception& failure) {

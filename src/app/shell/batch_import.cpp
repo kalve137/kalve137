@@ -147,17 +147,8 @@ int componentCount(const std::vector<geometry::StepPart>& parts)
 double kilobytesOf(const std::filesystem::path& path)
 {
     std::error_code error;
-    std::uintmax_t bytes = 0;
-    if (std::filesystem::is_directory(path, error)) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(path, error)) {
-            if (entry.is_regular_file(error)) {
-                bytes += entry.file_size(error);
-            }
-        }
-    } else if (std::filesystem::exists(path, error)) {
-        bytes = std::filesystem::file_size(path, error);
-    }
-    return static_cast<double>(bytes) / kBytesPerKilobyte;
+    const std::uintmax_t bytes = std::filesystem::file_size(path, error);
+    return error ? 0.0 : static_cast<double>(bytes) / kBytesPerKilobyte;
 }
 
 std::vector<std::filesystem::path> stepFiles(const std::filesystem::path& input)
@@ -312,17 +303,17 @@ int runImportOne(const std::filesystem::path& step, const std::filesystem::path&
         stage = QStringLiteral("save");
         const std::filesystem::path design = work / (std::string("design") + core::kDesignExtension);
         {
-            core::ShapeStore shapes(core::shapeFolder(design));
+            core::ShapeStore shapes;
             timer.restart();
             core::saveDesign(document, design, shapes);
             result["save_ms"] = timer.restart();
         }
-        result["saved_kb"] = kilobytesOf(design) + kilobytesOf(core::shapeFolder(design));
+        result["saved_kb"] = kilobytesOf(design);
 
         stage = QStringLiteral("reopen");
         {
             timer.restart();
-            core::ShapeStore shapes(core::shapeFolder(design));
+            core::ShapeStore shapes;
             const core::Model reopened = core::recompute(core::loadDesign(design, shapes));
             result["reopen_ms"] = timer.restart();
             const Counts reopenedCounts = countOf(reopened.shapes());

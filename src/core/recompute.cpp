@@ -336,7 +336,7 @@ private:
 
     void buildFeature(const Feature& feature, const ImportFeature& data)
     {
-        if (data.parts.empty() || std::ranges::any_of(data.parts, [](const auto& p) { return p.shape.IsNull(); })) {
+        if (data.parts.empty() || data.lacksShapes()) {
             throw FeatureError("The imported shape is missing");
         }
         for (std::size_t i = 0; i < data.parts.size(); ++i) {

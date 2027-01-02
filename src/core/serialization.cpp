@@ -848,17 +848,26 @@ std::optional<FileStamp> saveDesign(const Document& document, const std::filesys
     const std::size_t writesBefore = shapes.writes();
     json root = designToJson(document, shapes);
     checkReadable(root);
+    std::string text;
     std::string contents;
     if (shapes.folder().empty()) {
         const std::vector<ShapeBlock>& blocks = shapes.pack(shapesOfImports(root));
         for (const ShapeBlock& block : blocks) {
             root[kShapeBlocks].push_back(block.keys);
         }
-        contents = toFileBytes(textOf(root), blocks);
+        text = textOf(root);
+        contents = toFileBytes(text, blocks);
     } else {
-        contents = textOf(root);
+        text = textOf(root);
+        contents = text;
     }
-    const std::optional<FileStamp> written = writeFileAtomically(path, contents, mayReplace);
+    const std::optional<FileStamp> written =
+        writeFileAtomically(path, contents, [&](const std::filesystem::path& unfinished) {
+            if (textInFile(readFile(unfinished)) != text) {
+                throw std::runtime_error("Could not write " + log::utf8(path) + ", the disk gives back something else");
+            }
+            return !mayReplace || mayReplace();
+        });
     if (!written) {
         return std::nullopt;
     }

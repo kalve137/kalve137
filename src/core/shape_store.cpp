@@ -79,9 +79,10 @@ ShapeBytes bytesIn(const ShapeBlock& block, std::uint64_t most)
 
 } // namespace
 
-std::filesystem::path shapeFolder(const std::filesystem::path& design)
+std::filesystem::path shapeFolder(const std::filesystem::path& recovery)
 {
-    return design.parent_path() / kShapeFolderName / design.filename();
+    std::filesystem::path folder = recovery;
+    return folder.replace_extension(".shapes");
 }
 
 ShapeBytes unpackIntact(std::vector<ShapeBlock>& blocks)
@@ -123,22 +124,6 @@ bool ShapeStore::holds(const std::string& key) const
     return std::filesystem::is_regular_file(pathOf(key), error);
 }
 
-bool ShapeStore::reuse(const std::string& key) const
-{
-    if (m_folder.empty()) {
-        return holds(key);
-    }
-    std::error_code error;
-    const std::filesystem::directory_entry stored(pathOf(key), error);
-    if (!stored.is_regular_file(error)) {
-        return false;
-    }
-    if (!isYoungerThan(stored, kSaveGrace / 2)) {
-        std::filesystem::last_write_time(stored.path(), std::filesystem::file_time_type::clock::now(), error);
-    }
-    return true;
-}
-
 std::string ShapeStore::read(const std::string& key) const
 {
     if (!holds(key)) {
@@ -168,12 +153,12 @@ void ShapeStore::write(const std::string& key, const std::string& bytes)
 
 std::string ShapeStore::put(const TopoDS_Shape& shape)
 {
-    if (const auto known = m_keys.find(shape); known != m_keys.end() && reuse(known->second)) {
+    if (const auto known = m_keys.find(shape); known != m_keys.end() && holds(known->second)) {
         return known->second;
     }
     const std::string bytes = geometry::toBinaryBrep(shape);
     std::string key = keyOf(bytes);
-    if (!reuse(key) || (!m_folder.empty() && read(key) != bytes)) {
+    if (!holds(key) || (!m_folder.empty() && read(key) != bytes)) {
         write(key, bytes);
     }
     m_keys[shape] = key;
@@ -194,26 +179,6 @@ TopoDS_Shape ShapeStore::restore(const std::string& key, const std::string& byte
     TopoDS_Shape shape = geometry::fromBinaryBrep(bytes);
     m_keys[shape] = key;
     return shape;
-}
-
-std::optional<ShapeBlock> ShapeStore::packFiles(const std::set<std::string>& keys) const
-{
-    ShapeBlock block;
-    std::string joined;
-    for (const std::string& key : keys) {
-        if (!holds(key)) {
-            continue;
-        }
-        if (const std::string bytes = read(key); keyOf(bytes) == key) {
-            block.keys.push_back(key);
-            joined += bytes;
-        }
-    }
-    if (block.keys.empty()) {
-        return std::nullopt;
-    }
-    block.packed = packBlock(joined);
-    return block;
 }
 
 void ShapeStore::hold(std::vector<ShapeBlock> blocks)
@@ -266,36 +231,19 @@ const std::vector<ShapeBlock>& ShapeStore::pack(const std::vector<std::vector<st
     m_packed.clear();
     m_unpacked.clear();
     hold(std::move(blocks));
+    std::erase_if(m_keys, [this](const auto& entry) { return !m_packed.contains(entry.second); });
     return m_blocks;
 }
 
 void ShapeStore::prune(const std::set<std::string>& keep)
 {
     std::erase_if(m_keys, [&](const auto& entry) { return !keep.contains(entry.second); });
-    pruneShapeFolder(m_folder, keep, {});
-}
-
-std::vector<std::filesystem::path> unusedShapes(const std::filesystem::path& folder, const std::set<std::string>& keep,
-                                                std::chrono::minutes grace)
-{
-    std::vector<std::filesystem::path> unused;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(m_folder, error)) {
         const std::filesystem::path& file = entry.path();
-        if (file.extension() == kShapeExtension && !keep.contains(log::utf8(file.stem())) &&
-            !isYoungerThan(entry, grace)) {
-            unused.push_back(file);
+        if (file.extension() == kShapeExtension && !keep.contains(log::utf8(file.stem()))) {
+            std::filesystem::remove(file, error);
         }
-    }
-    return unused;
-}
-
-void pruneShapeFolder(const std::filesystem::path& folder, const std::set<std::string>& keep,
-                      std::chrono::minutes grace)
-{
-    std::error_code error;
-    for (const std::filesystem::path& file : unusedShapes(folder, keep, grace)) {
-        std::filesystem::remove(file, error);
     }
 }
 

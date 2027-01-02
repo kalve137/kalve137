@@ -22,12 +22,14 @@ struct FileStamp {
 
 std::optional<FileStamp> stampOf(const std::filesystem::path& file);
 
+inline constexpr std::chrono::minutes kSaveGrace{60};
+
 bool isYoungerThan(const std::filesystem::directory_entry& file, std::chrono::minutes age);
 
 std::string readFile(const std::filesystem::path& path);
 
 std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, const std::string& contents,
-                                             const std::function<bool()>& mayReplace = {});
+                                             const std::function<bool(const std::filesystem::path&)>& mayReplace = {});
 
 void writeFileUnforced(const std::filesystem::path& path, const std::string& contents);
 

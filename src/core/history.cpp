@@ -26,8 +26,6 @@ namespace kalve137::core {
 
 namespace {
 
-constexpr const char* kForeignShapesMark = "foreign";
-
 constexpr const char* kVersionStart = "v";
 constexpr const char* kPackStart = "shapes-";
 constexpr const char* kPackExtension = ".zip";
@@ -114,15 +112,6 @@ std::vector<ShapeBlock> takeFromPacks(std::set<std::string>& wanted, const std::
     return taken;
 }
 
-std::vector<ShapeBlock> shapesBeside(const std::filesystem::path& design, const std::set<std::string>& keys)
-{
-    std::vector<ShapeBlock> blocks;
-    if (std::optional<ShapeBlock> block = ShapeStore(shapeFolder(design)).packFiles(keys)) {
-        blocks.push_back(std::move(*block));
-    }
-    return blocks;
-}
-
 void removeUnusedPacks(const std::filesystem::path& folder, const std::vector<Version>& kept)
 {
     for (const Version& pack : packsIn(folder)) {
@@ -190,8 +179,7 @@ void archiveVersion(const std::filesystem::path& design, std::size_t keep)
     std::set<std::string> missing = shapes;
     takeFromPacks(missing, folder);
     if (!missing.empty()) {
-        std::vector<ShapeBlock> added = takeBlocksWith(missing, shapesInFile(contents));
-        std::ranges::move(takeBlocksWith(missing, shapesBeside(design, missing)), std::back_inserter(added));
+        const std::vector<ShapeBlock> added = takeBlocksWith(missing, shapesInFile(contents));
         if (!added.empty()) {
             writeFileUnforced(folder / (kPackStart + std::to_string(number) + kPackExtension), toShapePack(added));
         }
@@ -239,40 +227,6 @@ void setForeignHistoryAside(const std::filesystem::path& design)
         aside += "." + std::to_string(++number);
     } while (std::filesystem::exists(aside, error));
     std::filesystem::rename(folder, aside);
-}
-
-void keepForeignShapes(const std::filesystem::path& design)
-{
-    const std::filesystem::path folder = shapeFolder(design);
-    std::error_code error;
-    if (!std::filesystem::exists(design, error) && std::filesystem::exists(folder, error)) {
-        writeFileAtomically(folder / kForeignShapesMark, {});
-    }
-}
-
-void pruneShapes(const std::filesystem::path& design)
-{
-    removeUnfinishedWrites(std::filesystem::absolute(design).parent_path(), log::utf8(design.filename()), kSaveGrace);
-    removeUnfinishedWrites(shapeFolder(design), {}, kSaveGrace);
-    std::error_code error;
-    if (std::filesystem::exists(shapeFolder(design) / kForeignShapesMark, error)) {
-        return;
-    }
-    const std::filesystem::path folder = shapeFolder(design);
-    try {
-        std::set<std::string> used = peekDesign(design).shapes;
-        if (unusedShapes(folder, used, kSaveGrace).empty()) {
-            return;
-        }
-        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::absolute(design).parent_path())) {
-            if (isDesign(entry.path())) {
-                used.merge(peekDesign(entry.path()).shapes);
-            }
-        }
-        pruneShapeFolder(folder, used, kSaveGrace);
-    } catch (const std::exception& unreadable) {
-        K137_INFO(Io, "Unused shapes stay: {}", unreadable.what());
-    }
 }
 
 } // namespace kalve137::core
