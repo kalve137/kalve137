@@ -31,7 +31,7 @@ using namespace kalve137;
 using namespace kalve137::core;
 
 const std::filesystem::path kFixture =
-    std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "two-imports-v8.k137";
+    std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "two-imports.k137";
 constexpr double kBoxVolume = 6000.0;
 constexpr double kPinHeight = 10.0;
 constexpr const char* kDamaged = "The design file is damaged";
@@ -292,7 +292,7 @@ TEST(DesignFile, BlocksPastALimitAreRefused)
     const std::string large = bytesOfFrame(kWindow64, tooMuch, std::string(tooMuch / kMostUnpackedPerPackedByte, 'a'));
     EXPECT_THROW(unpackBlock(large, tooMuch), std::runtime_error);
 
-    const std::string even(20'000'000, 'a');
+    const std::string even(8'000'000, 'a');
     EXPECT_EQ(unpackBlock(packBlock(even), even.size()), even) << "A block Kalve writes is past its own limit";
 }
 

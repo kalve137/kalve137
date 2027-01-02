@@ -36,8 +36,4 @@ Document loadVersion(const std::filesystem::path& version, ShapeStore& shapes);
 
 void setForeignHistoryAside(const std::filesystem::path& design);
 
-void keepForeignShapes(const std::filesystem::path& design);
-
-void pruneShapes(const std::filesystem::path& design);
-
 } // namespace kalve137::core

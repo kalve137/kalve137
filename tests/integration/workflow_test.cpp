@@ -167,7 +167,7 @@ TEST(Workflow, RollbackUndoSaveReloadAndExport)
     std::filesystem::remove_all(folder);
     std::filesystem::create_directories(folder);
     const auto design = folder / "bracket.k137";
-    ShapeStore shapes(shapeFolder(design));
+    ShapeStore shapes;
     saveDesign(b.doc, design, shapes);
     const Model reloaded = recompute(loadDesign(design, shapes));
     expectAllOk(reloaded);

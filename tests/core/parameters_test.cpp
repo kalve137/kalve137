@@ -682,7 +682,7 @@ TEST(ParameterFiles, RoundTripWritesOnlyWhatIsSet)
     ShapeStore shapes;
     const std::string text = toJson(doc, shapes);
     const nlohmann::json saved = nlohmann::json::parse(text);
-    EXPECT_EQ(saved["version"], 8);
+    EXPECT_EQ(saved["version"], kDesignFormatVersion);
     EXPECT_EQ(saved["parameters"], nlohmann::json::parse(R"([{"name": "w", "expression": "40 mm"},
                                                              {"name": "h", "expression": "w / 2"}])"));
     EXPECT_EQ(saved["features"][1]["data"]["expressions"], nlohmann::json::parse(R"({"distance": "w"})"));

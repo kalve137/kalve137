@@ -155,8 +155,11 @@ private:
     bool save();
     bool saveAs();
     bool replaceChangedFile(const std::filesystem::path& path, bool leaving);
+    bool replaceDamagedFile(const std::filesystem::path& path);
+    bool askToReplace(const std::filesystem::path& path, const QString& question, const QString& note, bool leaving);
     bool writeDesign(const std::filesystem::path& path);
-    core::ShapeStore& shapesOf(const std::filesystem::path& design);
+    QStringList importsWithoutShapes() const;
+    QString withLostShapes(const QString& message) const;
     void newDesign();
     void showUntitled(core::Document document);
     void openDesign();
@@ -266,6 +269,7 @@ private:
 
     std::optional<core::Project> m_project;
     core::ShapeStore m_shapes;
+    bool m_openedWithoutShapes = false;
     core::SnapshotCache m_contextSnapshots;
     bool m_pickingPlane = false;
     core::FeatureId m_timelineHighlight = 0;

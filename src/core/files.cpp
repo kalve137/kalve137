@@ -18,6 +18,7 @@
 #include <io.h>
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -67,6 +68,21 @@ bool forceToDisk(std::FILE* file)
     return _commit(_fileno(file)) == 0;
 #else
     return fsync(fileno(file)) == 0;
+#endif
+}
+
+void forceNameToDisk([[maybe_unused]] const std::filesystem::path& file)
+{
+#ifndef _WIN32
+    const std::filesystem::path parent = file.parent_path();
+    const int folder = open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY);
+    const bool forced = folder >= 0 && fsync(folder) == 0;
+    if (folder >= 0) {
+        close(folder);
+    }
+    if (!forced) {
+        K137_INFO(Io, "The folder of {} could not be forced to disk", log::utf8(file));
+    }
 #endif
 }
 
@@ -176,7 +192,7 @@ std::string readFile(const std::filesystem::path& path)
 }
 
 std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, const std::string& contents,
-                                             const std::function<bool()>& mayReplace)
+                                             const std::function<bool(const std::filesystem::path&)>& mayReplace)
 {
     UnfinishedFile unfinished(path);
     unfinished.write(contents, UnfinishedFile::Force::Yes);
@@ -184,10 +200,11 @@ std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, 
     if (!stamp) {
         throw std::runtime_error("Could not write " + log::utf8(path));
     }
-    if (mayReplace && !mayReplace()) {
+    if (mayReplace && !mayReplace(unfinished.path())) {
         return std::nullopt;
     }
     replace(unfinished.path(), path);
+    forceNameToDisk(path);
     tell(WriteStep::Replaced, path);
     return stamp;
 }
@@ -202,11 +219,13 @@ void writeFileUnforced(const std::filesystem::path& path, const std::string& con
 void removeUnfinishedWrites(const std::filesystem::path& folder, std::string_view nameStart, std::chrono::minutes age)
 {
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
-        const std::filesystem::path& file = entry.path();
+    std::error_code kept;
+    for (std::filesystem::directory_iterator it(folder, error); !error && it != std::filesystem::end(it);
+         it.increment(error)) {
+        const std::filesystem::path& file = it->path();
         if (file.extension() == kUnfinishedExtension && log::utf8(file.filename()).starts_with(nameStart) &&
-            !isYoungerThan(entry, age)) {
-            std::filesystem::remove(file, error);
+            !isYoungerThan(*it, age)) {
+            std::filesystem::remove(file, kept);
         }
     }
 }

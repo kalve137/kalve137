@@ -1502,7 +1502,7 @@ TEST(Project, CreateSaveAndList)
     EXPECT_TRUE(std::filesystem::is_directory(project.exportsFolder()));
 
     const auto path = project.freeDesignPath("Bracket");
-    ShapeStore shapes(shapeFolder(path));
+    ShapeStore shapes;
     saveDesign(blockWithHole(), path, shapes);
     EXPECT_EQ(project.freeDesignPath("Bracket").filename(), "Bracket 2.k137");
     ASSERT_EQ(project.designs().size(), 1u);

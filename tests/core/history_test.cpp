@@ -97,6 +97,12 @@ class VersionsWithShapes : public History {
 protected:
     static constexpr double kVolumePerBox = 1000.0;
 
+    void SetUp() override
+    {
+        History::SetUp();
+        m_design = m_folder / u8"d\u0117\u017e\u0117-\u90e8\u54c1.k137";
+    }
+
     static Document boxes(int count)
     {
         Document doc;

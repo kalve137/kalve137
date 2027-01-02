@@ -57,6 +57,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace kalve137::app {
@@ -204,7 +205,7 @@ void MainWindow::showVersionHistory()
     }
     core::Document document;
     try {
-        document = core::loadVersion(*chosen, shapesOf(m_session->path()));
+        document = core::loadVersion(*chosen, m_shapes);
     } catch (const std::exception& error) {
         reportFailure(this, tr("Restore Failed"), error);
         return;
@@ -213,7 +214,9 @@ void MainWindow::showVersionHistory()
     leaveModes();
     m_session->edit(tr("Restore %1").arg(toQString(chosen->stem())),
                     [&](core::Document& current) { current = std::move(document); });
-    statusBar()->showMessage(tr("Restored %1, undo to go back").arg(toQString(chosen->stem())), kMessageTimeoutMs);
+    m_openedWithoutShapes = m_openedWithoutShapes || !importsWithoutShapes().isEmpty();
+    statusBar()->showMessage(withLostShapes(tr("Restored %1, undo to go back").arg(toQString(chosen->stem()))),
+                             kMessageTimeoutMs);
 }
 
 bool MainWindow::maybeSave()
@@ -264,21 +267,37 @@ bool MainWindow::save()
             kMessageTimeoutMs);
         return saveAs();
     }
-    return m_session->isChangedOutside() ? replaceChangedFile(m_session->path(), false)
-                                         : writeDesign(m_session->path());
+    if (m_session->isChangedOutside()) {
+        return replaceChangedFile(m_session->path(), false);
+    }
+    return m_openedWithoutShapes && !importsWithoutShapes().isEmpty() ? replaceDamagedFile(m_session->path())
+                                                                      : writeDesign(m_session->path());
 }
 
 bool MainWindow::replaceChangedFile(const std::filesystem::path& path, bool leaving)
 {
-    QMessageBox box(QMessageBox::Warning, tr("Save Design"),
-                    tr("%1 was changed outside this window. Replace it?").arg(toQString(path.filename())),
-                    QMessageBox::Cancel, this);
+    return askToReplace(path, tr("%1 was changed outside this window. Replace it?").arg(toQString(path.filename())),
+                        leaving ? tr("The file no longer holds the design this window shows.") : QString(), leaving);
+}
+
+bool MainWindow::replaceDamagedFile(const std::filesystem::path& path)
+{
+    return askToReplace(path,
+                        tr("Shapes of %1 could not be read. Replace %2 without them?")
+                            .arg(importsWithoutShapes().join(QStringLiteral(", ")), toQString(path.filename())),
+                        tr("Version History keeps the file as it is now."), false);
+}
+
+bool MainWindow::askToReplace(const std::filesystem::path& path, const QString& question, const QString& note,
+                              bool leaving)
+{
+    QMessageBox box(QMessageBox::Warning, tr("Save Design"), question, QMessageBox::Cancel, this);
+    box.setInformativeText(note);
     const QPushButton* replace = box.addButton(tr("Replace"), QMessageBox::AcceptRole);
     const QPushButton* elsewhere = box.addButton(tr("Save As"), QMessageBox::ActionRole);
     const QPushButton* leave = nullptr;
     if (leaving) {
         leave = box.addButton(tr("Don't Save"), QMessageBox::DestructiveRole);
-        box.setInformativeText(tr("The file no longer holds the design this window shows."));
     }
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
@@ -292,10 +311,23 @@ bool MainWindow::replaceChangedFile(const std::filesystem::path& path, bool leav
     return leaving && clicked == leave;
 }
 
-core::ShapeStore& MainWindow::shapesOf(const std::filesystem::path& design)
+QStringList MainWindow::importsWithoutShapes() const
 {
-    m_shapes.setFolder(core::shapeFolder(design));
-    return m_shapes;
+    QStringList names;
+    for (const core::Feature& feature : m_session->document().features()) {
+        const auto* import = std::get_if<core::ImportFeature>(&feature.data);
+        if (import != nullptr && import->lacksShapes()) {
+            names << QString::fromStdString(feature.name);
+        }
+    }
+    return names;
+}
+
+QString MainWindow::withLostShapes(const QString& message) const
+{
+    const QStringList names = importsWithoutShapes();
+    return names.isEmpty() ? message
+                           : tr("%1. Shapes of %2 could not be read").arg(message, names.join(QStringLiteral(", ")));
 }
 
 bool MainWindow::saveAs()
@@ -333,12 +365,16 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
             if (path != m_session->homePath()) {
                 core::setForeignHistoryAside(path);
             }
-            if (elsewhere || m_session->isDirty() || changedOutside) {
+            if (elsewhere || m_session->isDirty() || changedOutside || m_openedWithoutShapes) {
                 core::archiveVersion(path);
                 m_toldVersionLost.reset();
             }
         } catch (const std::exception& error) {
             K137_WARN(Io, "Keeping the previous version failed: {}", error.what());
+            if (m_openedWithoutShapes) {
+                throw std::runtime_error(
+                    "The file as it is now could not be kept as a version, so it was not replaced");
+            }
             tellVersionLost = changedOutside || m_toldVersionLost != path;
             m_toldVersionLost = path;
         }
@@ -346,8 +382,7 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
     };
     std::optional<core::FileStamp> written;
     try {
-        core::keepForeignShapes(path);
-        written = core::saveDesign(m_session->document(), path, shapesOf(path), keepVersion);
+        written = core::saveDesign(m_session->document(), path, m_shapes, keepVersion);
     } catch (const std::exception& error) {
         reportFailure(this, tr("Save Failed"), error);
         return false;
@@ -357,11 +392,8 @@ bool MainWindow::writeDesign(const std::filesystem::path& path)
     }
     m_session->markSaved(path, written);
     m_autosave->discard();
-    try {
-        core::pruneShapes(path);
-    } catch (const std::exception& error) {
-        K137_WARN(Io, "Removing unused shapes failed: {}", error.what());
-    }
+    m_openedWithoutShapes = false;
+    core::removeUnfinishedWrites(path.parent_path(), log::utf8(path.filename()), core::kSaveGrace);
     const QString file = toQString(path.filename());
     const QString openTool = m_featurePanel->unsavedTool();
     const QString saved =
@@ -384,6 +416,8 @@ void MainWindow::showUntitled(core::Document document)
 {
     leaveModes();
     hideSurfaceParts();
+    m_shapes = {};
+    m_openedWithoutShapes = false;
     m_session->reset(std::move(document), {});
     m_cameraCommands->home(CameraCommands::Move::Jump);
 }
@@ -503,7 +537,6 @@ void MainWindow::openDesignAt(const std::filesystem::path& path)
                                     K137_WARN(Io, "Opening the design's project failed: {}", error.what());
                                 }
                             }
-                            m_shapes = std::move(design.shapes);
                             m_session->adopt(design, false);
                         },
                     .design = home};
@@ -556,7 +589,10 @@ void MainWindow::adoptOpened(const std::shared_ptr<LoadedDesign>& design)
     showOpeningState();
     leaveModes();
     hideSurfaceParts();
+    m_shapes = std::move(design->shapes);
     opening.adopt(*design);
+    m_openedWithoutShapes = !importsWithoutShapes().isEmpty();
+    opening.doneMessage = withLostShapes(opening.doneMessage);
     const bool stepping = m_scene->isShowingBodies();
     m_cameraCommands->home(CameraCommands::Move::Jump, stepping ? design->bounds : Bnd_Box());
     K137_INFO(Io, "Opened {}: {} ms until ready on the worker, {} ms to swap in on the UI thread",

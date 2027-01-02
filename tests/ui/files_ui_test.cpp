@@ -1377,7 +1377,6 @@ TEST_F(FilesTest, AutosaveAfterRecoveringReplacesTheOldOneOnlyWhenComplete)
     ui.reset();
 
     const std::filesystem::path recovery = plantRecovery(design, "manual-recovery");
-    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "manual-recovery.shapes");
     answerRecovery("Recover");
     ui = std::make_unique<UiDriver>();
     ASSERT_TRUE(ui->window().waitUntilOpened());
@@ -1484,16 +1483,16 @@ TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
     ui.reset();
 
     const std::filesystem::path healthy = plantRecovery(design, "healthy");
-    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "healthy.shapes");
     std::filesystem::last_write_time(healthy, std::filesystem::last_write_time(healthy) - std::chrono::hours(1));
 
-    std::ifstream saved(design);
-    nlohmann::json newer = nlohmann::json::parse(saved);
-    newer["version"] = 99;
     const std::filesystem::path unreadable = recoveryFolder() / "newer.k137";
+    core::ShapeStore beside(core::shapeFolder(unreadable));
+    core::ShapeStore inFile;
+    core::saveDesign(core::loadDesign(design, inFile), unreadable, beside);
+    nlohmann::json newer = nlohmann::json::parse(core::readFile(unreadable));
+    newer["version"] = 99;
     std::ofstream(unreadable) << newer.dump();
     std::ofstream(recoveryFolder() / "newer.json") << R"({"name": "bracket", "source": ""})";
-    std::filesystem::copy(scratch() / ".shapes" / "part.k137", recoveryFolder() / "newer.shapes");
 
     allowProblem("could not be read");
     allowProblem("Recovery Failed");
@@ -1521,11 +1520,11 @@ TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
     ASSERT_TRUE(std::filesystem::exists(kept));
     newer["version"] = core::kDesignFormatVersion;
     std::ofstream(kept) << newer.dump();
-    core::ShapeStore shapes(core::shapeFolder(kept));
-    EXPECT_EQ(core::loadDesign(kept, shapes).features().size(), 1U) << "A Kalve that knows the format can't open it";
-
     answerMessage(QMessageBox::Discard);
     ui->trigger("New Design");
+    ui->window().openDesignAt(kept);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << "A Kalve that knows the format can't open it";
     ui.reset();
     ui = std::make_unique<UiDriver>();
     ui->settle(kLateResultMs);
@@ -1539,7 +1538,7 @@ TEST_F(FilesTest, SaveAsksOnceBeforeReplacingAFileThatChangedOutside)
     const QString question = QStringLiteral("part.k137 was changed outside this window. Replace it?");
     const auto featuresIn = [](const std::filesystem::path& file) { return core::peekDesign(file).features; };
     const auto changeOutside = [&design] {
-        core::ShapeStore shapes(core::shapeFolder(design));
+        core::ShapeStore shapes;
         core::saveDesign(core::Document{}, design, shapes);
     };
     block(*ui);
@@ -1646,7 +1645,7 @@ TEST_F(FilesTest, AFileWhoseEndingKalveAddsIsNotReplacedUnasked)
     }
 }
 
-TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
+TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsVersions)
 {
     const std::filesystem::path design = scratch() / "part.k137";
     const std::filesystem::path renamed = scratch() / "moved" / "renamed.k137";
@@ -1673,7 +1672,7 @@ TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
     ui->session().setOriginVisible(true);
     ui->trigger("Save");
     EXPECT_FALSE(ui->state()["dirty"]);
-    core::ShapeStore shapes(core::shapeFolder(design));
+    core::ShapeStore shapes;
     EXPECT_EQ(core::loadDesign(renamed, shapes).features().size(), 4U);
     EXPECT_EQ(versionSizes(), std::vector<std::size_t>{1}) << "The new design lists versions of the renamed one";
     EXPECT_EQ(designsUnder(scratch() / ".history"), 2U) << "A version of the renamed design is gone";
@@ -1683,20 +1682,106 @@ TEST_F(FilesTest, ANewDesignWithTheNameOfARenamedOneLeavesItsShapes)
     importBoxes(*ui, 2);
     answerFile(other);
     ui->trigger("Save");
-    const std::filesystem::path unused = core::shapeFolder(other) / "0000000000000000-0.brep";
-    std::ofstream(unused) << "unused";
-    std::filesystem::last_write_time(unused, std::filesystem::last_write_time(unused) - std::chrono::hours(2));
     ui->trigger("New Design");
     importBoxes(*ui, 1);
     answerFile(other);
     answerMessage(QMessageBox::Yes);
     ui->trigger("Save As...");
     EXPECT_FALSE(ui->state()["dirty"]);
-    EXPECT_FALSE(std::filesystem::exists(unused)) << "Saving over a design stopped removing unused shapes";
     const std::vector<core::Version> versions = core::versions(other);
     ASSERT_EQ(versions.size(), 1U);
-    core::ShapeStore replaced(core::shapeFolder(other));
-    EXPECT_EQ(core::loadDesign(versions.front().path, replaced).features().size(), 2U);
+    EXPECT_EQ(core::loadVersion(versions.front().path, shapes).features().size(), 2U);
+}
+
+TEST_F(FilesTest, ADesignWithImportsIsOneFileToMoveRenameAndCopy)
+{
+    const std::filesystem::path design = scratch() / "part.k137";
+    const std::filesystem::path moved = scratch() / "elsewhere" / u8"d\u0117\u017e\u0117.k137";
+    const std::filesystem::path copy = scratch() / "copy" / "part.k137";
+    const std::filesystem::path savedAs = scratch() / "as" / "part.k137";
+    for (const std::filesystem::path& file : {moved, copy, savedAs}) {
+        std::filesystem::create_directories(file.parent_path());
+    }
+    importBoxes(*ui, 2);
+    answerFile(design);
+    ui->trigger("Save");
+    EXPECT_FALSE(std::filesystem::exists(scratch() / ".shapes"));
+    answerFile(savedAs);
+    ui->trigger("Save As...");
+    ui->trigger("New Design");
+    std::filesystem::copy_file(design, copy);
+    std::filesystem::rename(design, moved);
+    for (const std::filesystem::path& file : {moved, copy, savedAs}) {
+        SCOPED_TRACE(log::utf8(file));
+        EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator(file.parent_path())), 1);
+        ui->window().openDesignAt(file);
+        ASSERT_TRUE(ui->window().waitUntilOpened());
+        EXPECT_EQ(ui->state()["bodies"].size(), 2U);
+    }
+
+    while (!ui->document().features().empty()) {
+        ui->session().edit(QStringLiteral("Delete"),
+                           [](core::Document& document) { document.remove(document.features().back().id); });
+    }
+    ui->trigger("Save");
+    EXPECT_TRUE(core::readFile(savedAs).starts_with("{")) << "A design without imports is no text file";
+    ui->trigger("Undo");
+    ui->trigger("Undo");
+    ui->trigger("Save");
+    ui->trigger("New Design");
+    ui->window().openDesignAt(savedAs);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 2U);
+}
+
+TEST_F(FilesTest, SaveAsksBeforeItReplacesAFileWithDamagedShapes)
+{
+    const std::filesystem::path design = scratch() / "part.k137";
+    importBoxes(*ui, 2);
+    answerFile(design);
+    ui->trigger("Save");
+    ui->trigger("New Design");
+    std::string damaged = core::readFile(design);
+    damaged[damaged.find("shapes/2.zst") + 40] ^= 1;
+    std::ofstream(design, std::ios::binary) << damaged;
+
+    allowProblem("shapes/2.zst can't be read from the design file");
+    allowProblem("The imported shape is missing");
+    ui->window().openDesignAt(design);
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U);
+    const QString lost = QString::fromStdString(ui->document().features().back().name);
+    EXPECT_EQ(ui->statusText(), QStringLiteral("Opened part.k137. Shapes of %1 could not be read").arg(lost));
+    const auto answer = [&](const QString& button) {
+        answerReplace(QStringLiteral("Shapes of %1 could not be read. Replace part.k137 without them?").arg(lost),
+                      button);
+    };
+    ui->session().setOriginVisible(true);
+    answer("Cancel");
+    ui->trigger("Save");
+    EXPECT_EQ(core::readFile(design), damaged);
+    EXPECT_TRUE(ui->state()["dirty"]);
+
+    const std::filesystem::path history = scratch() / core::kHistoryFolderName;
+    std::ofstream(history) << "in the way";
+    allowProblem("Keeping the previous version failed");
+    allowProblem("Save Failed");
+    answer("Replace");
+    answerMessage(QMessageBox::Ok);
+    ui->trigger("Save");
+    EXPECT_EQ(core::readFile(design), damaged) << "The only copy of the shapes is gone";
+    std::filesystem::remove(history);
+
+    answer("Replace");
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]);
+    ASSERT_EQ(core::versions(design).size(), 1U);
+    EXPECT_EQ(core::readFile(core::versions(design).front().path), damaged);
+    ui->session().setOriginVisible(false);
+    ui->trigger("Save");
+    EXPECT_FALSE(ui->state()["dirty"]) << "Save asks again";
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_EQ(ui->document().features().size(), 2U);
 }
 
 TEST_F(FilesTest, ADamagedDesignOffersItsVersions)
@@ -1897,7 +1982,7 @@ TEST_F(FilesTest, TheRecoveryGoesOnlyAfterTheDesignIsOnDisk)
     answerFile(design);
     ui->trigger("Save");
     core::observeWrites({});
-    EXPECT_EQ(kept, (std::vector<std::size_t>{1, 1, 1, 1}));
+    EXPECT_EQ(kept, (std::vector<std::size_t>{1, 1}));
     EXPECT_TRUE(recoveries().empty());
 }
 

@@ -59,7 +59,7 @@ void removeFiles(const std::filesystem::path& file)
     std::error_code error;
     std::filesystem::remove(file, error);
     std::filesystem::remove(withExtension(file, ".json"), error);
-    std::filesystem::remove_all(withExtension(file, ".shapes"), error);
+    std::filesystem::remove_all(core::shapeFolder(file), error);
     core::removeUnfinishedWrites(file.parent_path(), log::utf8(file.stem()), {});
 }
 
@@ -86,10 +86,10 @@ std::optional<core::FileStamp> stampIn(const QJsonObject& note)
 std::filesystem::path setAside(const std::filesystem::path& file)
 {
     std::filesystem::path kept = file.parent_path() / kUnreadableFolder / file.filename();
-    const std::filesystem::path shapes = withExtension(file, ".shapes");
+    const std::filesystem::path shapes = core::shapeFolder(file);
     const std::filesystem::path keptShapes = core::shapeFolder(kept);
     std::error_code error;
-    std::filesystem::create_directories(keptShapes.parent_path(), error);
+    std::filesystem::create_directories(kept.parent_path(), error);
     if (std::filesystem::exists(shapes, error)) {
         std::filesystem::rename(shapes, keptShapes, error);
         if (error) {
@@ -112,7 +112,7 @@ Autosave::Autosave(DesignSession& session, QObject* parent) : QObject(parent), m
     m_file = recoveryFolder() / toPath(QUuid::createUuid().toString(QUuid::WithoutBraces) + core::kDesignExtension);
     m_lock = makeLock(m_file);
     claimFile();
-    m_shapes.setFolder(withExtension(m_file, ".shapes"));
+    m_shapes.setFolder(core::shapeFolder(m_file));
 
     m_timer = new QTimer(this);
     m_timer->setSingleShot(true);
@@ -163,7 +163,7 @@ void Autosave::takeOver(Recovery& recovery)
     discard();
     m_file = recovery.file;
     m_lock = std::move(recovery.lock);
-    m_shapes.setFolder(withExtension(m_file, ".shapes"));
+    m_shapes.setFolder(core::shapeFolder(m_file));
 }
 
 void Autosave::waitForWrite()
@@ -234,7 +234,7 @@ std::shared_future<void> Autosave::writeCopy(const std::filesystem::path& file)
         if (previous.valid()) {
             previous.wait();
         }
-        core::ShapeStore shapes(core::shapeFolder(file));
+        core::ShapeStore shapes;
         core::saveDesign(document, file, shapes);
     });
     return m_writing;
@@ -278,7 +278,7 @@ FoundRecoveries Autosave::findRecoveries()
         }
         file.close();
         try {
-            core::ShapeStore shapes(withExtension(entry.path(), ".shapes"));
+            core::ShapeStore shapes(core::shapeFolder(entry.path()));
             recovery.document = core::loadDesign(entry.path(), shapes);
         } catch (const std::exception& failure) {
             const std::filesystem::path kept = setAside(entry.path());

@@ -67,11 +67,6 @@ std::size_t fileCount(const std::filesystem::path& folder)
     return count;
 }
 
-void setHoursOld(const std::filesystem::path& file)
-{
-    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(2));
-}
-
 class ShapeStoreTest : public ::testing::Test {
 protected:
     void SetUp() override
@@ -205,7 +200,7 @@ TEST_F(ShapeStoreTest, SaveRefusesWhatItCannotReadBack)
     EXPECT_EQ(readFile(m_design), saved);
 }
 
-TEST_F(ShapeStoreTest, ASaveForcesEveryNewFileToDiskAndLeavesNoRest)
+TEST_F(ShapeStoreTest, ASaveIsOneForcedFileAndLeavesNoRest)
 {
     std::vector<std::filesystem::path> forced;
     observeWrites([&](WriteStep step, const std::filesystem::path& file) {
@@ -213,141 +208,51 @@ TEST_F(ShapeStoreTest, ASaveForcesEveryNewFileToDiskAndLeavesNoRest)
             forced.push_back(file);
         }
     });
-    ShapeStore shapes(shapeFolder(m_design));
-    const std::optional<FileStamp> written = saveDesign(importOf(2), m_design, shapes);
+    ShapeStore shapes;
+    const std::optional<FileStamp> written = saveDesign(importOf(2), m_design, shapes, [this] {
+        archiveVersion(m_design);
+        return true;
+    });
     EXPECT_EQ(written, stampOf(m_design));
-    ASSERT_EQ(forced.size(), 3U);
-    EXPECT_EQ(forced.back(), m_design) << "The design names shapes that may not be on disk yet";
-    saveDesign(importOf(2), m_design, shapes);
-    EXPECT_EQ(forced.size(), 4U) << "Unchanged shapes are written again";
+    saveDesign(importOf(3), m_design, shapes, [this] {
+        archiveVersion(m_design);
+        return true;
+    });
+    EXPECT_EQ(forced, std::vector(2, m_design));
 
     const std::string saved = readFile(m_design);
     observeWrites([](WriteStep, const std::filesystem::path&) { throw std::runtime_error("The disk is full"); });
     EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error);
+    observeWrites([](WriteStep step, const std::filesystem::path& file) {
+        if (step == WriteStep::Forced) {
+            for (const auto& entry : std::filesystem::directory_iterator(file.parent_path())) {
+                if (entry.path().extension() == ".saving") {
+                    std::filesystem::resize_file(entry.path(), entry.file_size() / 2);
+                }
+            }
+        }
+    });
+    EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error) << "The file was not read back";
     observeWrites({});
     EXPECT_FALSE(saveDesign(importOf(1), m_design, shapes, [] { return false; }));
     EXPECT_EQ(readFile(m_design), saved);
     EXPECT_EQ(fileCount(m_folder), 1U) << "A write that failed leaves its file";
+    saveDesign(importOf(4), m_design, shapes);
+    ShapeStore reopened;
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 4000.0, 1e-6)
+        << "Shapes went with a save that failed";
 }
 
-TEST_F(ShapeStoreTest, PruningSparesTheShapesOfASaveInProgress)
-{
-    const auto makeOld = [this] {
-        for (const auto& entry : std::filesystem::directory_iterator(shapeFolder(m_design))) {
-            setHoursOld(entry.path());
-        }
-    };
-    {
-        ShapeStore shapes(shapeFolder(m_design));
-        saveDesign(importOf(3), m_design, shapes);
-        saveDesign(importOf(1), m_design, shapes);
-    }
-    for (const bool known : {false, true}) {
-        SCOPED_TRACE(known ? "known shapes" : "shapes on disk");
-        ShapeStore shapes(shapeFolder(m_design));
-        const Document doc = importOf(4);
-        if (known) {
-            shapes.put(std::get<ImportFeature>(doc.features().front().data).parts[2].shape);
-        }
-        makeOld();
-        observeWrites([this](WriteStep step, const std::filesystem::path& file) {
-            if (step == WriteStep::Forced && file == m_design) {
-                pruneShapes(m_design);
-            }
-        });
-        saveDesign(doc, m_design, shapes);
-        observeWrites({});
-        ShapeStore reopened(shapeFolder(m_design));
-        EXPECT_NO_THROW(loadDesign(m_design, reopened)) << "Another window took the shapes of a save";
-        saveDesign(importOf(1), m_design, shapes);
-    }
-}
-
-TEST_F(ShapeStoreTest, PruningTakesShapesNoDesignUses)
+TEST_F(ShapeStoreTest, PruningKeepsOnlyWhatTheRecoveryNames)
 {
     ShapeStore shapes(shapeFolder(m_design));
-    saveDesign(importOf(2), m_design, shapes);
-    archiveVersion(m_design);
+    saveDesign(importOf(3), m_design, shapes);
     saveDesign(importOf(1), m_design, shapes);
-    std::filesystem::path rest = m_design;
-    rest += ".1234.saving";
-    writeFileAtomically(rest, "left by a crash");
-    pruneShapes(m_design);
-    EXPECT_TRUE(std::filesystem::exists(rest)) << "Another window may still write it";
-    EXPECT_EQ(fileCount(shapeFolder(m_design)), 2u) << "Shapes went before another window could name them";
-
-    setHoursOld(rest);
-    for (const auto& entry : std::filesystem::directory_iterator(shapeFolder(m_design))) {
-        setHoursOld(entry.path());
-    }
-    pruneShapes(m_design);
-    EXPECT_FALSE(std::filesystem::exists(rest));
-    EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
-    ShapeStore restored;
-    EXPECT_NEAR(totalVolume(recompute(loadVersion(versions(m_design).front().path, restored))), 2000.0, 1e-6);
-}
-
-TEST_F(ShapeStoreTest, PruningKeepsShapesOfOtherDesignsInTheFolder)
-{
-    ShapeStore shapes(shapeFolder(m_design));
-    const std::filesystem::path copy = m_folder / "assembly-LAPTOP.K137";
-    saveDesign(importOf(2), copy, shapes);
-    saveDesign(importOf(1), m_design, shapes);
-    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
-    writeFileAtomically(orphan, "unused");
-    setHoursOld(orphan);
-    const std::filesystem::path unreadable = m_folder / "newer.k137";
-    writeFileAtomically(unreadable, "not a design");
-
-    pruneShapes(m_design);
-    EXPECT_TRUE(std::filesystem::exists(orphan)) << "A design that can't be read may use any shape";
-
-    std::filesystem::remove(unreadable);
-    pruneShapes(m_design);
-    EXPECT_FALSE(std::filesystem::exists(orphan));
-    ShapeStore reopened(shapeFolder(m_design));
-    EXPECT_NEAR(totalVolume(recompute(loadDesign(copy, reopened))), 2000.0, 1e-6);
-}
-
-TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
-{
-    const std::filesystem::path name = u8"d\u0117\u017e\u0117-\u90e8\u54c1";
-    m_design = m_folder / name / name;
-    m_design += kDesignExtension;
-    std::filesystem::create_directories(m_design.parent_path());
-    std::filesystem::create_directories(historyFolder(m_design));
-    writeFileAtomically(historyFolder(m_design) / m_design.filename(), "not a version");
-
-    ShapeStore shapes(shapeFolder(m_design));
-    for (int count = 1; count <= 3; ++count) {
-        archiveVersion(m_design);
-        saveDesign(importOf(count), m_design, shapes);
-    }
-    const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
-    writeFileAtomically(orphan, "unused");
-    setHoursOld(orphan);
-    const std::filesystem::path named = shapeFolder(m_design) / (name.native() + orphan.extension().native());
-    writeFileAtomically(named, "unused");
-    setHoursOld(named);
-
-    pruneShapes(m_design);
-    EXPECT_FALSE(std::filesystem::exists(orphan));
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u);
-    const std::vector<Version> found = versions(m_design);
-    ASSERT_EQ(found.size(), 2u);
+    shapes.prune(peekDesign(m_design).shapes);
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
     ShapeStore reopened(shapeFolder(m_design));
-    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 3000.0, 1e-6);
-    EXPECT_NEAR(totalVolume(recompute(loadVersion(found[0].path, reopened))), 2000.0, 1e-6);
-    EXPECT_NEAR(totalVolume(recompute(loadVersion(found[1].path, reopened))), 1000.0, 1e-6);
-}
-
-std::uintmax_t folderSize(const std::filesystem::path& folder)
-{
-    std::uintmax_t size = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
-        size += entry.is_regular_file() ? entry.file_size() : 0;
-    }
-    return size;
+    EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 1000.0, 1e-6);
 }
 
 TEST_F(ShapeStoreTest, LargeImportSave)
@@ -376,11 +281,10 @@ TEST_F(ShapeStoreTest, LargeImportSave)
     const std::size_t parts = std::get<ImportFeature>(doc.features().front().data).parts.size();
     std::cout << "read " << parts << " parts in " << seconds(start) << " s\n";
 
-    ShapeStore shapes(shapeFolder(m_design));
+    ShapeStore shapes;
     start = Clock::now();
     saveDesign(doc, m_design, shapes);
-    std::cout << "first save " << seconds(start) << " s, design " << std::filesystem::file_size(m_design)
-              << " bytes, shapes " << folderSize(shapeFolder(m_design)) << " bytes\n";
+    std::cout << "first save " << seconds(start) << " s, design " << std::filesystem::file_size(m_design) << " bytes\n";
 
     doc.find(doc.features().front().id)->name = "Renamed";
     start = Clock::now();
@@ -391,11 +295,24 @@ TEST_F(ShapeStoreTest, LargeImportSave)
     Document copy = doc;
     std::cout << "document copy " << seconds(start) << " s\n";
 
-    ShapeStore fresh(shapeFolder(m_design));
+    ShapeStore fresh;
     start = Clock::now();
     const Document loaded = loadDesign(m_design, fresh);
     std::cout << "load " << seconds(start) << " s\n";
     EXPECT_EQ(std::get<ImportFeature>(loaded.features().front().data).parts.size(), parts);
+
+    start = Clock::now();
+    saveDesign(loaded, m_design, fresh);
+    std::cout << "first save after opening " << seconds(start) << " s\n";
+
+    const std::filesystem::path recovery = m_folder / "recovery.k137";
+    ShapeStore beside(shapeFolder(recovery));
+    start = Clock::now();
+    saveDesign(loaded, recovery, beside);
+    std::cout << "first autosave " << seconds(start) << " s\n";
+    start = Clock::now();
+    saveDesign(loaded, recovery, beside);
+    std::cout << "second autosave " << seconds(start) << " s\n";
     EXPECT_EQ(copy.features().size(), doc.features().size());
 }
 

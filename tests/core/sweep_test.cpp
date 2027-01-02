@@ -301,10 +301,10 @@ TEST(Sweep, EveryKindSurvivesSaveAndLoad)
     const auto path = folder / "every-kind.k137";
     const Document doc = everyKind();
     {
-        ShapeStore shapes(shapeFolder(path));
+        ShapeStore shapes;
         saveDesign(doc, path, shapes);
     }
-    ShapeStore shapes(shapeFolder(path));
+    ShapeStore shapes;
     expectSameVolumes(recompute(loadDesign(path, shapes)), recompute(doc));
     std::filesystem::remove_all(folder);
 }
@@ -851,10 +851,10 @@ TEST(ExtrudeEnds, TaperAndEndRoundTrip)
     EXPECT_EQ(toJson(fromJson(text, shapes), shapes), text);
 }
 
-TEST(Sweep, VersionEightFixtureWritesBackUnchanged)
+TEST(Sweep, EveryKindFixtureWritesBackUnchanged)
 {
     ShapeStore shapes;
-    const std::string text = readFile(kFixtures / "every-kind-v8.k137");
+    const std::string text = readFile(kFixtures / "every-kind.k137");
     const nlohmann::json saved = nlohmann::json::parse(toJson(fromJson(text, shapes), shapes));
     test::expectSameDocument(nlohmann::json::parse(text), saved, "");
     const nlohmann::json& features = saved.at("features");
@@ -864,13 +864,13 @@ TEST(Sweep, VersionEightFixtureWritesBackUnchanged)
     EXPECT_EQ((*plane)["data"]["angle"], 30.0);
 }
 
-TEST(Sweep, VersionEightFixtureLoadsItsOffset)
+TEST(Sweep, EveryKindFixtureLoadsItsOffset)
 {
-    const auto fixture = kFixtures / "every-kind-v8.k137";
+    const auto fixture = kFixtures / "every-kind.k137";
     ASSERT_TRUE(std::filesystem::exists(fixture)) << fixture;
     ShapeStore shapes;
     const std::string text = readFile(fixture);
-    ASSERT_EQ(nlohmann::json::parse(text)["version"], 8);
+    ASSERT_EQ(nlohmann::json::parse(text)["version"], kDesignFormatVersion);
     const Document loaded = fromJson(text, shapes);
     const Model model = recompute(loaded);
     for (const Feature& feature : loaded.features()) {
@@ -887,10 +887,10 @@ TEST(Sweep, VersionEightFixtureLoadsItsOffset)
     EXPECT_TRUE(std::ranges::none_of(offset->second.joints, &sketch::OffsetJoint::tangent));
 }
 
-TEST(Sweep, VersionEightFixtureLoadsItsParameters)
+TEST(Sweep, EveryKindFixtureLoadsItsParameters)
 {
     ShapeStore shapes;
-    const std::string text = readFile(kFixtures / "every-kind-v8.k137");
+    const std::string text = readFile(kFixtures / "every-kind.k137");
     Document loaded = fromJson(text, shapes);
     ASSERT_EQ(loaded.parameters().size(), 4U);
     EXPECT_EQ(loaded.parameters()[1].name, "rim");
@@ -916,10 +916,10 @@ TEST(Sweep, VersionEightFixtureLoadsItsParameters)
     EXPECT_EQ(model.status.at(named("Extrude1").id).health, FeatureHealth::Ok);
 }
 
-TEST(Sweep, VersionEightFixtureLoadsItsProjections)
+TEST(Sweep, EveryKindFixtureLoadsItsProjections)
 {
     ShapeStore shapes;
-    const Document loaded = fromJson(readFile(kFixtures / "every-kind-v8.k137"), shapes);
+    const Document loaded = fromJson(readFile(kFixtures / "every-kind.k137"), shapes);
     const SketchFeature& data = std::get<SketchFeature>(loaded.features().back().data);
     const sketch::Sketch& s = data.sketch;
     ASSERT_EQ(data.projections.size(), 4U);

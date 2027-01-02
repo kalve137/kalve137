@@ -78,13 +78,19 @@ std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, Load
     const std::optional<std::filesystem::path> original = core::designOfVersion(path);
     if (original) {
         design->copyOf = *original;
-        design->shapes.setFolder(core::shapeFolder(*original));
     } else {
         design->path = path;
         design->onDisk = core::stampOf(path);
-        design->shapes.setFolder(core::shapeFolder(path));
     }
-    design->document = original ? core::loadVersion(path, design->shapes) : core::loadDesign(path, design->shapes);
+    const std::filesystem::path recoveryShapes = core::shapeFolder(path);
+    if (original) {
+        design->document = core::loadVersion(path, design->shapes);
+    } else if (std::filesystem::is_directory(recoveryShapes)) {
+        core::ShapeStore beside(recoveryShapes);
+        design->document = core::loadDesign(path, beside);
+    } else {
+        design->document = core::loadDesign(path, design->shapes);
+    }
     progress.check();
     progress.report(kReadShare);
     return design;

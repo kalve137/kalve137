@@ -50,6 +50,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Toolbars switch to small icons without labels in narrow windows, so every tool stays in reach
 - Finish Sketch stays visible in narrow windows, next to a button for tools that don't fit
 - Viewport lines and grid labels follow display scaling
+- Design with imports is one file to rename, copy or mail, with its imported shapes packed inside
 - Designs save in newer file format that 0.1.0 can't open. Designs from 0.1.0 don't open, message names their format
 - New Extrude or Revolve joins when it touches a body and makes new body when it touches none, until operation is chosen by hand
 - Measure shows one main number with its name and the rest below. Holes count from their centers and flat faces as planes, with closest points as second number
@@ -73,7 +74,6 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Unsaved work is autosaved when system signs out
 - Close, New and Open ask before they drop open tool that has result. Save names tool it leaves out
 - Recovery files that can't be read are kept and reported instead of deleted
-- Saving new design under name of renamed one keeps shapes of renamed design
 - Design given at launch asks before it replaces unsaved changes
 - Save asks before it replaces design file that changed outside window and keeps that file as version
 - Save asks for new place when design file was moved, renamed or its drive is gone
@@ -81,7 +81,6 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - New design under name of renamed one starts with its own version history
 - Design that is damaged or gone offers its kept versions when opening fails
 - Kept version opened by hand is a copy, so Save no longer writes over it
-- Saving design keeps imported parts that other designs in its folder use
 - Save As and Export ask before they replace file when Kalve 137 adds ending to typed name
 - STEP files import with any letters in name
 - Opening damaged design or file of another kind shows plain message
