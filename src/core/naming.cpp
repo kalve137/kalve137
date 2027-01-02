@@ -243,15 +243,6 @@ void settle(Document& document, const Model& model)
 {
     keyProfiles(document, model);
     keepSketchPlanes(document, model);
-    for (const auto& [id, numbers] : model.placeNumbers) {
-        if (Feature* feature = document.find(id)) {
-            forEachPickList(feature->data, [&](auto& list) {
-                if (!list.numbered() && list.size() == numbers.size()) {
-                    list.setNumbers(numbers);
-                }
-            });
-        }
-    }
     for (const auto& [id, refs] : model.refsNow) {
         Feature* feature = document.find(id);
         if (feature == nullptr) {
@@ -278,10 +269,10 @@ FaceRoles extrusionRoles(const SketchState& state, const gp_Vec& from, const gp_
         const gp_Pnt onPlane = point.Translated(gp_Vec(normal) * -height);
         const std::optional<gp_Pln> plane = planeOf(face);
         if (plane && std::abs(std::abs(plane->Axis().Direction().Dot(normal)) - 1.0) < kParallel) {
-            return FaceRole{std::abs(height - start) <= std::abs(height - end) ? "/start" : "/end", onPlane};
+            return std::string(std::abs(height - start) <= std::abs(height - end) ? "/start" : "/end");
         }
         const auto curve = curves.nearest(onPlane);
-        return curve ? FaceRole{"/side/c" + std::to_string(curve->first), std::nullopt} : FaceRole{};
+        return curve ? "/side/c" + std::to_string(curve->first) : std::string();
     };
 }
 
@@ -291,7 +282,7 @@ FaceRoles revolutionRoles(const SketchState& state, const gp_Ax1& axis)
     const gp_Vec normal(state.plane.Direction());
     gp_Vec across = along.Crossed(normal);
     if (across.Magnitude() < kParallel) {
-        return [](const TopoDS_Face&) { return FaceRole{}; };
+        return [](const TopoDS_Face&) { return std::string(); };
     }
     across.Normalize();
     return [along, across, axis, sketch = gp_Pln(state.plane), curves = CurveFinder(state)](const TopoDS_Face& face) {
@@ -301,22 +292,19 @@ FaceRoles revolutionRoles(const SketchState& state, const gp_Ax1& axis)
         const double radius = (offset - along * height).Magnitude();
         const gp_Pnt base = axis.Location().Translated(along * height);
         std::optional<std::pair<sketch::Id, double>> best;
-        gp_Pnt source;
         for (const double side : {1.0, -1.0}) {
-            const gp_Pnt candidate = base.Translated(across * (side * radius));
-            const auto curve = curves.nearest(candidate);
+            const auto curve = curves.nearest(base.Translated(across * (side * radius)));
             if (curve && (!best || curve->second < best->second)) {
                 best = curve;
-                source = candidate;
             }
         }
         const std::optional<gp_Pln> plane = planeOf(face);
         const bool holdsAxis = plane && std::abs(plane->Axis().Direction().Dot(axis.Direction())) < kParallel &&
                                plane->Distance(axis.Location()) < kOnPlane;
         if (holdsAxis) {
-            return FaceRole{sketch.Distance(point) < kOnPlane ? "/start" : "/end", source};
+            return std::string(sketch.Distance(point) < kOnPlane ? "/start" : "/end");
         }
-        return best ? FaceRole{"/rev/c" + std::to_string(best->first), std::nullopt} : FaceRole{};
+        return best ? "/rev/c" + std::to_string(best->first) : std::string();
     };
 }
 
@@ -324,35 +312,11 @@ geometry::FaceNames nameSolid(const TopoDS_Shape& solid, const std::vector<std::
 {
     geometry::FaceNames names;
     for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
-        const FaceRole role = roles(TopoDS::Face(it.Current()));
+        const std::string role = roles(TopoDS::Face(it.Current()));
         for (const std::string& pick : picks) {
-            names.add(it.Current(), pick + (role.part.empty() ? "/new" : role.part));
+            names.add(it.Current(), pick + (role.empty() ? "/new" : role));
         }
     }
-    return names;
-}
-
-geometry::FaceNames olderSweepNames(const TopoDS_Shape& tool, const std::string& prefix, const SketchState& state,
-                                    const PickedProfiles& picked, const FaceRoles& roles)
-{
-    geometry::FaceNames names;
-    for (TopExp_Explorer it(tool, TopAbs_FACE); it.More(); it.Next()) {
-        const FaceRole role = roles(TopoDS::Face(it.Current()));
-        if (role.part.empty()) {
-            continue;
-        }
-        const std::optional<std::size_t> profile =
-            role.capAt ? sketch::profileAt(picked.faces, state.plane, sketch::toSketch(state.plane, *role.capAt))
-                       : std::nullopt;
-        if (!profile) {
-            names.add(it.Current(), prefix + role.part);
-            continue;
-        }
-        for (const int number : picked.numbers.at(*profile)) {
-            names.add(it.Current(), prefix + role.part + "/p" + std::to_string(number));
-        }
-    }
-    names.nameRest(tool, prefix, geometry::FaceNames::Rest::Counted);
     return names;
 }
 

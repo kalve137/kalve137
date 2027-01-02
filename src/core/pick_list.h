@@ -23,13 +23,11 @@ public:
         }
     }
 
-    static PickList withoutNumbers(std::vector<Pick> picks)
+    static PickList restored(std::vector<Pick> picks, std::vector<int> numbers)
     {
         PickList list;
-        list.m_held.items = std::move(picks);
-        if (list.size() == 1) {
-            list.setNumbers({0});
-        }
+        list.m_held = {std::move(picks), std::move(numbers)};
+        list.m_next = list.afterHighest();
         return list;
     }
 
@@ -42,53 +40,20 @@ public:
     auto begin() { return m_held.items.begin(); }
     auto end() { return m_held.items.end(); }
 
-    bool numbered() const { return m_held.numbers.size() == m_held.items.size(); }
     const std::vector<int>& numbers() const { return m_held.numbers; }
-    int next() const { return std::max(m_next, static_cast<int>(size())); }
+    int next() const { return m_next; }
     int afterHighest() const { return m_held.numbers.empty() ? 0 : *std::ranges::max_element(m_held.numbers) + 1; }
 
-    void setNumbers(std::vector<int> numbers)
-    {
-        m_held.numbers = std::move(numbers);
-        raiseNext(afterHighest());
-    }
     void raiseNext(int next) { m_next = std::max(m_next, next); }
     void forgetUnusedNumbers() { m_next = afterHighest(); }
 
-    std::vector<int> numbersByPlace(const std::vector<bool>& hasPlace) const
-    {
-        if (numbered()) {
-            return m_held.numbers;
-        }
-        std::vector<int> numbers(size());
-        int number = 0;
-        for (const bool placed : {true, false}) {
-            for (std::size_t i = 0; i < numbers.size(); ++i) {
-                if (hasPlace[i] == placed) {
-                    numbers[i] = number++;
-                }
-            }
-        }
-        return numbers;
-    }
-
     void add(Pick pick)
     {
-        if (numbered()) {
-            m_held.numbers.push_back(m_next++);
-        }
+        m_held.numbers.push_back(m_next++);
         m_held.items.push_back(std::move(pick));
     }
 
-    void eraseAt(std::size_t index)
-    {
-        if (numbered()) {
-            m_held.moveTo(m_removed, index);
-            return;
-        }
-        m_next = next();
-        m_held.items.erase(m_held.items.begin() + static_cast<std::ptrdiff_t>(index));
-    }
+    void eraseAt(std::size_t index) { m_held.moveTo(m_removed, index); }
 
     const std::vector<Pick>& removed() const { return m_removed.items; }
     void bringBack(std::size_t index) { m_removed.moveTo(m_held, index); }

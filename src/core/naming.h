@@ -42,17 +42,11 @@ struct PickedProfiles {
     std::vector<std::vector<int>> numbers;
 };
 
-struct FaceRole {
-    std::string part;
-    std::optional<gp_Pnt> capAt;
-};
-using FaceRoles = std::function<FaceRole(const TopoDS_Face&)>;
+using FaceRoles = std::function<std::string(const TopoDS_Face&)>;
 
 FaceRoles extrusionRoles(const SketchState& state, const gp_Vec& from, const gp_Vec& to);
 FaceRoles revolutionRoles(const SketchState& state, const gp_Ax1& axis);
 geometry::FaceNames nameSolid(const TopoDS_Shape& solid, const std::vector<std::string>& picks, const FaceRoles& roles);
-geometry::FaceNames olderSweepNames(const TopoDS_Shape& tool, const std::string& prefix, const SketchState& state,
-                                    const PickedProfiles& picked, const FaceRoles& roles);
 geometry::FaceNames nameByIndex(const TopoDS_Shape& shape, const std::string& prefix);
 
 } // namespace kalve137::core

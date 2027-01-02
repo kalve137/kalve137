@@ -41,7 +41,6 @@ struct Body {
     int part = 0;
     std::vector<std::string> path;
     geometry::FaceNames faceNames;
-    geometry::FaceNames oldNames;
     gp_Quaternion turn;
     int turns = 0;
     std::map<std::string, NameTurns> nameTurns;
@@ -79,10 +78,8 @@ struct Model {
     std::map<FeatureId, gp_Ax1> axes;
     std::map<FeatureId, gp_Pnt> points;
     std::map<FeatureId, FeatureStatus> status;
-    std::map<FeatureId, std::vector<int>> placeNumbers;
     std::map<FeatureId, std::vector<std::optional<TopoRef>>> refsNow;
     std::set<FeatureId> foundByPlace;
-    bool keepsOldNames = false;
     FeatureTool tool;
 
     const Body* body(BodyKey key) const&;

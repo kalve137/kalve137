@@ -146,8 +146,8 @@ sketch::Sketch sketchFrom(const json& j)
             constraint.labelOffset = sketch::Vec2{xy[0], xy[1]};
         }
         constraint.sides = c.value("sides", std::vector<int>());
-        if (const auto joints = c.find("joints"); joints != c.end()) {
-            for (const json& joint : *joints) {
+        if (*kind == sketch::ConstraintKind::Offset || c.contains("joints")) {
+            for (const json& joint : c.at("joints")) {
                 constraint.joints.push_back({joint.at("point").get<int>(), joint.at("tangent").get<bool>()});
             }
         }

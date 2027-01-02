@@ -48,19 +48,3 @@ TEST(PickList, APickThatComesBackHasItsOldNumber)
     toggle(list, 70);
     EXPECT_EQ(list.numbers(), std::vector<int>{0});
 }
-
-TEST(PickList, AListWithoutNumbersKeepsItsPlacesUntilItIsNumbered)
-{
-    auto list = PickList<int>::withoutNumbers({70, 80, 90});
-    EXPECT_FALSE(list.numbered());
-    EXPECT_EQ(list.numbersByPlace({true, true, true}), (std::vector<int>{0, 1, 2}));
-    EXPECT_EQ(list.numbersByPlace({false, true, true}), (std::vector<int>{2, 0, 1}));
-    list.setNumbers({2, 0, 1});
-    list.add(100);
-    EXPECT_EQ(list.numbers(), (std::vector<int>{2, 0, 1, 3}));
-
-    auto shrunk = PickList<int>::withoutNumbers({70, 80});
-    shrunk.clear();
-    shrunk.add(90);
-    EXPECT_EQ(shrunk.numbers(), std::vector<int>{2});
-}

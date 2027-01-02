@@ -34,9 +34,6 @@ ProfileRef profilesFrom(const nlohmann::json& j);
 template <typename Pick>
 void putNumbers(nlohmann::json& j, const std::string& key, const PickList<Pick>& list)
 {
-    if (!list.numbered()) {
-        return;
-    }
     const bool readsTheSameWithout = list.size() == 1 && list.next() == 1;
     if (!list.empty() && !readsTheSameWithout) {
         j[key + "_numbers"] = list.numbers();
@@ -50,20 +47,20 @@ template <typename Pick>
 PickList<Pick> pickListFrom(const nlohmann::json& j, const std::string& key, std::vector<Pick> picks)
 {
     constexpr int kHighestNumber = 1'000'000'000;
-    auto list = PickList<Pick>::withoutNumbers(std::move(picks));
-    if (const auto stored = j.find(key + "_numbers"); stored != j.end()) {
-        auto numbers = stored->get<std::vector<int>>();
-        const std::set<int> given(numbers.begin(), numbers.end());
-        if (numbers.size() != list.size() || given.size() != numbers.size() ||
-            (!given.empty() && (*given.begin() < 0 || *given.rbegin() > kHighestNumber))) {
-            throw std::runtime_error("The design file is damaged: picks and their numbers don't match");
-        }
-        list.setNumbers(std::move(numbers));
+    std::vector<int> numbers(picks.size(), 0);
+    if (picks.size() > 1 || j.contains(key + "_numbers")) {
+        numbers = j.at(key + "_numbers").get<std::vector<int>>();
+    }
+    const std::set<int> given(numbers.begin(), numbers.end());
+    if (numbers.size() != picks.size() || given.size() != numbers.size() ||
+        (!given.empty() && (*given.begin() < 0 || *given.rbegin() > kHighestNumber))) {
+        throw std::runtime_error("The design file is damaged: picks and their numbers don't match");
     }
     const int next = j.value(key + "_next", 0);
     if (next < 0 || next > kHighestNumber) {
         throw std::runtime_error("The design file is damaged: a pick number is out of range");
     }
+    auto list = PickList<Pick>::restored(std::move(picks), std::move(numbers));
     list.raiseNext(next);
     return list;
 }

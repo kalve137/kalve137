@@ -165,7 +165,7 @@ private:
     void buildFeature(const Feature& feature, const ExtrudeFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
+        const PickedProfiles picked = pickedProfiles(state, data.profiles);
         const gp_Vec normal(state.plane.Direction());
         gp_Vec from(0.0, 0.0, 0.0);
         gp_Vec to = normal * data.distance;
@@ -202,7 +202,7 @@ private:
             geometry::extrude(picked.faces, from, to, data.taperDegrees * std::numbers::pi / 180.0);
         std::vector<TopoDS_Shape> caps;
         std::ranges::transform(prisms, std::back_inserter(caps), &geometry::Swept::cap);
-        const auto [tool, toolNames] = joinSwept(feature.id, prisms, state, picked, extrusionRoles(state, from, to));
+        const auto [tool, toolNames] = joinSwept(feature.id, prisms, picked, extrusionRoles(state, from, to));
         m_model.tool = {.feature = feature.id, .shape = tool, .caps = std::move(caps)};
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
         if (m_notes.byPlace > 0) {
@@ -210,9 +210,9 @@ private:
         }
     }
 
-    std::pair<TopoDS_Shape, ToolNames> joinSwept(FeatureId id, const std::vector<geometry::Swept>& solids,
-                                                 const SketchState& state, const PickedProfiles& picked,
-                                                 const FaceRoles& roles) const
+    static std::pair<TopoDS_Shape, geometry::FaceNames> joinSwept(FeatureId id,
+                                                                  const std::vector<geometry::Swept>& solids,
+                                                                  const PickedProfiles& picked, const FaceRoles& roles)
     {
         std::vector<TopoDS_Shape> shapes;
         std::vector<geometry::FaceNames> names;
@@ -224,12 +224,7 @@ private:
             shapes.push_back(solid.shape);
             names.push_back(nameSolid(solid.shape, picks, roles));
         }
-        auto [tool, now] = joinNamed(id, shapes, names);
-        ToolNames toolNames{.now = std::move(now), .old = {}};
-        if (m_model.keepsOldNames) {
-            toolNames.old = olderSweepNames(tool, namePrefix(id), state, picked, roles);
-        }
-        return {tool, std::move(toolNames)};
+        return joinNamed(id, shapes, names);
     }
 
     double distanceToObject(const ExtrudeFeature& data, const gp_Ax3& sketchPlane)
@@ -302,11 +297,11 @@ private:
     void buildFeature(const Feature& feature, const RevolveFeature& data)
     {
         const SketchState& state = sketchState(data.profiles.sketch);
-        const PickedProfiles picked = pickedProfiles(feature.id, state, data.profiles);
+        const PickedProfiles picked = pickedProfiles(state, data.profiles);
         const gp_Ax1 axis = resolveAxis(data.axis);
         const double angle = std::clamp(data.angleDegrees, 0.0, 360.0) * std::numbers::pi / 180.0;
-        const auto [tool, toolNames] = joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), state,
-                                                 picked, revolutionRoles(state, axis));
+        const auto [tool, toolNames] =
+            joinSwept(feature.id, geometry::revolve(picked.faces, axis, angle), picked, revolutionRoles(state, axis));
         applyOperation(feature.id, data.bodyName, data.operation, tool, toolNames);
     }
 
@@ -344,8 +339,7 @@ private:
             const geometry::FaceNames names =
                 nameByIndex(part.shape, namePrefix(feature.id) + "/part" + std::to_string(i));
             m_model.bodies.push_back({feature.id, part.name, part.shape, part.color, part.faceColors,
-                                      static_cast<int>(i), part.path, names,
-                                      m_model.keepsOldNames ? names : geometry::FaceNames()});
+                                      static_cast<int>(i), part.path, names});
         }
     }
 
@@ -404,7 +398,7 @@ private:
                     axes.emplace_back(sketch::toWorld(state.plane, point->pos), drill);
                 }
             }
-            numbers = numbersOf(feature.id, data.sketchPoints, found);
+            numbers = data.sketchPoints.numbers();
         } else {
             ShapeAncestors shapes(m_model.bodies);
             for (const TopoRef& ref : data.facePoints) {
@@ -415,7 +409,7 @@ private:
                     axes.push_back(*axis);
                 }
             }
-            numbers = numbersOf(feature.id, data.facePoints, found);
+            numbers = data.facePoints.numbers();
         }
         const auto lost = std::ranges::count(found, false);
         if (axes.empty()) {
@@ -454,11 +448,7 @@ private:
             }
             own.nameRest(holes.back(), pick);
         }
-        auto [tool, now] = joinNamed(feature.id, holes, names);
-        ToolNames toolNames{.now = std::move(now), .old = {}};
-        if (m_model.keepsOldNames) {
-            toolNames.old = nameByIndex(tool, namePrefix(feature.id) + "/hole");
-        }
+        const auto [tool, toolNames] = joinNamed(feature.id, holes, names);
         applyTool(feature.id, tool, toolNames, geometry::cut, "The hole misses every body");
         if (data.sketch == 0) {
             warnAboutPicks(feature.id, static_cast<std::size_t>(lost), "hole positions");
@@ -482,7 +472,7 @@ private:
         for (const MovedBody& moved : data.bodies) {
             found.push_back(m_model.body(moved.key) != nullptr);
         }
-        const std::vector<int> numbers = numbersOf(feature.id, data.bodies, found);
+        const std::vector<int>& numbers = data.bodies.numbers();
         for (std::size_t i = 0; i < found.size(); ++i) {
             if (!found[i]) {
                 continue;
@@ -591,27 +581,12 @@ private:
         return it->second;
     }
 
-    template <typename Pick>
-    std::vector<int> numbersOf(FeatureId id, const PickList<Pick>& list, const std::vector<bool>& hasPlace)
-    {
-        std::vector<int> numbers = list.numbersByPlace(hasPlace);
-        if (!list.numbered()) {
-            m_model.placeNumbers.insert_or_assign(id, numbers);
-        }
-        return numbers;
-    }
-
-    PickedProfiles pickedProfiles(FeatureId id, const SketchState& state, const ProfileRef& ref)
+    static PickedProfiles pickedProfiles(const SketchState& state, const ProfileRef& ref)
     {
         if (ref.seeds.empty()) {
             throw FeatureError("No profiles selected");
         }
         const std::vector<std::optional<std::size_t>> found = resolveProfiles(state, ref.seeds.items());
-        std::vector<bool> isFirst;
-        for (auto it = found.begin(); it != found.end(); ++it) {
-            isFirst.push_back(!*it || std::find(found.begin(), it, *it) == it);
-        }
-        const std::vector<int> numbers = numbersOf(id, ref.seeds, isFirst);
         if (std::ranges::any_of(found, [](const auto& index) { return !index; })) {
             throw FeatureError("A profile this feature uses no longer exists");
         }
@@ -623,9 +598,7 @@ private:
                 picked.faces.push_back(state.profiles[*found[i]]);
                 picked.numbers.emplace_back();
             }
-            if (added || ref.seeds.numbered()) {
-                picked.numbers[place->second].push_back(numbers[i]);
-            }
+            picked.numbers[place->second].push_back(ref.seeds.numbers()[i]);
         }
         return picked;
     }
@@ -701,13 +674,12 @@ private:
     }
 
     void applyOperation(FeatureId id, const std::string& bodyName, Operation op, const TopoDS_Shape& tool,
-                        const ToolNames& toolNames)
+                        const geometry::FaceNames& toolNames)
     {
         auto& bodies = m_model.bodies;
         const auto addBody = [&] {
             Body body{id, bodyName, tool};
-            body.faceNames = toolNames.now;
-            body.oldNames = toolNames.old;
+            body.faceNames = toolNames;
             bodies.push_back(std::move(body));
         };
         switch (op) {
@@ -755,8 +727,7 @@ private:
                 BRepTools_History history;
                 const TopoDS_Shape fused =
                     onBody(absorbed, [&] { return geometry::fuse(first.shape, absorbed.shape, &history); });
-                reshape(first, fused, history, id, absorbed.shape,
-                        {.now = absorbed.faceNames, .old = absorbed.oldNames});
+                reshape(first, fused, history, id, absorbed.shape, absorbed.faceNames);
                 followColors(absorbed, fused, history);
                 first.faceColors.merge(absorbed.faceColors);
                 first.joined.merge(absorbed.joined);
@@ -793,7 +764,7 @@ private:
         }
     }
 
-    void applyTool(FeatureId id, const TopoDS_Shape& tool, const ToolNames& toolNames, ToolOperation op,
+    void applyTool(FeatureId id, const TopoDS_Shape& tool, const geometry::FaceNames& toolNames, ToolOperation op,
                    const char* missed)
     {
         auto& bodies = m_model.bodies;
@@ -803,8 +774,7 @@ private:
             if (reaches(tool, *body, open)) {
                 BRepTools_History history;
                 const TopoDS_Shape result = onBody(*body, [&] { return op(body->shape, tool, &history); });
-                reshape(*body, result, history, id, tool,
-                        {.now = toolNames.now.marked(copyMark(body->key())), .old = toolNames.old});
+                reshape(*body, result, history, id, tool, toolNames.marked(copyMark(body->key())));
                 body->joinedBeforeCut.insert_or_assign({id, body->key()}, body->joined);
                 any = true;
                 if (!geometry::holdsSolid(body->shape)) {
@@ -1011,7 +981,6 @@ Model recompute(const Document& document, FaceLookup* lookup, const std::functio
 {
     const auto start = std::chrono::steady_clock::now();
     Model model;
-    model.keepsOldNames = holdsOlderNames(document);
     Builder builder(model, lookup);
     const auto& features = document.features();
     std::size_t failed = 0;
