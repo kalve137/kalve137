@@ -77,11 +77,16 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Design given at launch asks before it replaces unsaved changes
 - Save asks before it replaces design file that changed outside window and keeps that file as version
 - Save asks for new place when design file was moved, renamed or its drive is gone
+- Close, New and Open ask when saved design file is gone or was changed outside window
 - New design under name of renamed one starts with its own version history
+- Design that is damaged or gone offers its kept versions when opening fails
+- Kept version opened by hand is a copy, so Save no longer writes over it
 - Saving design keeps imported parts that other designs in its folder use
 - Save As and Export ask before they replace file when Kalve 137 adds ending to typed name
 - STEP files import with any letters in name
 - Opening damaged design or file of another kind shows plain message
+- Design with value out of range opens and the feature that holds it fails with allowed range
+- Save checks that design can be opened again before it replaces file
 - STL exports to folders and files with any letters in name
 - Log file is written with any letters in Windows user name
 - Default buttons are highlighted, including Save Zip and Restore

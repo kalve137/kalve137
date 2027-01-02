@@ -3,8 +3,9 @@
 
 #pragma once
 
+#include "core/files.h"
+
 #include <cstddef>
-#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <vector>
@@ -19,18 +20,11 @@ struct Version {
     std::filesystem::path path;
 };
 
-struct FileStamp {
-    std::uintmax_t size = 0;
-    std::filesystem::file_time_type time;
-
-    bool operator==(const FileStamp&) const = default;
-};
-
 bool isDesign(const std::filesystem::path& file);
 
-std::optional<FileStamp> stampOf(const std::filesystem::path& file);
-
 std::filesystem::path historyFolder(const std::filesystem::path& design);
+
+std::optional<std::filesystem::path> designOfVersion(const std::filesystem::path& file);
 
 void archiveVersion(const std::filesystem::path& design, std::size_t keep = kKeptVersions);
 

@@ -14,7 +14,9 @@
 
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -72,9 +74,14 @@ std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, Load
                                  " is neither a design nor a STEP file, Kalve 137 opens .k137, .step and .stp");
     }
     auto design = std::make_unique<LoadedDesign>();
-    design->path = path;
-    design->onDisk = core::stampOf(path);
-    design->shapes.setFolder(core::shapeFolder(path));
+    if (const std::optional<std::filesystem::path> original = core::designOfVersion(path)) {
+        design->copyOf = *original;
+        design->shapes.setFolder(core::shapeFolder(*original));
+    } else {
+        design->path = path;
+        design->onDisk = core::stampOf(path);
+        design->shapes.setFolder(core::shapeFolder(path));
+    }
     design->document = core::loadDesign(path, design->shapes);
     progress.check();
     progress.report(kReadShare);

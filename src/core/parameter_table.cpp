@@ -206,18 +206,28 @@ std::string valueText(double exact, Quantity quantity)
     return formatNumber(number);
 }
 
-std::string constraintLabel(const Feature& feature, const sketch::Constraint& constraint)
+std::string constraintName(const Feature& feature, const sketch::Constraint& constraint)
 {
     std::string kind(sketch::toString(constraint.kind));
     std::ranges::replace(kind, '_', ' ');
+    return feature.name + " " + kind;
+}
+
+std::string constraintLabel(const Feature& feature, const sketch::Constraint& constraint)
+{
     const Quantity quantity = constraint.kind == sketch::ConstraintKind::Angle ? Quantity::Angle : Quantity::Length;
-    return feature.name + " " + kind + " " + valueText(constraint.value, quantity);
+    return constraintName(feature, constraint) + " " + valueText(constraint.value, quantity);
+}
+
+bool isWhole(double number)
+{
+    return std::abs(number - std::round(number)) <= kSameNumber;
 }
 
 std::optional<ExpressionError> refusal(const Slot& slot, double number, const std::string& label)
 {
     const std::string range = valueText(slot.minimum, slot.quantity) + " to " + valueText(slot.maximum, slot.quantity);
-    if (slot.quantity == Quantity::Count && !(std::abs(number - std::round(number)) <= kSameNumber)) {
+    if (slot.quantity == Quantity::Count && !isWhole(number)) {
         return ExpressionError{"stamp", label + " takes a whole number, not " + formatNumber(number),
                                "Use a whole number from " + range};
     }
@@ -233,7 +243,8 @@ std::optional<ExpressionError> refusal(const Slot& slot, double number, const st
 void write(const Slot& slot, double number)
 {
     if (slot.count != nullptr) {
-        *slot.count = static_cast<int>(std::lround(number));
+        constexpr double kHighestCount = 1e9;
+        *slot.count = static_cast<int>(std::lround(std::clamp(number, -kHighestCount, kHighestCount)));
     } else if (slot.keepSign && *slot.value < 0.0) {
         *slot.value = -number;
     } else {
@@ -252,6 +263,27 @@ double numberIn(const Slot& slot)
 bool sameNumber(double a, double b)
 {
     return std::abs(a - b) <= kSameNumber * std::max(1.0, std::abs(a));
+}
+
+std::optional<double> storedNumber(const Document& document, const FieldRef& field)
+{
+    const Feature* feature = document.find(field.feature);
+    if (feature == nullptr) {
+        return std::nullopt;
+    }
+    std::optional<Slot> slot;
+    std::optional<FeatureData> data;
+    std::optional<sketch::Constraint> constraint;
+    if (field.constraint == 0) {
+        data = feature->data;
+        slot = slotOf(*data, field.key);
+    } else if (const auto* sketch = std::get_if<SketchFeature>(&feature->data)) {
+        if (const sketch::Constraint* found = sketch->sketch.constraint(field.constraint)) {
+            constraint = *found;
+            slot = slotOf(*constraint);
+        }
+    }
+    return slot ? std::optional(numberIn(*slot)) : std::nullopt;
 }
 
 std::vector<std::string> namesIn(std::string_view text)
@@ -368,7 +400,7 @@ std::optional<ExpressionError> reorder(std::vector<Parameter>& parameters, std::
 
 std::optional<ExpressionError> commit(Document& document, Document candidate)
 {
-    if (std::optional<ExpressionError> error = applyParameters(candidate)) {
+    if (std::optional<ExpressionError> error = applyParameters(candidate, &document)) {
         return error;
     }
     document = std::move(candidate);
@@ -413,7 +445,7 @@ ExpressionError damaged(const std::string& label, const std::string& text, const
     return {"stored", label + " stores '" + text + "' instead of '" + canonical + "'", {}};
 }
 
-std::optional<ExpressionError> stampAll(Document& document, bool exact)
+std::optional<ExpressionError> stampAll(Document& document, bool exact, const Document* before)
 {
     Table table = evaluateTable(document);
     if (table.error) {
@@ -435,7 +467,14 @@ std::optional<ExpressionError> stampAll(Document& document, bool exact)
     };
     std::vector<Stamp> stamps;
     const ExpressionScope scope{&table.values, {}};
-    const auto stampOf = [&](const Slot& slot, std::string& text, const std::string& label) {
+    const auto keepsOutOfRange = [&](const Slot& slot, double number, const FieldRef& field) {
+        if (!std::isfinite(number) || (slot.quantity == Quantity::Count && !isWhole(number))) {
+            return false;
+        }
+        const std::optional<double> earlier = before != nullptr ? storedNumber(*before, field) : std::nullopt;
+        return exact || (earlier && sameNumber(number, *earlier));
+    };
+    const auto stampOf = [&](const Slot& slot, std::string& text, const std::string& label, const FieldRef& field) {
         const ExpressionResult result = evaluateField(text, slot.quantity, scope);
         if (!result.ok()) {
             return std::optional(labelled(label, *result.error));
@@ -443,7 +482,8 @@ std::optional<ExpressionError> stampAll(Document& document, bool exact)
         if (exact && (result.names.empty() || result.canonical != text)) {
             return std::optional(damaged(label, text, result.names.empty() ? std::string() : result.canonical));
         }
-        if (std::optional<ExpressionError> refused = refusal(slot, result.value, label)) {
+        std::optional<ExpressionError> refused = refusal(slot, result.value, label);
+        if (refused && !keepsOutOfRange(slot, result.value, field)) {
             return refused;
         }
         stamps.push_back({slot, result.value, &text, result.canonical});
@@ -460,7 +500,7 @@ std::optional<ExpressionError> stampAll(Document& document, bool exact)
             if (!slot) {
                 return ExpressionError{"field", feature.name + " has no value called " + key, {}};
             }
-            if (std::optional<ExpressionError> error = stampOf(*slot, text, fieldLabel(feature, key))) {
+            if (std::optional<ExpressionError> error = stampOf(*slot, text, fieldLabel(feature, key), {id, key})) {
                 return error;
             }
         }
@@ -481,7 +521,8 @@ std::optional<ExpressionError> stampAll(Document& document, bool exact)
             if (!slot) {
                 return ExpressionError{"field", label + " takes no expression", {}};
             }
-            if (std::optional<ExpressionError> error = stampOf(*slot, constraint.expression, label)) {
+            if (std::optional<ExpressionError> error =
+                    stampOf(*slot, constraint.expression, label, {id, {}, constraintId})) {
                 return error;
             }
         }
@@ -503,14 +544,14 @@ std::optional<ExpressionError> stampAll(Document& document, bool exact)
 
 } // namespace
 
-std::optional<ExpressionError> applyParameters(Document& document)
+std::optional<ExpressionError> applyParameters(Document& document, const Document* before)
 {
-    return stampAll(document, false);
+    return stampAll(document, false, before);
 }
 
 std::optional<ExpressionError> applyStoredParameters(Document& document)
 {
-    return stampAll(document, true);
+    return stampAll(document, true, nullptr);
 }
 
 void reconcileExpressions(const Document& before, Document& after)
@@ -586,6 +627,34 @@ std::optional<ParameterValues> parameterValues(const Document& document)
         return std::nullopt;
     }
     return std::move(table.values);
+}
+
+std::optional<std::string> valueOutOfRange(const Feature& feature)
+{
+    const auto check = [](const std::optional<Slot>& slot, const std::string& label) -> std::optional<std::string> {
+        const std::optional<ExpressionError> refused = slot ? refusal(*slot, numberIn(*slot), label) : std::nullopt;
+        return refused ? std::optional(refused->message + ". " + refused->hint) : std::nullopt;
+    };
+    if (!feature.expressions.empty()) {
+        FeatureData data = feature.data;
+        for (const auto& [key, text] : feature.expressions) {
+            if (std::optional<std::string> problem = check(slotOf(data, key), fieldLabel(feature, key))) {
+                return problem;
+            }
+        }
+    }
+    if (const auto* data = std::get_if<SketchFeature>(&feature.data)) {
+        for (const auto& [id, stored] : data->sketch.constraints()) {
+            if (stored.expression.empty()) {
+                continue;
+            }
+            sketch::Constraint constraint = stored;
+            if (std::optional<std::string> problem = check(slotOf(constraint), constraintName(feature, stored))) {
+                return problem;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<ExpressionError> checkNewParameterName(const Document& document, std::string_view name)

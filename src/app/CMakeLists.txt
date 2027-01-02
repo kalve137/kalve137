@@ -67,10 +67,13 @@ add_library(kalve137_app STATIC
     shell/bench_orbit_sketch.cpp
     shell/command_search.cpp
     shell/command_search.h
+    shell/file_prompts.cpp
+    shell/file_prompts.h
     shell/main_window.cpp
     shell/main_window.h
     shell/main_window_widgets.cpp
     shell/main_window_commands.cpp
+    shell/main_window_exchange.cpp
     shell/main_window_files.cpp
     shell/main_window_help.cpp
     shell/main_window_modes.cpp

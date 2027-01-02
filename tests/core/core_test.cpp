@@ -1372,18 +1372,19 @@ TEST(Serialization, RejectsDuplicateFeatureIds)
     EXPECT_THROW(fromJson(design.dump(), shapes), std::runtime_error);
 }
 
-TEST(Serialization, RejectsOversizedPatterns)
+TEST(Serialization, AnOversizedPatternFailsAndTheDesignOpens)
 {
     Document doc = blockWithHole();
     PatternFeature pattern;
     pattern.body = {doc.features()[1].id, 0};
     pattern.count = kMaxPatternCount;
-    doc.add(pattern);
+    const FeatureId row = doc.add(pattern);
     ShapeStore shapes;
     nlohmann::json design = nlohmann::json::parse(toJson(doc, shapes));
-    EXPECT_NO_THROW(fromJson(design.dump(), shapes));
     design["features"].back()["data"]["count"] = 2000000000;
-    EXPECT_THROW(fromJson(design.dump(), shapes), std::runtime_error);
+    const FeatureStatus status = recompute(fromJson(design.dump(), shapes)).status.at(row);
+    EXPECT_EQ(status.health, FeatureHealth::Failed);
+    EXPECT_EQ(status.message, "A pattern makes at most 100 copies");
 }
 
 TEST(Recompute, FailedFeatureLeavesEveryBodyUnchanged)

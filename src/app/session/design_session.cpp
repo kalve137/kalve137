@@ -66,7 +66,7 @@ DesignSession::tryEdit(const QString& label,
     std::optional<core::ExpressionError> error = change(candidate);
     if (!error) {
         core::reconcileExpressions(m_document, candidate);
-        error = core::applyParameters(candidate);
+        error = core::applyParameters(candidate, &m_document);
     }
     if (error) {
         K137_INFO(App, "Edit refused: {}: {}", label.toStdString(), error->message);
@@ -89,7 +89,6 @@ DesignSession::tryEdit(const QString& label,
         jump();
     }
     rebuild();
-    emit fileStateChanged();
     return std::nullopt;
 }
 
@@ -112,7 +111,6 @@ void DesignSession::undo()
     m_undo.undo(m_document);
     jump();
     rebuild();
-    emit fileStateChanged();
 }
 
 void DesignSession::redo()
@@ -124,13 +122,13 @@ void DesignSession::redo()
     m_undo.redo(m_document);
     jump();
     rebuild();
-    emit fileStateChanged();
 }
 
 void DesignSession::reset(core::Document document, std::filesystem::path path)
 {
     m_document = std::move(document);
     m_path = std::move(path);
+    m_copyOf.clear();
     m_onDisk = core::stampOf(m_path);
     K137_INFO(App, "Design reset to {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
@@ -139,7 +137,6 @@ void DesignSession::reset(core::Document document, std::filesystem::path path)
     m_visibilityUnsaved = false;
     jump();
     rebuild();
-    emit fileStateChanged();
     emit visibilityChanged();
 }
 
@@ -147,6 +144,7 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
 {
     m_document = std::move(design.document);
     m_path = std::move(design.path);
+    m_copyOf = std::move(design.copyOf);
     m_onDisk = design.onDisk;
     K137_INFO(App, "Design replaced by {} with {} features", m_path.empty() ? "a new design" : log::utf8(m_path),
               m_document.features().size());
@@ -161,14 +159,14 @@ void DesignSession::adopt(LoadedDesign& design, bool dirty)
     m_model = std::move(design.model);
     m_recomputeMs = design.recomputeMs;
     publish();
-    emit fileStateChanged();
     emit visibilityChanged();
 }
 
-void DesignSession::markSaved(std::filesystem::path path)
+void DesignSession::markSaved(std::filesystem::path path, std::optional<core::FileStamp> written)
 {
     m_path = std::move(path);
-    m_onDisk = core::stampOf(m_path);
+    m_copyOf.clear();
+    m_onDisk = written ? written : core::stampOf(m_path);
     m_undo.markSaved();
     m_visibilityUnsaved = false;
     emit fileStateChanged();
@@ -182,10 +180,7 @@ bool DesignSession::isChangedOutside() const
 
 QString DesignSession::displayName() const
 {
-    if (m_path.empty()) {
-        return tr("Untitled");
-    }
-    return toQString(m_path.stem());
+    return homePath().empty() ? tr("Untitled") : toQString(homePath().stem());
 }
 
 gp_Ax3 DesignSession::sketchPlane(core::FeatureId sketch) const
@@ -204,8 +199,8 @@ void DesignSession::setVisible(core::FeatureId id, bool visible)
         return;
     }
     m_document.visibility().features[id] = visible;
-    emit visibilityChanged();
     markVisibilityUnsaved();
+    emit visibilityChanged();
 }
 
 void DesignSession::setBodyVisible(core::BodyKey key, bool visible)
@@ -229,8 +224,8 @@ void DesignSession::setBodiesVisible(const std::vector<core::BodyKey>& keys, boo
         changed.push_back(key);
     }
     if (!changed.empty()) {
-        emit bodiesVisibilityChanged(changed, visible);
         markVisibilityUnsaved();
+        emit bodiesVisibilityChanged(changed, visible);
     }
 }
 
@@ -240,8 +235,8 @@ void DesignSession::setOriginVisible(bool visible)
         return;
     }
     m_document.visibility().origin = visible;
-    emit visibilityChanged();
     markVisibilityUnsaved();
+    emit visibilityChanged();
 }
 
 void DesignSession::markVisibilityUnsaved()
@@ -274,6 +269,7 @@ void DesignSession::publish()
             K137_WARN(Core, "{} failed: {}", feature.name, status.message);
         }
     }
+    emit fileStateChanged();
     emit changed();
 }
 

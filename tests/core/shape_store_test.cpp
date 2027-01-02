@@ -20,7 +20,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -62,6 +65,11 @@ std::size_t fileCount(const std::filesystem::path& folder)
         count += entry.is_regular_file() ? 1 : 0;
     }
     return count;
+}
+
+void setHoursOld(const std::filesystem::path& file)
+{
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(2));
 }
 
 class ShapeStoreTest : public ::testing::Test {
@@ -186,6 +194,75 @@ TEST_F(ShapeStoreTest, ManyPartsKeepTheDesignSmall)
     EXPECT_EQ(peekDesign(m_design).shapes.size(), static_cast<std::size_t>(kManyParts));
 }
 
+TEST_F(ShapeStoreTest, SaveRefusesWhatItCannotReadBack)
+{
+    ShapeStore shapes(shapeFolder(m_design));
+    Document doc = importOf(1);
+    saveDesign(doc, m_design, shapes);
+    const std::string saved = readFile(m_design);
+    doc.add(OffsetFaceFeature{{gp_Pnt(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0)}, 2.0});
+    EXPECT_THROW(saveDesign(doc, m_design, shapes), std::runtime_error);
+    EXPECT_EQ(readFile(m_design), saved);
+}
+
+TEST_F(ShapeStoreTest, ASaveForcesEveryNewFileToDiskAndLeavesNoRest)
+{
+    std::vector<std::filesystem::path> forced;
+    observeWrites([&](WriteStep step, const std::filesystem::path& file) {
+        if (step == WriteStep::Forced) {
+            forced.push_back(file);
+        }
+    });
+    ShapeStore shapes(shapeFolder(m_design));
+    const std::optional<FileStamp> written = saveDesign(importOf(2), m_design, shapes);
+    EXPECT_EQ(written, stampOf(m_design));
+    ASSERT_EQ(forced.size(), 3U);
+    EXPECT_EQ(forced.back(), m_design) << "The design names shapes that may not be on disk yet";
+    saveDesign(importOf(2), m_design, shapes);
+    EXPECT_EQ(forced.size(), 4U) << "Unchanged shapes are written again";
+
+    const std::string saved = readFile(m_design);
+    observeWrites([](WriteStep, const std::filesystem::path&) { throw std::runtime_error("The disk is full"); });
+    EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error);
+    observeWrites({});
+    EXPECT_FALSE(saveDesign(importOf(1), m_design, shapes, [] { return false; }));
+    EXPECT_EQ(readFile(m_design), saved);
+    EXPECT_EQ(fileCount(m_folder), 1U) << "A write that failed leaves its file";
+}
+
+TEST_F(ShapeStoreTest, PruningSparesTheShapesOfASaveInProgress)
+{
+    const auto makeOld = [this] {
+        for (const auto& entry : std::filesystem::directory_iterator(shapeFolder(m_design))) {
+            setHoursOld(entry.path());
+        }
+    };
+    {
+        ShapeStore shapes(shapeFolder(m_design));
+        saveDesign(importOf(3), m_design, shapes);
+        saveDesign(importOf(1), m_design, shapes);
+    }
+    for (const bool known : {false, true}) {
+        SCOPED_TRACE(known ? "known shapes" : "shapes on disk");
+        ShapeStore shapes(shapeFolder(m_design));
+        const Document doc = importOf(4);
+        if (known) {
+            shapes.put(std::get<ImportFeature>(doc.features().front().data).parts[2].shape);
+        }
+        makeOld();
+        observeWrites([this](WriteStep step, const std::filesystem::path& file) {
+            if (step == WriteStep::Forced && file == m_design) {
+                pruneShapes(m_design);
+            }
+        });
+        saveDesign(doc, m_design, shapes);
+        observeWrites({});
+        ShapeStore reopened(shapeFolder(m_design));
+        EXPECT_NO_THROW(loadDesign(m_design, reopened)) << "Another window took the shapes of a save";
+        saveDesign(importOf(1), m_design, shapes);
+    }
+}
+
 TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
 {
     ShapeStore shapes(shapeFolder(m_design));
@@ -199,8 +276,17 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
     saveDesign(doc, m_design, shapes);
     std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
     writeFileAtomically(orphan, "unused");
+    setHoursOld(orphan);
+
+    std::filesystem::path rest = m_design;
+    rest += ".1234.saving";
+    writeFileAtomically(rest, "left by a crash");
+    pruneShapes(m_design);
+    EXPECT_TRUE(std::filesystem::exists(rest)) << "Another window may still write it";
+    setHoursOld(rest);
 
     pruneShapes(m_design);
+    EXPECT_FALSE(std::filesystem::exists(rest));
     EXPECT_FALSE(std::filesystem::exists(orphan));
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u);
     ShapeStore reopened(shapeFolder(m_design));
@@ -209,6 +295,11 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesVersionsUse)
     }
 
     std::filesystem::remove_all(historyFolder(m_design));
+    pruneShapes(m_design);
+    EXPECT_EQ(fileCount(shapeFolder(m_design)), 3u) << "Shapes went before another window could name them";
+    for (const auto& entry : std::filesystem::directory_iterator(shapeFolder(m_design))) {
+        setHoursOld(entry.path());
+    }
     pruneShapes(m_design);
     EXPECT_EQ(fileCount(shapeFolder(m_design)), 1u);
 }
@@ -221,6 +312,7 @@ TEST_F(ShapeStoreTest, PruningKeepsShapesOfOtherDesignsInTheFolder)
     saveDesign(importOf(1), m_design, shapes);
     const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
     writeFileAtomically(orphan, "unused");
+    setHoursOld(orphan);
     const std::filesystem::path unreadable = m_folder / "newer.k137";
     writeFileAtomically(unreadable, "not a design");
 
@@ -250,7 +342,10 @@ TEST_F(ShapeStoreTest, VersionsAndShapesSurviveNamesWithAnyLetters)
     }
     const std::filesystem::path orphan = shapeFolder(m_design) / "0000000000000000-0.brep";
     writeFileAtomically(orphan, "unused");
-    writeFileAtomically(shapeFolder(m_design) / (name.native() + orphan.extension().native()), "unused");
+    setHoursOld(orphan);
+    const std::filesystem::path named = shapeFolder(m_design) / (name.native() + orphan.extension().native());
+    writeFileAtomically(named, "unused");
+    setHoursOld(named);
 
     pruneShapes(m_design);
     EXPECT_FALSE(std::filesystem::exists(orphan));

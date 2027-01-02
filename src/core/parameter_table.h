@@ -23,10 +23,11 @@ inline constexpr std::string_view kSketchAngleHint = "Angles go from above 0 to 
 
 bool takesExpression(sketch::ConstraintKind kind);
 
-std::optional<ExpressionError> applyParameters(Document& document);
+std::optional<ExpressionError> applyParameters(Document& document, const Document* before = nullptr);
 std::optional<ExpressionError> applyStoredParameters(Document& document);
 void reconcileExpressions(const Document& before, Document& after);
 std::optional<ParameterValues> parameterValues(const Document& document);
+std::optional<std::string> valueOutOfRange(const Feature& feature);
 
 std::optional<ExpressionError> addParameter(Document& document, const std::string& name, std::string_view expression);
 std::optional<ExpressionError> setParameterExpression(Document& document, std::string_view name,

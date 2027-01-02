@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -199,6 +200,28 @@ TEST_F(DesignSessionTest, UndoBackToTheSaveIsSavedAgain)
     m_session.setOriginVisible(true);
     m_session.undo();
     EXPECT_TRUE(m_session.isDirty()) << "Undo keeps visibility, so the file still differs";
+}
+
+TEST_F(DesignSessionTest, AnEditThatFailsToDrawIsStillAutosaved)
+{
+    const auto draw = QObject::connect(&m_session, &DesignSession::changed,
+                                       [] { throw std::runtime_error("The graphics card is gone"); });
+    const auto drawBodies = QObject::connect(&m_session, &DesignSession::bodiesVisibilityChanged,
+                                             [] { throw std::runtime_error("The graphics card is gone"); });
+    int told = 0;
+    QObject::connect(&m_session, &DesignSession::fileStateChanged, [&] { told += m_session.isDirty() ? 1 : 0; });
+    EXPECT_THROW(movePin(), std::runtime_error);
+    EXPECT_EQ(told, 1) << "edit";
+    EXPECT_THROW(m_session.undo(), std::runtime_error);
+    EXPECT_EQ(told, 2) << "undo";
+    EXPECT_THROW(m_session.redo(), std::runtime_error);
+    EXPECT_EQ(told, 3) << "redo";
+    m_session.markSaved("part.k137");
+    EXPECT_THROW(m_session.setBodyVisible({m_pin, 0}, false), std::runtime_error);
+    EXPECT_TRUE(m_session.isDirty()) << "visibility";
+    EXPECT_EQ(told, 4) << "visibility";
+    QObject::disconnect(draw);
+    QObject::disconnect(drawBodies);
 }
 
 TEST_F(DesignSessionTest, ARecoveredDesignStaysUnsavedThroughUndo)

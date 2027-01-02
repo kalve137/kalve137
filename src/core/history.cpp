@@ -3,12 +3,15 @@
 
 #include "core/history.h"
 
+#include "core/files.h"
 #include "core/serialization.h"
+#include "core/shape_store.h"
 
 #include "log/log.h"
 
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
 #include <exception>
 #include <optional>
 #include <set>
@@ -39,6 +42,13 @@ std::optional<int> versionNumber(const std::filesystem::path& file)
     return number;
 }
 
+bool holdsTheSame(const std::filesystem::path& a, const std::filesystem::path& b)
+{
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(a, error);
+    return !error && size == std::filesystem::file_size(b, error) && !error && readFile(a) == readFile(b);
+}
+
 } // namespace
 
 bool isDesign(const std::filesystem::path& file)
@@ -47,24 +57,20 @@ bool isDesign(const std::filesystem::path& file)
     return std::ranges::equal(log::utf8(file.extension()), std::string_view(kDesignExtension), {}, lower);
 }
 
-std::optional<FileStamp> stampOf(const std::filesystem::path& file)
-{
-    std::error_code error;
-    FileStamp stamp;
-    stamp.size = std::filesystem::file_size(file, error);
-    if (error) {
-        return std::nullopt;
-    }
-    stamp.time = std::filesystem::last_write_time(file, error);
-    if (error) {
-        return std::nullopt;
-    }
-    return stamp;
-}
-
 std::filesystem::path historyFolder(const std::filesystem::path& design)
 {
     return design.parent_path() / kHistoryFolderName / design.filename();
+}
+
+std::optional<std::filesystem::path> designOfVersion(const std::filesystem::path& file)
+{
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::absolute(file, error).parent_path();
+    const std::filesystem::path history = folder.parent_path();
+    if (!versionNumber(file) || history.filename() != kHistoryFolderName) {
+        return std::nullopt;
+    }
+    return history.parent_path() / (isDesign(folder) ? folder.filename() : folder.stem());
 }
 
 void archiveVersion(const std::filesystem::path& design, std::size_t keep)
@@ -76,6 +82,9 @@ void archiveVersion(const std::filesystem::path& design, std::size_t keep)
     const std::filesystem::path folder = historyFolder(design);
     std::filesystem::create_directories(folder);
     std::vector<Version> existing = versions(design);
+    if (!existing.empty() && holdsTheSame(existing.front().path, design)) {
+        return;
+    }
     const int next = existing.empty() ? 1 : existing.front().number + 1;
     std::filesystem::copy_file(design, folder / ("v" + std::to_string(next) + kDesignExtension),
                                std::filesystem::copy_options::overwrite_existing);
@@ -127,6 +136,8 @@ void keepForeignShapes(const std::filesystem::path& design)
 
 void pruneShapes(const std::filesystem::path& design)
 {
+    removeUnfinishedWrites(std::filesystem::absolute(design).parent_path(), log::utf8(design.filename()), kSaveGrace);
+    removeUnfinishedWrites(shapeFolder(design), {}, kSaveGrace);
     std::error_code error;
     if (std::filesystem::exists(shapeFolder(design) / kForeignShapesMark, error)) {
         return;
@@ -137,7 +148,7 @@ void pruneShapes(const std::filesystem::path& design)
         for (const Version& version : versions(design)) {
             used.merge(peekDesign(version.path).shapes);
         }
-        if (unusedShapes(folder, used).empty()) {
+        if (unusedShapes(folder, used, kSaveGrace).empty()) {
             return;
         }
         for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::absolute(design).parent_path())) {
@@ -145,7 +156,7 @@ void pruneShapes(const std::filesystem::path& design)
                 used.merge(peekDesign(entry.path()).shapes);
             }
         }
-        pruneShapeFolder(folder, used);
+        pruneShapeFolder(folder, used, kSaveGrace);
     } catch (const std::exception& unreadable) {
         K137_INFO(Io, "Unused shapes stay: {}", unreadable.what());
     }

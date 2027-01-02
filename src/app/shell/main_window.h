@@ -14,6 +14,7 @@
 #include "core/snapshot_cache.h"
 #include "render/grid_overlay.h"
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QMainWindow>
 
@@ -133,6 +134,7 @@ private:
         QString failureTitle;
         QString doneMessage;
         std::function<void(LoadedDesign&)> adopt;
+        std::filesystem::path design;
         std::uint64_t serial = 0;
         bool adopted = false;
     };
@@ -152,6 +154,7 @@ private:
     bool maybeSave();
     bool save();
     bool saveAs();
+    bool replaceChangedFile(const std::filesystem::path& path, bool leaving);
     bool writeDesign(const std::filesystem::path& path);
     core::ShapeStore& shapesOf(const std::filesystem::path& design);
     void newDesign();
@@ -175,6 +178,7 @@ private:
     void updateSoftwareNotice();
     void exportStep();
     void exportStl();
+    bool mayDropTool(const QString& question, const QString& action);
     std::filesystem::path exportPath(const QString& extension, const QString& filter);
 
     void trackCommand(QAction* action);
@@ -256,6 +260,7 @@ private:
     bool m_opensWhenShown = false;
     bool m_readingStep = false;
     std::vector<Recovery> m_waitingRecoveries;
+    QDateTime m_recoveredAt;
     bool m_offeringRecoveries = true;
     std::optional<std::filesystem::path> m_toldVersionLost;
 
