@@ -26,6 +26,7 @@ add_executable(kalve137_tests
     camera/occt_compare.h
     camera/views_test.cpp
     core/core_test.cpp
+    core/design_file_test.cpp
     core/expression_test.cpp
     core/feature_test.cpp
     core/history_test.cpp

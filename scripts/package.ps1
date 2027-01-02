@@ -87,6 +87,7 @@ try {
             '^fmt$' { return 'fmt' }
             '^miniz$' { return 'miniz' }
             '^spdlog$' { return 'spdlog' }
+            '^zstd$' { return 'zstd' }
             default { return $null }
         }
     }

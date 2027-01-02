@@ -114,7 +114,7 @@ function(kalve137_install_notices target)
     set(share "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share")
     set(ports
         opencascade OpenCASCADE boost-graph Boost eigen3 Eigen spdlog spdlog fmt fmt nlohmann-json nlohmann-json
-        miniz miniz freetype FreeType libpng libpng zlib zlib bzip2 bzip2 brotli Brotli
+        miniz miniz freetype FreeType libpng libpng zlib zlib bzip2 bzip2 brotli Brotli zstd zstd
     )
     while(ports)
         list(POP_FRONT ports port name)

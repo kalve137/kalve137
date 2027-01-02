@@ -10,7 +10,8 @@
     "miniz",
     "nlohmann-json",
     "opencascade",
-    "spdlog"
+    "spdlog",
+    "zstd"
   ],
   "builtin-baseline": "ec48c11eae9448c8c6e7739d93e06fa2433aa95f"
 }

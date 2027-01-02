@@ -1,11 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+find_package(miniz CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(zstd CONFIG REQUIRED)
 
 add_library(kalve137_core STATIC
     body_names.cpp
     body_names.h
+    design_file.cpp
+    design_file.h
     document.cpp
     document.h
     expression.cpp
@@ -46,6 +50,6 @@ add_library(kalve137_core STATIC
 target_include_directories(kalve137_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kalve137_core
     PUBLIC kalve137_geometry kalve137_sketch
-    PRIVATE kalve137_log nlohmann_json::nlohmann_json TKTopAlgo TKBRep
+    PRIVATE kalve137_log miniz::miniz nlohmann_json::nlohmann_json zstd::libzstd TKTopAlgo TKBRep
 )
 kalve137_set_warnings(kalve137_core)
