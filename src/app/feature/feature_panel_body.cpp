@@ -168,17 +168,31 @@ void FeaturePanel::toggleHolePosition(core::HoleFeature& hole, const Pick& pick)
     }
 }
 
-void FeaturePanel::toggleBody(core::MoveFeature& move, const Pick& pick)
+std::optional<core::BodyKey> FeaturePanel::bodyBefore(const Pick& pick, const QString& refusal)
 {
     if (pick.kind != Pick::Kind::Face) {
+        return std::nullopt;
+    }
+    if (m_baseModel.body(pick.body()) == nullptr) {
+        emit message(refusal);
+        return std::nullopt;
+    }
+    return pick.body();
+}
+
+QString FeaturePanel::bodyItem(const core::BodyKey& key) const
+{
+    const core::Body* body = m_baseModel.body(key);
+    return body != nullptr ? QString::fromStdString(body->name) : tr("Missing body");
+}
+
+void FeaturePanel::toggleBody(core::MoveFeature& move, const Pick& pick)
+{
+    const auto key = bodyBefore(pick, tr("Pick a body that exists before this move, not a copy it makes"));
+    if (!key) {
         return;
     }
-    const core::BodyKey key = pick.body();
-    if (m_baseModel.body(key) == nullptr) {
-        emit message(tr("Pick a body that exists before this move, not a copy it makes"));
-        return;
-    }
-    move.bodies.toggle(key, [&key](const core::MovedBody& moved) { return moved.key == key; });
+    move.bodies.toggle(*key, [&key](const core::MovedBody& moved) { return moved.key == *key; });
     Bnd_Box box;
     for (const core::MovedBody& moved : move.bodies) {
         if (const core::Body* body = m_baseModel.body(moved.key)) {
@@ -346,22 +360,18 @@ void FeaturePanel::buildMoveForm(core::MoveFeature& f, QFormLayout* fields)
 
 void FeaturePanel::toggleAppearanceTarget(core::AppearanceFeature& appearance, const Pick& pick)
 {
-    if (pick.kind != Pick::Kind::Face) {
-        return;
-    }
     if (m_appearanceFaces) {
         toggleFace(appearance.faces, pick);
         return;
     }
-    const core::BodyKey key = pick.body();
-    if (m_baseModel.body(key) == nullptr) {
-        emit message(tr("Pick a body that exists before this feature"));
+    const auto key = bodyBefore(pick, tr("Pick a body that exists before this feature"));
+    if (!key) {
         return;
     }
-    if (auto existing = std::ranges::find(appearance.bodies, key); existing != appearance.bodies.end()) {
+    if (auto existing = std::ranges::find(appearance.bodies, *key); existing != appearance.bodies.end()) {
         appearance.bodies.erase(existing);
     } else {
-        appearance.bodies.push_back(key);
+        appearance.bodies.push_back(*key);
     }
 }
 

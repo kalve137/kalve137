@@ -29,6 +29,4 @@ inline QString counted(std::size_t count, const QString& one, const QString& man
     return count == 1 ? one : many.arg(count);
 }
 
-QString titleOf(const core::FeatureData& data);
-
 } // namespace kalve137::app::feature_panel_detail

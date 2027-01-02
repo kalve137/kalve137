@@ -80,8 +80,6 @@ private:
     NCollection_DataMap<TopoDS_Shape, Bnd_Box, TopTools_ShapeMapHasher> m_boxes;
 };
 
-enum class Take { One, EveryPiece, Drilled };
-
 struct RefNotes {
     void add(const TopoRef& ref, TopoRef refNow, bool placeOnly)
     {

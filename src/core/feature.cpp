@@ -275,26 +275,53 @@ std::optional<HoleKind> holeKindFromString(std::string_view name)
     return enumFromString(name, {HoleKind::Simple, HoleKind::Counterbore, HoleKind::Countersink});
 }
 
-std::string_view typeName(const FeatureData& data)
+namespace {
+
+struct KindFacts {
+    std::string_view typeName;
+    Take take = Take::One;
+};
+
+KindFacts factsOf(const FeatureData& data)
 {
     return std::visit(Overloaded{
-                          [](const SketchFeature&) { return std::string_view("sketch"); },
-                          [](const ExtrudeFeature&) { return std::string_view("extrude"); },
-                          [](const RevolveFeature&) { return std::string_view("revolve"); },
-                          [](const FilletFeature&) { return std::string_view("fillet"); },
-                          [](const ChamferFeature&) { return std::string_view("chamfer"); },
-                          [](const ShellFeature&) { return std::string_view("shell"); },
-                          [](const PatternFeature&) { return std::string_view("pattern"); },
-                          [](const ImportFeature&) { return std::string_view("import"); },
-                          [](const PlaneFeature&) { return std::string_view("plane"); },
-                          [](const OffsetFaceFeature&) { return std::string_view("offset_face"); },
-                          [](const HoleFeature&) { return std::string_view("hole"); },
-                          [](const MoveFeature&) { return std::string_view("move"); },
-                          [](const AxisFeature&) { return std::string_view("axis"); },
-                          [](const PointFeature&) { return std::string_view("point"); },
-                          [](const AppearanceFeature&) { return std::string_view("appearance"); },
+                          [](const SketchFeature&) -> KindFacts { return {"sketch", Take::One}; },
+                          [](const ExtrudeFeature&) -> KindFacts { return {"extrude", Take::One}; },
+                          [](const RevolveFeature&) -> KindFacts { return {"revolve", Take::One}; },
+                          [](const FilletFeature&) -> KindFacts { return {"fillet", Take::EveryPiece}; },
+                          [](const ChamferFeature&) -> KindFacts { return {"chamfer", Take::EveryPiece}; },
+                          [](const ShellFeature&) -> KindFacts { return {"shell", Take::EveryPiece}; },
+                          [](const PatternFeature&) -> KindFacts { return {"pattern", Take::One}; },
+                          [](const ImportFeature&) -> KindFacts { return {"import", Take::One}; },
+                          [](const PlaneFeature&) -> KindFacts { return {"plane", Take::One}; },
+                          [](const OffsetFaceFeature&) -> KindFacts { return {"offset_face", Take::EveryPiece}; },
+                          [](const HoleFeature&) -> KindFacts { return {"hole", Take::Drilled}; },
+                          [](const MoveFeature&) -> KindFacts { return {"move", Take::One}; },
+                          [](const AxisFeature&) -> KindFacts { return {"axis", Take::One}; },
+                          [](const PointFeature&) -> KindFacts { return {"point", Take::One}; },
+                          [](const AppearanceFeature&) -> KindFacts { return {"appearance", Take::EveryPiece}; },
                       },
                       data);
+}
+
+} // namespace
+
+std::string_view typeName(const FeatureData& data)
+{
+    return factsOf(data).typeName;
+}
+
+const std::vector<std::string_view>& typeNames()
+{
+    static const auto names = []<std::size_t... I>(std::index_sequence<I...>) {
+        return std::vector<std::string_view>{typeName(FeatureData(std::in_place_index<I>))...};
+    }(std::make_index_sequence<std::variant_size_v<FeatureData>>());
+    return names;
+}
+
+Take takeOf(const FeatureData& data)
+{
+    return factsOf(data).take;
 }
 
 FeatureId profileSketchOf(const FeatureData& data)

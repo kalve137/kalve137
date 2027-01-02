@@ -275,6 +275,30 @@ PlaneFeature planeFeatureFrom(const json& j)
     return f;
 }
 
+json bodyToJson(const BodyKey& key)
+{
+    return json::array({key.feature, key.part});
+}
+
+BodyKey bodyFrom(const json& j)
+{
+    return {j.at(0).get<int>(), j.at(1).get<int>()};
+}
+
+json bodiesToJson(const std::vector<BodyKey>& keys)
+{
+    json bodies = json::array();
+    std::ranges::transform(keys, std::back_inserter(bodies), bodyToJson);
+    return bodies;
+}
+
+std::vector<BodyKey> bodiesFrom(const json& j)
+{
+    std::vector<BodyKey> keys;
+    std::ranges::transform(j, std::back_inserter(keys), bodyFrom);
+    return keys;
+}
+
 json holeToJson(const HoleFeature& f)
 {
     json result = {{"kind", toString(f.kind)},    {"face_points", refsToJson(f.facePoints.items())},
@@ -311,7 +335,7 @@ json moveToJson(const MoveFeature& f)
     json bodies = json::array();
     std::vector<std::string> copyNames;
     for (const MovedBody& moved : f.bodies) {
-        bodies.push_back(json::array({moved.key.feature, moved.key.part}));
+        bodies.push_back(bodyToJson(moved.key));
         copyNames.push_back(moved.copyName);
     }
     while (!copyNames.empty() && copyNames.back().empty()) {
@@ -331,10 +355,8 @@ json moveToJson(const MoveFeature& f)
 MoveFeature moveFrom(const json& j)
 {
     MoveFeature f;
-    std::vector<MovedBody> bodies;
-    for (const json& key : j.at("bodies")) {
-        bodies.emplace_back(key.at(0).get<int>(), key.at(1).get<int>());
-    }
+    const std::vector<BodyKey> keys = bodiesFrom(j.at("bodies"));
+    std::vector<MovedBody> bodies(keys.begin(), keys.end());
     const auto copyNames = j.at("copy_names").get<std::vector<std::string>>();
     for (std::size_t i = 0; i < std::min(bodies.size(), copyNames.size()); ++i) {
         bodies[i].copyName = copyNames[i];
@@ -350,11 +372,7 @@ MoveFeature moveFrom(const json& j)
 
 json appearanceToJson(const AppearanceFeature& f)
 {
-    json bodies = json::array();
-    for (const BodyKey& key : f.bodies) {
-        bodies.push_back(json::array({key.feature, key.part}));
-    }
-    json result = {{"bodies", std::move(bodies)}, {"faces", refsToJson(f.faces)}};
+    json result = {{"bodies", bodiesToJson(f.bodies)}, {"faces", refsToJson(f.faces)}};
     if (f.color) {
         result["color"] = json::array({f.color->red, f.color->green, f.color->blue});
     }
@@ -367,9 +385,7 @@ json appearanceToJson(const AppearanceFeature& f)
 AppearanceFeature appearanceFrom(const json& j)
 {
     AppearanceFeature f;
-    for (const json& key : j.at("bodies")) {
-        f.bodies.push_back({key.at(0).get<int>(), key.at(1).get<int>()});
-    }
+    f.bodies = bodiesFrom(j.at("bodies"));
     f.faces = refsFrom(j.at("faces"));
     if (j.contains("color")) {
         const json& c = j.at("color");
@@ -625,7 +641,7 @@ json visibilityToJson(const Document& document)
     json bodies = json::array();
     for (const BodyKey& key : visibility.hiddenBodies) {
         if (document.find(key.feature) != nullptr) {
-            bodies.push_back(json::array({key.feature, key.part}));
+            bodies.push_back(bodyToJson(key));
         }
     }
     if (!bodies.empty()) {
@@ -646,7 +662,7 @@ Visibility visibilityFrom(const json& j, const Document& document)
         }
     }
     for (const json& item : j.value("hidden_bodies", json::array())) {
-        const BodyKey key{item.at(0).get<int>(), item.at(1).get<int>()};
+        const BodyKey key = bodyFrom(item);
         if (document.find(key.feature) != nullptr) {
             visibility.hiddenBodies.insert(key);
         }

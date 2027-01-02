@@ -720,19 +720,7 @@ private:
                 first.joined.insert({id, 0});
             }
             for (std::size_t i = targets.size(); i-- > 1;) {
-                Body& absorbed = bodies[targets[i]];
-                if (geometry::sharesFaces(first.shape, absorbed.shape)) {
-                    giveOwnFaces(absorbed);
-                }
-                BRepTools_History history;
-                const TopoDS_Shape fused =
-                    onBody(absorbed, [&] { return geometry::fuse(first.shape, absorbed.shape, &history); });
-                reshape(first, fused, history, id, absorbed.shape, absorbed.faceNames);
-                followColors(absorbed, fused, history);
-                first.faceColors.merge(absorbed.faceColors);
-                first.joined.merge(absorbed.joined);
-                first.joined.insert(absorbed.key());
-                first.joinedBeforeCut.merge(absorbed.joinedBeforeCut);
+                absorb(first, bodies[targets[i]], id);
                 bodies.erase(bodies.begin() + static_cast<std::ptrdiff_t>(targets[i]));
             }
             return;

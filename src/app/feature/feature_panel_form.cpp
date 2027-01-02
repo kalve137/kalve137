@@ -66,8 +66,6 @@ constexpr double kMaxTaper = 89.0;
 
 } // namespace
 
-using feature_panel_detail::titleOf;
-
 QComboBox* FeaturePanel::makeOperationBox(core::Operation op)
 {
     m_operation = new QComboBox(m_form);
@@ -87,7 +85,7 @@ void FeaturePanel::buildForm()
     auto* layout = new QVBoxLayout(m_form);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    auto* title = new QLabel(m_editing != 0 ? tr("Edit %1").arg(titleOf(*m_data)) : titleOf(*m_data), m_form);
+    auto* title = new QLabel(this->title(), m_form);
     title->setObjectName("panelTitle");
     layout->addWidget(title);
 
