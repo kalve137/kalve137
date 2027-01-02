@@ -1531,6 +1531,50 @@ TEST_F(FilesTest, ARecoveryThatCannotBeReadIsKeptAndReportedOnce)
     EXPECT_TRUE(std::filesystem::exists(kept));
 }
 
+TEST_F(FilesTest, ARecoveryWithALostShapeOpensWithTheRestAndIsKept)
+{
+    const std::filesystem::path design = scratch() / "part.k137";
+    answerFile(design);
+    importBoxes(*ui, 2);
+    ui->trigger("Save");
+    const core::Document document = ui->document();
+    const QString lost = QString::fromStdString(document.features().back().name);
+    ui.reset();
+
+    std::filesystem::create_directories(recoveryFolder());
+    const std::filesystem::path recovery = recoveryFolder() / "manual-recovery.k137";
+    core::ShapeStore beside(core::shapeFolder(recovery));
+    core::saveDesign(document, recovery, beside);
+    noteRecovery(recovery, "part", design);
+    const std::string text = core::readFile(recovery);
+    const std::string key = nlohmann::json::parse(text)["features"].back()["data"]["parts"][0]["shape"];
+    const std::string damagedName = key + ".brep";
+    std::ofstream(core::shapeFolder(recovery) / damagedName, std::ios::binary) << "cut";
+
+    allowProblem("lacks shapes and is kept");
+    allowProblem("The imported shape is missing");
+    answerRecovery("Recover");
+    ui = std::make_unique<UiDriver>();
+    ASSERT_TRUE(ui->window().waitUntilOpened());
+    EXPECT_EQ(ui->state()["bodies"].size(), 1U) << ui->state().dump(2);
+    EXPECT_EQ(ui->statusText(),
+              QStringLiteral("Recovered part, save to keep it. Shapes of %1 could not be read").arg(lost));
+
+    ui->session().setOriginVisible(true);
+    EXPECT_TRUE(autosave(*ui));
+    EXPECT_FALSE(std::filesystem::exists(core::shapeFolder(recovery) / damagedName));
+    const std::filesystem::path kept = recoveryFolder() / "unreadable" / "manual-recovery.k137";
+    EXPECT_EQ(core::readFile(kept), text);
+    EXPECT_EQ(core::readFile(core::shapeFolder(kept) / damagedName), "cut");
+
+    answerReplace(QStringLiteral("Shapes of %1 could not be read. Replace part.k137 without them?").arg(lost),
+                  "Replace");
+    ui->trigger("Save");
+    EXPECT_EQ(pendingAnswers(), 0U);
+    EXPECT_FALSE(ui->state()["dirty"]);
+    EXPECT_TRUE(std::filesystem::exists(kept));
+}
+
 TEST_F(FilesTest, SaveAsksOnceBeforeReplacingAFileThatChangedOutside)
 {
     const std::filesystem::path design = scratch() / "part.k137";

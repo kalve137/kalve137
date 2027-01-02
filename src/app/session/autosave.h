@@ -32,6 +32,7 @@ struct Recovery {
     QDateTime savedAt;
     std::unique_ptr<QLockFile> lock;
     std::filesystem::path file;
+    bool lacksShapes = false;
 };
 
 struct UnreadableRecovery {
@@ -59,6 +60,7 @@ public:
     std::shared_future<void> writeCopy(const std::filesystem::path& file);
 
     static FoundRecoveries findRecoveries();
+    static void keepCopy(const std::filesystem::path& recovery);
     static void remove(const Recovery& recovery);
 
 signals:

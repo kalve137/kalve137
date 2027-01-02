@@ -572,6 +572,9 @@ std::string toBinaryBrep(const TopoDS_Shape& shape)
     const ShapeWriteLock lock;
     std::ostringstream out(std::ios::binary);
     BinTools::Write(shape, out, false, false, BinTools_FormatVersion_CURRENT);
+    if (!out) {
+        throw std::runtime_error("A shape is too large to be stored");
+    }
     return out.str();
 }
 

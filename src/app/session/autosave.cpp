@@ -22,6 +22,8 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <stdexcept>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -83,9 +85,43 @@ std::optional<core::FileStamp> stampIn(const QJsonObject& note)
                            Time(Time::duration(note.value(kSourceTimeKey).toInteger()))};
 }
 
+std::filesystem::path placeAside(const std::filesystem::path& file)
+{
+    const std::filesystem::path folder = file.parent_path() / kUnreadableFolder;
+    std::filesystem::path kept = folder / file.filename();
+    std::error_code error;
+    for (int number = 1; std::filesystem::exists(kept, error); ++number) {
+        kept = folder / file.stem();
+        kept += "-" + std::to_string(number) + core::kDesignExtension;
+    }
+    return kept;
+}
+
+bool isReadable(const std::filesystem::path& file)
+{
+    try {
+        core::readFile(file);
+        return true;
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+}
+
+void copyOrMoveUnreadable(const std::filesystem::path& file, const std::filesystem::path& target)
+{
+    std::error_code error;
+    std::filesystem::copy_file(file, target, std::filesystem::copy_options::overwrite_existing, error);
+    if (error && isReadable(file)) {
+        throw std::filesystem::filesystem_error("copy_file", file, target, error);
+    }
+    if (error) {
+        std::filesystem::rename(file, target);
+    }
+}
+
 std::filesystem::path setAside(const std::filesystem::path& file)
 {
-    std::filesystem::path kept = file.parent_path() / kUnreadableFolder / file.filename();
+    const std::filesystem::path kept = placeAside(file);
     const std::filesystem::path shapes = core::shapeFolder(file);
     const std::filesystem::path keptShapes = core::shapeFolder(kept);
     std::error_code error;
@@ -280,6 +316,7 @@ FoundRecoveries Autosave::findRecoveries()
         try {
             core::ShapeStore shapes(core::shapeFolder(entry.path()));
             recovery.document = core::loadDesign(entry.path(), shapes);
+            recovery.lacksShapes = shapes.lost() > 0;
         } catch (const std::exception& failure) {
             const std::filesystem::path kept = setAside(entry.path());
             K137_WARN(Io, "Recovery {} could not be read and is kept in {}: {}", log::utf8(entry.path().filename()),
@@ -294,6 +331,32 @@ FoundRecoveries Autosave::findRecoveries()
     }
     std::ranges::sort(found.newestFirst, std::ranges::greater{}, &Recovery::savedAt);
     return found;
+}
+
+void Autosave::keepCopy(const std::filesystem::path& recovery)
+{
+    const std::filesystem::path kept = placeAside(recovery);
+    const std::filesystem::path shapes = core::shapeFolder(recovery);
+    const std::filesystem::path keptShapes = core::shapeFolder(kept);
+    try {
+        std::filesystem::create_directories(keptShapes);
+        if (std::filesystem::exists(shapes)) {
+            for (const auto& entry : std::filesystem::directory_iterator(shapes)) {
+                copyOrMoveUnreadable(entry.path(), keptShapes / entry.path().filename());
+            }
+        }
+        std::filesystem::copy_file(recovery, kept);
+        std::error_code unnamed;
+        std::filesystem::copy_file(withExtension(recovery, ".json"), withExtension(kept, ".json"), unnamed);
+    } catch (const std::filesystem::filesystem_error& error) {
+        K137_WARN(Io, "Recovery {} could not be copied: {}", log::utf8(recovery.filename()), error.what());
+        throw std::runtime_error(
+            tr("Some shapes could not be read and the recovery could not be copied. It is offered again at the next "
+               "start")
+                .toStdString());
+    }
+    K137_WARN(Io, "Recovery {} lacks shapes and is kept as it was in {}", log::utf8(recovery.filename()),
+              log::utf8(kept));
 }
 
 void Autosave::remove(const Recovery& recovery)

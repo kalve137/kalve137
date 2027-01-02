@@ -27,7 +27,9 @@ bool savesTheSame(const FeatureData& a, const FeatureData& b);
 
 std::optional<FileStamp> saveDesign(const Document& document, const std::filesystem::path& path, ShapeStore& shapes,
                                     const std::function<bool()>& mayReplace = {});
-Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes, std::vector<ShapeBlock> kept = {});
+using FindShapes = std::function<std::vector<ShapeBlock>(std::set<std::string> missing)>;
+
+Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes, const FindShapes& findMissing = {});
 
 struct DesignInfo {
     std::size_t features = 0;

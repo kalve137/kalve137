@@ -34,6 +34,8 @@ std::vector<Version> versions(const std::filesystem::path& design);
 
 Document loadVersion(const std::filesystem::path& version, ShapeStore& shapes);
 
+Document loadWithVersions(const std::filesystem::path& design, ShapeStore& shapes);
+
 void setForeignHistoryAside(const std::filesystem::path& design);
 
 } // namespace kalve137::core

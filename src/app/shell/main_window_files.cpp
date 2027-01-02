@@ -179,6 +179,7 @@ void MainWindow::recover(const std::shared_ptr<Recovery>& recovery)
                         m_session->adopt(design, true);
                     }};
     startOpening(std::move(opening), [document = std::move(recovery->document), source = recovery->source,
+                                      damaged = recovery->lacksShapes ? recovery->file : std::filesystem::path(),
                                       onDisk = recovery->onDisk ? recovery->onDisk : core::stampOf(recovery->source)](
                                          LoadProgress& progress) mutable {
         auto design = std::make_unique<LoadedDesign>();
@@ -186,6 +187,9 @@ void MainWindow::recover(const std::shared_ptr<Recovery>& recovery)
         design->onDisk = onDisk;
         design->document = std::move(document);
         prepareDesign(*design, progress);
+        if (!damaged.empty()) {
+            Autosave::keepCopy(damaged);
+        }
         return design;
     });
     connect(this, &MainWindow::openingFinished, this, &MainWindow::offerNextRecovery,
