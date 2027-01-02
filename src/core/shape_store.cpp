@@ -9,9 +9,11 @@
 #include "log/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cstdint>
 #include <format>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -26,6 +28,7 @@ namespace {
 constexpr const char* kShapeExtension = ".brep";
 constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
 constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+constexpr std::size_t kFilesForcedAtOnce = 16;
 
 std::string keyOf(std::string_view bytes)
 {
@@ -118,11 +121,11 @@ std::filesystem::path ShapeStore::pathOf(const std::string& key) const
 
 bool ShapeStore::holds(const std::string& key) const
 {
-    if (m_folder.empty()) {
-        return m_unpacked.contains(key) || m_packed.contains(key);
+    if (m_unpacked.contains(key) || m_packed.contains(key)) {
+        return true;
     }
     std::error_code error;
-    return std::filesystem::is_regular_file(pathOf(key), error);
+    return !m_folder.empty() && std::filesystem::is_regular_file(pathOf(key), error);
 }
 
 std::string ShapeStore::read(const std::string& key) const
@@ -130,26 +133,44 @@ std::string ShapeStore::read(const std::string& key) const
     if (!holds(key)) {
         throw std::runtime_error("The design is missing its stored shape " + key);
     }
-    if (!m_folder.empty()) {
-        return readFile(pathOf(key));
-    }
     if (const auto unpacked = m_unpacked.find(key); unpacked != m_unpacked.end()) {
         return unpacked->second;
+    }
+    if (!m_folder.empty()) {
+        return readFile(pathOf(key));
     }
     const auto block = std::ranges::find_if(
         m_blocks, [&](const ShapeBlock& b) { return std::ranges::find(b.keys, key) != b.keys.end(); });
     return bytesIn(*block, kMostUnpackedBytes).at(key);
 }
 
-void ShapeStore::write(const std::string& key, const std::string& bytes)
+void ShapeStore::writeFiles()
 {
-    if (m_folder.empty()) {
-        m_unpacked.insert_or_assign(key, bytes);
-    } else {
-        std::filesystem::create_directories(m_folder);
-        writeFileAtomically(pathOf(key), bytes);
+    if (m_unpacked.empty()) {
+        return;
     }
-    ++m_writes;
+    std::filesystem::create_directories(m_folder);
+    std::vector<const ShapeBytes::value_type*> files;
+    std::ranges::transform(m_unpacked, std::back_inserter(files), [](const auto& entry) { return &entry; });
+    std::atomic<std::size_t> next = 0;
+    const auto writeNext = [&] {
+        try {
+            for (std::size_t i = next++; i < files.size(); i = next++) {
+                writeFileAtomically(pathOf(files[i]->first), files[i]->second);
+            }
+        } catch (...) {
+            next = files.size();
+            throw;
+        }
+    };
+    std::vector<std::future<void>> writers;
+    for (std::size_t i = 0; i < std::min(files.size(), kFilesForcedAtOnce); ++i) {
+        writers.push_back(std::async(std::launch::async, writeNext));
+    }
+    for (std::future<void>& writer : writers) {
+        writer.get();
+    }
+    m_unpacked.clear();
 }
 
 std::string ShapeStore::put(const TopoDS_Shape& shape)
@@ -160,7 +181,8 @@ std::string ShapeStore::put(const TopoDS_Shape& shape)
     const std::string bytes = geometry::toBinaryBrep(shape);
     std::string key = keyOf(bytes);
     if (!holds(key) || (!m_folder.empty() && read(key) != bytes)) {
-        write(key, bytes);
+        m_unpacked.insert_or_assign(key, bytes);
+        ++m_writes;
     }
     m_keys[shape] = key;
     return key;

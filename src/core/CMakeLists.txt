@@ -3,6 +3,7 @@
 
 find_package(miniz CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 find_package(zstd CONFIG REQUIRED)
 
 add_library(kalve137_core STATIC
@@ -50,6 +51,6 @@ add_library(kalve137_core STATIC
 target_include_directories(kalve137_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(kalve137_core
     PUBLIC kalve137_geometry kalve137_sketch
-    PRIVATE kalve137_log miniz::miniz nlohmann_json::nlohmann_json zstd::libzstd TKTopAlgo TKBRep
+    PRIVATE kalve137_log miniz::miniz nlohmann_json::nlohmann_json zstd::libzstd TKTopAlgo TKBRep Threads::Threads
 )
 kalve137_set_warnings(kalve137_core)

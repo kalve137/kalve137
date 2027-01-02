@@ -858,6 +858,7 @@ std::optional<FileStamp> saveDesign(const Document& document, const std::filesys
         text = textOf(root);
         contents = toFileBytes(text, blocks);
     } else {
+        shapes.writeFiles();
         text = textOf(root);
         contents = text;
     }
