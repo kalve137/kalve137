@@ -274,7 +274,8 @@ Two holes are two different numbers: `centers` is the spacing of their axes, `ga
 | `closest` | mm | never negative | Between the two nearest points of the real shapes. Every pair has it |
 | `angle` | deg | 0 to 180 | The opening between the two as they lie. 0 to 90 when one of them is round |
 | `other_angle` | deg | 0 to 180 | What is left to 180, so 180 minus `angle` |
-| `play` | mm | signed | A pin in a hole: radius of the hole minus radius of the pin minus the distance of their centers. Negative when they overlap, so the pin doesn't fit there. The main row whenever it is there |
+| `smallest_clearance` | mm | signed | A pin in a hole: radius of the hole minus radius of the pin minus the distance of their centers. Negative when they overlap, so the pin doesn't fit there. The main row whenever it is there |
+| `diameter_difference` | mm | signed | The same pin and hole: diameter of the hole minus diameter of the pin, wherever the pin sits. Negative when the pin is too thick for the hole. It comes right below `smallest_clearance` and has no `from` and `to` |
 | `wall` | mm | signed | A hole in a round of the same body: outer radius minus radius of the hole minus the distance of their centers. Negative when the hole breaks through |
 | `gap` | mm | signed | The room between two rounds beside each other, or between a round and the edge or face of `to_center`. Negative when they overlap |
 | `delta_x`, `delta_y`, `delta_z` | mm | signed | The main distance along the axes, `b` minus `a`. Only when the main row is `centers`, or `distance` from a point or between parallel edges |
@@ -288,7 +289,7 @@ Two holes are two different numbers: `centers` is the spacing of their axes, `ga
 | `center_x`, `center_y`, `center_z` | mm | signed, a place | The center of one round thing, or the center of mass of one body |
 | `x`, `y`, `z` | mm | signed, a place | One point. No ref names a point yet, so no answer has them today |
 
-- A row has `from` and `to` when it lies between two points
+- A row has `from` and `to` when it lies between two points. A length can come without them, as `diameter_difference` does
 - The panel of the Measure tool shows the deltas without their sign, so the user may read 10 where the answer has -10
 - Only rows that make sense for the pair are there. `failed` names those Kalve couldn't work out, so a missing number is never silent
 
