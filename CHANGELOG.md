@@ -27,6 +27,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - On macOS, `.k137` files show Kalve 137 icon and open from Finder
 - Designs save element visibility state
 - New view draws in software when no graphics card can start, with notice in status bar
+- Beta: AI agents and other local programs can read open design through local socket. Off until switched on under Preferences, Agents
 
 ### Changed
 

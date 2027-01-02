@@ -137,6 +137,8 @@ Preferences Preferences::load()
     p.moveIncrement = positive(settings, "grid/moveIncrement", defaults.moveIncrement);
     p.angleIncrement = positive(settings, "grid/angleIncrement", defaults.angleIncrement);
 
+    p.agentsConnect = settings.value("agents/connect", defaults.agentsConnect).toBool();
+
     p.logLevels = settings.value("diagnostics/logLevels", defaults.logLevels).toString();
     return p;
 }
@@ -183,6 +185,8 @@ void Preferences::save(const Preferences& before) const
     write("grid/incrementalMove", incrementalMove, before.incrementalMove);
     write("grid/moveIncrement", moveIncrement, before.moveIncrement);
     write("grid/angleIncrement", angleIncrement, before.angleIncrement);
+
+    write("agents/connect", agentsConnect, before.agentsConnect);
 
     write("diagnostics/logLevels", logLevels, before.logLevels);
 }

@@ -67,90 +67,76 @@ std::optional<std::size_t> setIndex(std::string_view key)
     return index;
 }
 
-std::optional<Slot> slotOf(FeatureData& data, std::string_view key)
+struct NamedSlot {
+    std::string key;
+    Slot slot;
+    bool inUse = true;
+};
+
+std::vector<NamedSlot> slotsOf(FeatureData& data)
 {
+    using Slots = std::vector<NamedSlot>;
     return std::visit(
         Overloaded{
-            [&](ExtrudeFeature& f) -> std::optional<Slot> {
-                if (key == "distance") {
-                    Slot slot = length(f.distance);
-                    slot.keepSign = true;
-                    return slot;
-                }
-                if (key == "second_distance") {
-                    return length(f.secondDistance);
-                }
-                if (key == "taper") {
-                    return angle(f.taperDegrees, -kMaxTaper, kMaxTaper);
-                }
-                return std::nullopt;
+            [](ExtrudeFeature& f) -> Slots {
+                Slot distance = length(f.distance);
+                distance.keepSign = true;
+                const bool twoLengths = f.extent == ExtrudeExtent::TwoSides && f.end == ExtrudeEnd::Distance;
+                return {{"distance", distance, f.end != ExtrudeEnd::ToObject},
+                        {"second_distance", length(f.secondDistance), twoLengths},
+                        {"taper", angle(f.taperDegrees, -kMaxTaper, kMaxTaper)}};
             },
-            [&](RevolveFeature& f) -> std::optional<Slot> {
-                return key == "angle" ? std::optional(angle(f.angleDegrees, kMinFullAngle, kFullTurn)) : std::nullopt;
+            [](RevolveFeature& f) -> Slots { return {{"angle", angle(f.angleDegrees, kMinFullAngle, kFullTurn)}}; },
+            [](FilletFeature& f) -> Slots {
+                Slots slots;
+                for (std::size_t i = 0; i < f.sets.size(); ++i) {
+                    slots.push_back({"sets." + std::to_string(i) + ".radius", length(f.sets[i].radius)});
+                }
+                return slots;
             },
-            [&](FilletFeature& f) -> std::optional<Slot> {
-                const std::optional<std::size_t> index = setIndex(key);
-                return index && *index < f.sets.size() ? std::optional(length(f.sets[*index].radius)) : std::nullopt;
+            [](ChamferFeature& f) -> Slots { return {{"distance", length(f.distance)}}; },
+            [](ShellFeature& f) -> Slots { return {{"thickness", length(f.thickness)}}; },
+            [](OffsetFaceFeature& f) -> Slots {
+                Slot distance = length(f.distance, -kMaxLength);
+                distance.nonZero = true;
+                return {{"distance", distance}};
             },
-            [&](ChamferFeature& f) -> std::optional<Slot> {
-                return key == "distance" ? std::optional(length(f.distance)) : std::nullopt;
+            [](HoleFeature& f) -> Slots {
+                return {{"diameter", length(f.diameter)},
+                        {"depth", length(f.depth), !f.throughAll},
+                        {"head_diameter", length(f.headDiameter), f.kind != HoleKind::Simple},
+                        {"head_depth", length(f.headDepth), f.kind == HoleKind::Counterbore},
+                        {"countersink_angle", angle(f.countersinkAngle, kMinConeAngle, kMaxConeAngle),
+                         f.kind == HoleKind::Countersink},
+                        {"tip_angle", angle(f.tipAngle, 0.0, kMaxConeAngle), !f.throughAll}};
             },
-            [&](ShellFeature& f) -> std::optional<Slot> {
-                return key == "thickness" ? std::optional(length(f.thickness)) : std::nullopt;
+            [](PlaneFeature& f) -> Slots {
+                switch (f.kind) {
+                case PlaneKind::Offset:
+                    return {{"offset", length(f.offset, -kMaxLength)}};
+                case PlaneKind::Angle:
+                    return {{"angle", angle(f.angleDegrees, -kFullTurn, kFullTurn)}};
+                case PlaneKind::Midplane:
+                    return {};
+                }
+                return {};
             },
-            [&](OffsetFaceFeature& f) -> std::optional<Slot> {
-                if (key != "distance") {
-                    return std::nullopt;
-                }
-                Slot slot = length(f.distance, -kMaxLength);
-                slot.nonZero = true;
-                return slot;
+            [](PatternFeature& f) -> Slots {
+                const bool linear = f.kind == PatternKind::Linear;
+                return {{"count", Slot{nullptr, &f.count, Quantity::Count, kMinPatternCount, kMaxPatternCount}},
+                        {"spacing", length(f.spacing, -kMaxLength), linear},
+                        {"angle", angle(f.angleDegrees, kMinFullAngle, kFullTurn), !linear}};
             },
-            [&](HoleFeature& f) -> std::optional<Slot> {
-                if (key == "diameter") {
-                    return length(f.diameter);
-                }
-                if (key == "depth") {
-                    return length(f.depth);
-                }
-                if (key == "head_diameter") {
-                    return length(f.headDiameter);
-                }
-                if (key == "head_depth") {
-                    return length(f.headDepth);
-                }
-                if (key == "countersink_angle") {
-                    return angle(f.countersinkAngle, kMinConeAngle, kMaxConeAngle);
-                }
-                if (key == "tip_angle") {
-                    return angle(f.tipAngle, 0.0, kMaxConeAngle);
-                }
-                return std::nullopt;
-            },
-            [&](PlaneFeature& f) -> std::optional<Slot> {
-                if (key == "offset" && f.kind == PlaneKind::Offset) {
-                    return length(f.offset, -kMaxLength);
-                }
-                if (key == "angle" && f.kind == PlaneKind::Angle) {
-                    return angle(f.angleDegrees, -kFullTurn, kFullTurn);
-                }
-                return std::nullopt;
-            },
-            [&](PatternFeature& f) -> std::optional<Slot> {
-                if (key == "count") {
-                    return Slot{nullptr, &f.count, Quantity::Count, kMinPatternCount, kMaxPatternCount};
-                }
-                if (key == "spacing") {
-                    return length(f.spacing, -kMaxLength);
-                }
-                if (key == "angle") {
-                    return angle(f.angleDegrees, kMinFullAngle, kFullTurn);
-                }
-                return std::nullopt;
-            },
-            [](auto&) -> std::optional<Slot> { return std::nullopt; },
+            [](auto&) -> Slots { return {}; },
         },
         data);
+}
+
+std::optional<Slot> slotOf(FeatureData& data, std::string_view key)
+{
+    const std::vector<NamedSlot> slots = slotsOf(data);
+    const auto found = std::ranges::find(slots, key, &NamedSlot::key);
+    return found == slots.end() ? std::nullopt : std::optional(found->slot);
 }
 
 std::optional<Slot> slotOf(sketch::Constraint& constraint)
@@ -810,6 +796,21 @@ std::optional<ExpressionError> setFieldExpression(Document& document, const Fiel
         *stored = result.canonical;
     }
     return commit(document, std::move(candidate));
+}
+
+std::vector<FeatureValue> valuesOf(const Feature& feature)
+{
+    FeatureData data = feature.data;
+    std::vector<FeatureValue> values;
+    for (const auto& [key, slot, inUse] : slotsOf(data)) {
+        if (!inUse) {
+            continue;
+        }
+        const auto expression = feature.expressions.find(key);
+        values.push_back({key, slot.count != nullptr ? *slot.count : *slot.value, slot.quantity,
+                          expression != feature.expressions.end() ? expression->second : std::string()});
+    }
+    return values;
 }
 
 std::vector<std::string> usersOf(const Document& document, std::string_view name)

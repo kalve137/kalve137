@@ -27,6 +27,7 @@ public:
 
     void setEditing(core::FeatureId id);
     std::optional<QRect> chipRect(core::FeatureId id) const;
+    bool isDraggingMarker() const { return m_dragging; }
 
 signals:
     void editRequested(core::FeatureId id);

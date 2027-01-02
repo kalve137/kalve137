@@ -7,6 +7,7 @@
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -28,9 +29,19 @@ std::optional<TopoDS_Shape> turnedOutward(const TopoDS_Shape& solid);
 Bnd_Box boxAround(const TopoDS_Shape& shape, double reach = 0.0);
 Integrated volumeAndCenter(const TopoDS_Shape& shape);
 Integrated areaAndCenter(const TopoDS_Shape& shape);
+std::optional<Integrated> volumeAndCenterUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape);
+std::optional<Integrated> areaAndCenterUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape);
 double volume(const TopoDS_Shape& shape);
+
+struct Overlap {
+    double volume = 0.0;
+    Bnd_Box box;
+};
+
+Overlap overlapOf(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::function<bool()>& stopped = {});
 double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b);
 double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b);
+bool isValidSolid(const TopoDS_Shape& shape);
 double area(const TopoDS_Shape& shape);
 gp_Pnt areaCentroid(const TopoDS_Shape& shape);
 double length(const TopoDS_Shape& shape);

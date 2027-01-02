@@ -37,6 +37,8 @@ struct Preferences {
     double moveIncrement = 1.0;
     double angleIncrement = 15.0;
 
+    bool agentsConnect = false;
+
     QString logLevels;
 
     static Preferences load();

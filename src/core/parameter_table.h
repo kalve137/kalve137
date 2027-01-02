@@ -19,6 +19,13 @@ struct FieldRef {
     sketch::Id constraint = 0;
 };
 
+struct FeatureValue {
+    std::string key;
+    double value = 0.0;
+    Quantity quantity = Quantity::Length;
+    std::string expression;
+};
+
 inline constexpr std::string_view kSketchAngleHint = "Angles go from above 0 to below 180";
 
 bool takesExpression(sketch::ConstraintKind kind);
@@ -36,6 +43,7 @@ std::optional<ExpressionError> renameParameter(Document& document, std::string_v
 std::optional<ExpressionError> removeParameter(Document& document, std::string_view name);
 std::optional<ExpressionError> setFieldExpression(Document& document, const FieldRef& field, std::string_view text);
 
+std::vector<FeatureValue> valuesOf(const Feature& feature);
 std::vector<std::string> usersOf(const Document& document, std::string_view name);
 std::optional<ExpressionError> checkNewParameterName(const Document& document, std::string_view name);
 } // namespace kalve137::core

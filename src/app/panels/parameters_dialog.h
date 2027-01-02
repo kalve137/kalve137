@@ -27,6 +27,7 @@ public:
     explicit ParametersDialog(DesignSession& session, QWidget* parent = nullptr);
 
     QString errorText() const;
+    bool isTyping() const;
 
 private:
     void refresh();

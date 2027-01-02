@@ -219,6 +219,7 @@ if [[ "$deploy_errors" -ne 0 && -n "${GITHUB_ACTIONS:-}" ]]; then
     echo "::warning title=macdeployqt::$deploy_errors ERROR lines from macdeployqt, see the Package step"
 fi
 rm -f "$app/Contents/PlugIns/generic/libqtuiotouchplugin.dylib"
+rm -rf "$app/Contents/PlugIns/tls" "$app/Contents/PlugIns/networkinformation"
 bundle_dylibs
 add_exec_rpath "$macos_dir/kalve137"
 

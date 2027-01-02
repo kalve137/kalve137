@@ -29,12 +29,14 @@ std::string_view curveKind(const TopoDS_Edge& edge);
 std::optional<gp_Dir> faceNormal(const TopoDS_Face& face, const gp_Pnt& around);
 
 std::optional<gp_Dir> edgeBisector(const TopoDS_Shape& shape, const TopoDS_Edge& edge);
+std::optional<bool> isConvex(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b);
 
 std::vector<TopoDS_Edge> tangentChain(const TopoDS_Shape& shape, const TopoDS_Edge& seed);
 
 std::optional<gp_Ax1> lineAlong(const TopoDS_Edge& edge);
 std::optional<gp_Ax1> circleAxis(const TopoDS_Edge& edge);
 std::optional<gp_Ax1> revolutionAxis(const TopoDS_Face& face);
+bool isHollow(const TopoDS_Face& face);
 std::optional<gp_Ax1> rimInward(const TopoDS_Face& face);
 std::optional<TopoDS_Face> flatFaceAlong(const TopoDS_Shape& shape, const TopoDS_Edge& edge);
 

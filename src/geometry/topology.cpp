@@ -65,6 +65,7 @@ constexpr double kViewClearance = 1e-3;
 constexpr double kStepPerClearance = 0.01;
 constexpr double kMarginPerDeflection = 2.0;
 constexpr double kRimProbeShare = 0.01;
+constexpr double kSmoothSine = 1e-3;
 
 double distanceUpTo(double reach, const gp_Pnt& point, const TopoDS_Shape& shape)
 {
@@ -99,6 +100,12 @@ std::optional<gp_Dir> normalAt(const TopoDS_Face& face, const gp_Pnt2d& uv)
         normal.Reverse();
     }
     return gp_Dir(normal);
+}
+
+std::optional<gp_Dir> normalAlong(const TopoDS_Edge& edge, const TopoDS_Face& face)
+{
+    const BRepAdaptor_Curve2d onFace(edge, face);
+    return normalAt(face, onFace.Value((onFace.FirstParameter() + onFace.LastParameter()) / 2.0));
 }
 
 std::optional<gp_Pnt> probePoint(const TopoDS_Shape& shape)
@@ -299,9 +306,7 @@ std::optional<gp_Dir> edgeBisector(const TopoDS_Shape& shape, const TopoDS_Edge&
     gp_Vec sum(0.0, 0.0, 0.0);
     for (const TopoDS_Shape& shapeFace : facesOf.FindFromKey(edge)) {
         const TopoDS_Face& face = TopoDS::Face(shapeFace);
-        const BRepAdaptor_Curve2d onFace(edge, face);
-        const gp_Pnt2d uv = onFace.Value((onFace.FirstParameter() + onFace.LastParameter()) / 2.0);
-        const std::optional<gp_Dir> normal = normalAt(face, uv);
+        const std::optional<gp_Dir> normal = normalAlong(edge, face);
         if (!normal) {
             return std::nullopt;
         }
@@ -311,6 +316,34 @@ std::optional<gp_Dir> edgeBisector(const TopoDS_Shape& shape, const TopoDS_Edge&
         return std::nullopt;
     }
     return gp_Dir(sum.Reversed());
+}
+
+std::optional<bool> isConvex(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b)
+{
+    TopExp_Explorer side(a, TopAbs_EDGE);
+    while (side.More() && !side.Current().IsSame(edge)) {
+        side.Next();
+    }
+    if (!side.More()) {
+        return std::nullopt;
+    }
+    const std::optional<gp_Dir> normalA = normalAlong(edge, a);
+    const std::optional<gp_Dir> normalB = normalAlong(edge, b);
+    if (!normalA || !normalB) {
+        return std::nullopt;
+    }
+    const BRepAdaptor_Curve curve(edge);
+    gp_Pnt point;
+    gp_Vec along;
+    curve.D1((curve.FirstParameter() + curve.LastParameter()) / 2.0, point, along);
+    if (side.Current().Orientation() == TopAbs_REVERSED) {
+        along.Reverse();
+    }
+    const double turn = gp_Vec(*normalA).Crossed(gp_Vec(*normalB)).Dot(along);
+    if (std::abs(turn) <= kSmoothSine * along.Magnitude()) {
+        return std::nullopt;
+    }
+    return turn > 0.0;
 }
 
 std::vector<TopoDS_Edge> tangentChain(const TopoDS_Shape& shape, const TopoDS_Edge& seed)
@@ -388,6 +421,24 @@ std::optional<gp_Ax1> revolutionAxis(const TopoDS_Face& face)
     default:
         return std::nullopt;
     }
+}
+
+bool isHollow(const TopoDS_Face& face)
+{
+    const std::optional<gp_Ax1> axis = revolutionAxis(face);
+    if (!axis) {
+        return false;
+    }
+    const BRepAdaptor_Surface surface(face);
+    gp_Pnt point;
+    gp_Vec du;
+    gp_Vec dv;
+    surface.D1((surface.FirstUParameter() + surface.LastUParameter()) / 2.0,
+               (surface.FirstVParameter() + surface.LastVParameter()) / 2.0, point, du, dv);
+    const gp_Vec along(axis->Direction());
+    const gp_Vec offset(axis->Location(), point);
+    const double side = du.Crossed(dv).Dot(offset - along * offset.Dot(along));
+    return face.Orientation() == TopAbs_REVERSED ? side > 0.0 : side < 0.0;
 }
 
 std::optional<gp_Ax1> rimInward(const TopoDS_Face& face)

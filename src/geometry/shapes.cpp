@@ -9,10 +9,12 @@
 #include "geometry/modeling.h"
 #include "geometry/shape_history.h"
 #include "geometry/shape_lock.h"
+#include "geometry/stop_progress.h"
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRepGProp_Domain.hxx>
@@ -61,6 +63,7 @@
 #include <gp_XYZ.hxx>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -290,13 +293,19 @@ std::vector<Border> borderPieces(const std::vector<TopoDS_Face>& faces)
 }
 
 template <typename Integral>
-Integrated integrate(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& faces, double precision)
+std::optional<Integrated> integrateUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape,
+                                          const std::vector<TopoDS_Face>& faces, double precision)
 {
     const Bnd_Box box = boxAround(shape);
     const gp_Pnt middle = box.IsVoid() ? gp_Pnt() : gp_Pnt((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2.0);
     const std::vector<Border> pieces = borderPieces(faces);
     std::vector<Integral> parts(pieces.size());
+    std::atomic<bool> left = false;
     OSD_Parallel::For(0, static_cast<int>(pieces.size()), [&](int i) {
+        if (left || (stopped && stopped())) {
+            left = true;
+            return;
+        }
         const Border& piece = pieces[static_cast<std::size_t>(i)];
         Integral& part = parts[static_cast<std::size_t>(i)];
         BRepGProp_Face surface(piece.face);
@@ -304,11 +313,14 @@ Integrated integrate(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& 
         part.SetLocation(middle);
         part.Perform(surface, border, precision);
     });
+    if (left) {
+        return std::nullopt;
+    }
     GProp_GProps total(middle);
     for (const Integral& part : parts) {
         total.Add(part);
     }
-    return {.amount = total.Mass(), .center = total.CentreOfMass()};
+    return Integrated{.amount = total.Mass(), .center = total.CentreOfMass()};
 }
 
 std::vector<TopoDS_Face> facesWithSurface(const TopoDS_Shape& shape)
@@ -322,13 +334,14 @@ std::vector<TopoDS_Face> facesWithSurface(const TopoDS_Shape& shape)
     return faces;
 }
 
-Integrated volumeWithin(const TopoDS_Shape& shape, double precision)
+std::optional<Integrated> volumeUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape,
+                                       double precision)
 {
     std::vector<TopoDS_Face> faces = facesWithSurface(shape);
     std::erase_if(faces, [](const TopoDS_Face& face) {
         return face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED;
     });
-    return integrate<BRepGProp_Vinert>(shape, faces, precision);
+    return integrateUnless<BRepGProp_Vinert>(stopped, shape, faces, precision);
 }
 
 gp_XYZ fromOutside(const snapshot::Mesh& mesh, std::uint32_t vertex)
@@ -343,7 +356,39 @@ bool isInsideOut(const TopoDS_Shape& solid)
 {
     BRepClass3d_SolidClassifier farAway(solid);
     farAway.PerformInfinitePoint(Precision::Confusion());
-    return farAway.State() == TopAbs_IN || (volumeWithin(solid, kSignPrecision).amount < 0.0 && volume(solid) < 0.0);
+    if (farAway.State() == TopAbs_IN) {
+        return true;
+    }
+    const std::optional<Integrated> rough = volumeUnless({}, solid, kSignPrecision);
+    return rough && rough->amount < 0.0 && volume(solid) < 0.0;
+}
+
+Overlap overlapUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::function<bool()>& stopped)
+{
+    constexpr const char* kFailed = "Could not check for overlap";
+    return attempted(kFailed, [&]() -> Overlap {
+        if (!holdsSolid(a) || !holdsSolid(b)) {
+            fail(kNotClosed);
+        }
+        if (boxAround(a).IsOut(boxAround(b))) {
+            return {};
+        }
+        if (!everySolidIsClosed(a) || !everySolidIsClosed(b)) {
+            fail(kNotClosed);
+        }
+        const Handle(StopProgress) progress = new StopProgress(stopped);
+        BRepAlgoAPI_Common op;
+        op.SetArguments(only(a));
+        op.SetTools(only(b));
+        op.SetNonDestructive(true);
+        op.Build(progress->Start());
+        requireWhole(op, kFailed);
+        Overlap overlap{solidVolume(op.Shape()), geometryBox(op.Shape())};
+        if (!std::isfinite(overlap.volume)) {
+            fail(kFailed);
+        }
+        return overlap;
+    });
 }
 
 template <typename Measure>
@@ -439,47 +484,47 @@ Bnd_Box boxAround(const TopoDS_Shape& shape, double reach)
     return box;
 }
 
-double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
+Overlap overlapOf(const TopoDS_Shape& a, const TopoDS_Shape& b, const std::function<bool()>& stopped)
 {
     const ShapeChangeLock lock;
-    return commonVolumeUnlocked(a, b);
+    return overlapUnlocked(a, b, stopped);
+}
+
+double commonVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    return overlapOf(a, b).volume;
 }
 
 double commonVolumeUnlocked(const TopoDS_Shape& a, const TopoDS_Shape& b)
 {
-    constexpr const char* kFailed = "Could not check for overlap";
-    return attempted(kFailed, [&] {
-        if (!holdsSolid(a) || !holdsSolid(b)) {
-            fail(kNotClosed);
-        }
-        if (boxAround(a).IsOut(boxAround(b))) {
-            return 0.0;
-        }
-        if (!everySolidIsClosed(a) || !everySolidIsClosed(b)) {
-            fail(kNotClosed);
-        }
-        BRepAlgoAPI_Common op;
-        op.SetArguments(only(a));
-        op.SetTools(only(b));
-        op.SetNonDestructive(true);
-        op.Build();
-        requireWhole(op, kFailed);
-        const double shared = solidVolume(op.Shape());
-        if (!std::isfinite(shared)) {
-            fail(kFailed);
-        }
-        return shared;
+    return overlapUnlocked(a, b, {}).volume;
+}
+
+bool isValidSolid(const TopoDS_Shape& shape)
+{
+    return locked("Could not check the body", [&] {
+        return holdsSolid(shape) && everySolidIsClosed(shape) && BRepCheck_Analyzer(shape, true, true).IsValid();
     });
 }
 
 Integrated volumeAndCenter(const TopoDS_Shape& shape)
 {
-    return volumeWithin(shape, kIntegralPrecision);
+    return *volumeAndCenterUnless({}, shape);
 }
 
 Integrated areaAndCenter(const TopoDS_Shape& shape)
 {
-    return integrate<BRepGProp_Sinert>(shape, facesWithSurface(shape), kIntegralPrecision);
+    return *areaAndCenterUnless({}, shape);
+}
+
+std::optional<Integrated> volumeAndCenterUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape)
+{
+    return volumeUnless(stopped, shape, kIntegralPrecision);
+}
+
+std::optional<Integrated> areaAndCenterUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape)
+{
+    return integrateUnless<BRepGProp_Sinert>(stopped, shape, facesWithSurface(shape), kIntegralPrecision);
 }
 
 double volume(const TopoDS_Shape& shape)
@@ -496,6 +541,7 @@ gp_Pnt areaCentroid(const TopoDS_Shape& shape)
 {
     return areaAndCenter(shape).center;
 }
+
 double length(const TopoDS_Shape& shape)
 {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
