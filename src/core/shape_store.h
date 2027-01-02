@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "core/design_file.h"
+
 #include <TopoDS_Shape.hxx>
 
 #include <chrono>
@@ -21,6 +23,10 @@ inline constexpr std::chrono::minutes kSaveGrace{60};
 
 std::filesystem::path shapeFolder(const std::filesystem::path& design);
 
+using ShapeBytes = std::map<std::string, std::string>;
+
+ShapeBytes bytesIn(const std::vector<ShapeBlock>& blocks);
+
 class ShapeStore {
 public:
     ShapeStore() = default;
@@ -31,6 +37,10 @@ public:
 
     std::string put(const TopoDS_Shape& shape);
     TopoDS_Shape get(const std::string& key);
+    TopoDS_Shape restore(const std::string& key, const std::string& bytes);
+
+    void hold(std::vector<ShapeBlock> blocks);
+    const std::vector<ShapeBlock>& pack(const std::vector<std::vector<std::string>>& imports);
 
     void prune(const std::set<std::string>& keep);
 
@@ -45,7 +55,9 @@ private:
 
     std::filesystem::path m_folder;
     std::unordered_map<TopoDS_Shape, std::string> m_keys;
-    std::map<std::string, std::string> m_memory;
+    ShapeBytes m_unpacked;
+    std::vector<ShapeBlock> m_blocks;
+    std::set<std::string> m_packed;
     std::size_t m_writes = 0;
 };
 

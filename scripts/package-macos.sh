@@ -250,6 +250,7 @@ notice_for_name() {
         libfmt* | fmt*) echo fmt ;;
         libminiz* | miniz*) echo miniz ;;
         libspdlog* | spdlog*) echo spdlog ;;
+        libzstd* | zstd*) echo zstd ;;
         libboost_* | boost_*) echo Boost ;;
         *) return 1 ;;
     esac

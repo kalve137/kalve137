@@ -21,6 +21,7 @@ Kalve 137 is free software under GPL-3.0-or-later. It is built on the components
 | [zlib](https://zlib.net) | 1.3.2 | Zlib | Compression |
 | [bzip2](https://sourceware.org/bzip2/) | 1.0.8 | bzip2-1.0.6 | Compression |
 | [Brotli](https://github.com/google/brotli) | 1.2.1 | MIT | Compression |
+| [Zstandard](https://facebook.github.io/zstd/) | 1.5.7 | BSD-3-Clause | Compression of shapes in design files |
 | [Roboto](third_party/roboto/README.md) | 3.016 | OFL-1.1 | UI font |
 
 ## LGPL libraries
