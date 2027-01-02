@@ -9,9 +9,14 @@
 #include "geometry/shapes.h"
 #include "geometry/topology.h"
 
+#include "free_shapes.h"
+
 #include <gtest/gtest.h>
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -22,8 +27,11 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <DESTEP_Parameters.hxx>
+#include <GeomAPI_Interpolate.hxx>
 #include <GeomAbs_SurfaceType.hxx>
+#include <Geom_BSplineCurve.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <NCollection_HArray1.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <Precision.hxx>
 #include <Quantity_Color.hxx>
@@ -48,9 +56,12 @@
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <gp.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Pln.hxx>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -136,36 +147,119 @@ TEST(Geometry, BoxAreaAndEdgeLength)
     EXPECT_NEAR(length(box), 4.0 * (10.0 + 20.0 + 30.0), 1e-6);
 }
 
-TEST(Geometry, SplineBodiesFromStepMeasureAsTheirFormula)
+struct Loop {
+    TopoDS_Face face;
+    double area = 0.0;
+    double length = 0.0;
+    double turnedVolume = 0.0;
+    double turnedArea = 0.0;
+};
+
+Loop wavyLoop()
+{
+    constexpr int kPoints = 20;
+    constexpr int kSteps = 400000;
+    test::Dice dice(137);
+    const Handle(NCollection_HArray1<gp_Pnt>) points = new NCollection_HArray1<gp_Pnt>(1, kPoints);
+    for (int i = 1; i <= kPoints; ++i) {
+        const double angle = 2.0 * std::numbers::pi * i / kPoints;
+        const double radius = dice.roll(18.0, 22.0);
+        points->SetValue(i, gp_Pnt(60.0 + radius * std::cos(angle), radius * std::sin(angle), 0.0));
+    }
+    GeomAPI_Interpolate through(points, true, Precision::Confusion());
+    through.Perform();
+    const Handle(Geom_BSplineCurve) curve = through.Curve();
+    Loop loop;
+    loop.face = BRepBuilderAPI_MakeFace(gp_Pln(gp::XOY()),
+                                        BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(curve).Edge()).Wire())
+                    .Face();
+    const double first = curve->FirstParameter();
+    const double span = curve->LastParameter() - first;
+    gp_Pnt from = curve->Value(first);
+    for (int i = 1; i <= kSteps; ++i) {
+        const gp_Pnt to = curve->Value(first + span * i / kSteps);
+        const double rise = to.Y() - from.Y();
+        const double side = from.Distance(to);
+        loop.area += (from.X() + to.X()) / 2.0 * rise;
+        loop.length += side;
+        loop.turnedVolume +=
+            std::numbers::pi * (from.X() * from.X() + from.X() * to.X() + to.X() * to.X()) / 3.0 * rise;
+        loop.turnedArea += std::numbers::pi * (from.X() + to.X()) * side;
+        from = to;
+    }
+    return loop;
+}
+
+std::vector<TopoDS_Face> flatFaces(const TopoDS_Shape& shape)
+{
+    std::vector<TopoDS_Face> flat;
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        if (BRepAdaptor_Surface(TopoDS::Face(face.Current())).GetType() == GeomAbs_Plane) {
+            flat.push_back(TopoDS::Face(face.Current()));
+        }
+    }
+    return flat;
+}
+
+TEST(Geometry, SplineBodiesMeasureAsTheirFormula)
 {
     constexpr double kPi = std::numbers::pi;
     struct Case {
-        const char* file;
+        const char* name;
+        TopoDS_Shape shape;
         double volume;
         double area;
-        gp_Pnt center;
-        gp_Pnt corner;
+        std::optional<gp_Pnt> center;
+        std::optional<gp_Pnt> corner;
     };
+    const auto fromStep = [](const char* file) {
+        const std::vector<StepPart> parts =
+            readStep(std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "geometry" / "fixtures" / file).parts;
+        return parts.size() == 1 ? parts.front().shape : TopoDS_Shape();
+    };
+    constexpr double kHeight = 10.0;
+    constexpr double kWall = 0.5;
+    const Loop loop = wavyLoop();
+    const TopoDS_Shape extruded = extrude({loop.face}, gp_Vec(), gp_Vec(0.0, 0.0, kHeight)).front().shape;
+    const double wallArea = loop.length * kWall + kPi * kWall * kWall;
     const std::vector<Case> cases{
-        {"cylinder_nurbs.step", 3000.0 * kPi, 800.0 * kPi, {0.0, 0.0, 15.0}, {10.0, 10.0, 30.0}},
-        {"dome_nurbs.step", 16000.0 * kPi / 3.0, 1200.0 * kPi, {0.0, 0.0, 7.5}, {20.0, 20.0, 20.0}},
-        {"torus_ring_nurbs.step",
+        {"cylinder", fromStep("cylinder_nurbs.step"), 3000.0 * kPi, 800.0 * kPi, {{0, 0, 15}}, {{10, 10, 30}}},
+        {"dome", fromStep("dome_nurbs.step"), 16000.0 * kPi / 3.0, 1200.0 * kPi, {{0, 0, 7.5}}, {{20, 20, 20}}},
+        {"torus ring",
+         fromStep("torus_ring_nurbs.step"),
          500.0 * kPi * kPi,
          400.0 * kPi + 200.0 * kPi * kPi,
-         {0.0, 0.0, 20.0 / (3.0 * kPi)},
-         {25.0, 25.0, 5.0}},
+         {{0, 0, 20.0 / (3.0 * kPi)}},
+         {{25, 25, 5}}},
+        {"extruded", extruded, loop.area * kHeight, 2.0 * loop.area + loop.length * kHeight, {}, {}},
+        {"revolved",
+         revolve({loop.face}, gp::OY(), 2.0 * kPi).front().shape,
+         loop.turnedVolume,
+         loop.turnedArea,
+         {},
+         {}},
+        {"offset wall",
+         shell(extruded, flatFaces(extruded), kWall, false),
+         wallArea * kHeight,
+         2.0 * wallArea + 2.0 * (loop.length + kPi * kWall) * kHeight,
+         {},
+         {}},
     };
-    const auto folder = std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "geometry" / "fixtures";
     for (const Case& test : cases) {
-        const std::vector<StepPart> parts = readStep(folder / test.file).parts;
-        ASSERT_EQ(parts.size(), 1U) << test.file;
-        const BodyProperties read = properties(parts.front().shape);
-        ASSERT_TRUE(read.volume && read.centerOfMass) << test.file;
-        EXPECT_LT(read.boxMax.Distance(test.corner), 1e-3) << test.file;
-        EXPECT_NEAR(*read.volume, test.volume, 1e-3) << test.file;
-        EXPECT_NEAR(read.area, test.area, 1e-3) << test.file;
-        EXPECT_LT(read.centerOfMass->Distance(test.center), 1e-5) << test.file;
-        EXPECT_NEAR(volume(parts.front().shape), test.volume, 1e-3) << test.file;
+        ASSERT_FALSE(test.shape.IsNull()) << test.name;
+        const BodyProperties read = properties(test.shape);
+        ASSERT_TRUE(read.volume && read.centerOfMass) << test.name;
+        const auto tolerance = [](double exact) { return std::max(1e-3, 1e-7 * exact); };
+        EXPECT_NEAR(*read.volume, test.volume, tolerance(test.volume)) << test.name;
+        EXPECT_NEAR(read.area, test.area, tolerance(test.area)) << test.name;
+        EXPECT_NEAR(volume(test.shape), test.volume, tolerance(test.volume)) << test.name;
+        EXPECT_NEAR(volume(test.shape.Reversed()), -test.volume, tolerance(test.volume)) << test.name << " inside out";
+        if (test.center) {
+            EXPECT_LT(read.centerOfMass->Distance(*test.center), 1e-5) << test.name;
+        }
+        if (test.corner) {
+            EXPECT_LT(read.boxMax.Distance(*test.corner), 1e-3) << test.name;
+        }
     }
 }
 
