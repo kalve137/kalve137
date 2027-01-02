@@ -264,4 +264,41 @@ TEST_F(VersionsWithShapes, ADesignWithADamagedBlockIsKeptWhole)
     EXPECT_NEAR(volumeOf(versions(m_design).front().path), kVolumePerBox, 1e-6);
 }
 
+TEST_F(VersionsWithShapes, ADamagedDesignTakesItsShapesFromTheKeptPacks)
+{
+    Document doc = boxes(2);
+    save(doc);
+    doc.add(PlaneFeature{});
+    save(doc);
+    const std::string whole = read(m_design);
+    std::string damaged = whole;
+    damaged[damaged.find("shapes/2.zst") + 40] ^= 1;
+    write(damaged);
+    ShapeStore fresh;
+    const Document opened = loadWithVersions(m_design, fresh);
+    EXPECT_EQ(fresh.lost(), 0U);
+    saveDesign(opened, m_design, fresh);
+    EXPECT_EQ(fromFileBytes(read(m_design)).blocks, fromFileBytes(whole).blocks);
+
+    write(damaged);
+    std::filesystem::remove(pack("shapes-1.zip"));
+    ShapeStore alone;
+    loadWithVersions(m_design, alone);
+    EXPECT_EQ(alone.lost(), 1U);
+}
+
+TEST_F(VersionsWithShapes, AVersionWithoutItsPackTakesTheShapesOfTheOpenDesign)
+{
+    save(boxes(2));
+    save(boxes(3));
+    std::filesystem::remove(pack("shapes-1.zip"));
+    const std::filesystem::path version = versions(m_design).front().path;
+    EXPECT_EQ(volumeOf(version), 0.0);
+    const Document restored = loadVersion(version, m_shapes);
+    EXPECT_EQ(m_shapes.lost(), 0U);
+    save(restored);
+    ShapeStore fresh;
+    EXPECT_EQ(recompute(loadDesign(m_design, fresh)).bodies.size(), 2U);
+}
+
 } // namespace

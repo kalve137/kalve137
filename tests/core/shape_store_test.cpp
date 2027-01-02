@@ -117,7 +117,17 @@ TEST_F(ShapeStoreTest, RoundTripsAShape)
 
     ShapeStore fresh(shapeFolder(m_design));
     EXPECT_NEAR(geometry::volume(fresh.get(key)), 6000.0, 1e-6);
-    EXPECT_THROW(fresh.get("missing"), std::runtime_error);
+    std::string unknown = key;
+    unknown.back() = unknown.back() == '0' ? '1' : '0';
+    EXPECT_THROW(fresh.get(unknown), std::runtime_error);
+    for (const std::string& name : {std::string("missing"), "../" + key, "//server/share/" + key, key + "/x"}) {
+        try {
+            fresh.get(name);
+            ADD_FAILURE() << name << " became a path";
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "The design is damaged, it names a shape in an unknown form");
+        }
+    }
 }
 
 struct Damage {

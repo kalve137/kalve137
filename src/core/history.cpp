@@ -84,16 +84,17 @@ std::set<std::string> shapesNamedIn(const std::string& text)
     }
 }
 
-std::vector<ShapeBlock> takeBlocksWith(std::set<std::string>& wanted, std::vector<ShapeBlock> blocks)
+std::vector<ShapeBlock> takeBlocksWith(std::set<std::string>& wanted, const std::vector<ShapeBlock>& blocks)
 {
-    std::erase_if(blocks, [&wanted](const ShapeBlock& block) {
+    std::vector<ShapeBlock> taken;
+    std::ranges::copy_if(blocks, std::back_inserter(taken), [&wanted](const ShapeBlock& block) {
         std::size_t found = 0;
         for (const std::string& key : block.keys) {
             found += wanted.erase(key);
         }
-        return found == 0;
+        return found > 0;
     });
-    return blocks;
+    return taken;
 }
 
 std::vector<ShapeBlock> takeFromPacks(std::set<std::string>& wanted, const std::filesystem::path& folder)
@@ -110,6 +111,15 @@ std::vector<ShapeBlock> takeFromPacks(std::set<std::string>& wanted, const std::
         }
     }
     return taken;
+}
+
+Document loadWithPacks(const std::filesystem::path& file, const std::filesystem::path& folder, ShapeStore& shapes)
+{
+    return loadDesign(file, shapes, [&](std::set<std::string> missing) {
+        std::vector<ShapeBlock> found = takeBlocksWith(missing, shapes.blocks());
+        std::ranges::move(takeFromPacks(missing, folder), std::back_inserter(found));
+        return found;
+    });
 }
 
 void removeUnusedPacks(const std::filesystem::path& folder, const std::vector<Version>& kept)
@@ -209,8 +219,12 @@ std::vector<Version> versions(const std::filesystem::path& design)
 
 Document loadVersion(const std::filesystem::path& version, ShapeStore& shapes)
 {
-    std::set<std::string> wanted = shapesNamedIn(textOrAll(readFile(version)));
-    return loadDesign(version, shapes, takeFromPacks(wanted, version.parent_path()));
+    return loadWithPacks(version, version.parent_path(), shapes);
+}
+
+Document loadWithVersions(const std::filesystem::path& design, ShapeStore& shapes)
+{
+    return loadWithPacks(design, historyFolder(design), shapes);
 }
 
 void setForeignHistoryAside(const std::filesystem::path& design)

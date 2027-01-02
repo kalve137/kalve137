@@ -30,6 +30,8 @@ constexpr std::uint64_t kFnvOffset = 14695981039346656037ull;
 constexpr std::uint64_t kFnvPrime = 1099511628211ull;
 constexpr std::size_t kFilesForcedAtOnce = 16;
 
+constexpr std::size_t kHashDigits = 16;
+
 std::string keyOf(std::string_view bytes)
 {
     std::uint64_t hash = kFnvOffset;
@@ -50,6 +52,15 @@ std::uint64_t sizeOf(const std::string& key)
         throw std::runtime_error("The stored shape is damaged");
     }
     return size;
+}
+
+bool isKey(const std::string& key)
+{
+    const auto isHex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+    const std::string_view text = key;
+    return text.size() > kHashDigits + 1 && text[kHashDigits] == '-' &&
+           std::ranges::all_of(text.substr(0, kHashDigits), isHex) &&
+           std::ranges::all_of(text.substr(kHashDigits + 1), isHex);
 }
 
 std::uint64_t sizeOf(const std::vector<std::string>& keys, std::uint64_t most)
@@ -116,6 +127,9 @@ void ShapeStore::setFolder(std::filesystem::path folder)
 
 std::filesystem::path ShapeStore::pathOf(const std::string& key) const
 {
+    if (!isKey(key)) {
+        throw std::runtime_error("The design is damaged, it names a shape in an unknown form");
+    }
     return m_folder / (key + kShapeExtension);
 }
 

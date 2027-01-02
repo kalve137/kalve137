@@ -34,6 +34,7 @@ const std::filesystem::path kFixture =
     std::filesystem::path(KALVE137_SOURCE_DIR) / "tests" / "core" / "fixtures" / "two-imports.k137";
 constexpr double kBoxVolume = 6000.0;
 constexpr double kPinHeight = 10.0;
+constexpr const char* kKeyOfNothing = "cbf29ce484222325-0";
 constexpr const char* kDamaged = "The design file is damaged";
 
 ImportFeature boxImport()
@@ -233,8 +234,13 @@ TEST_F(DesignFileTest, AnImportWithoutItsShapesFailsAloneAndStaysWhenSaved)
     nlohmann::json wrong = nlohmann::json::parse(file.text);
     std::swap(wrong["shape_blocks"][1][0], wrong["shape_blocks"][1][1]);
     const std::string withWrongKeys = toFileBytes(wrong.dump(), {{{}, file.blocks[0]}, {{}, file.blocks[1]}});
-    for (const auto& [bytes, damaged] :
-         {std::pair{withoutFirst, 0U}, std::pair{withoutSecond, 1U}, std::pair{withWrongKeys, 1U}}) {
+    nlohmann::json unreadable = nlohmann::json::parse(file.text);
+    unreadable["shape_blocks"][0].push_back(kKeyOfNothing);
+    unreadable["features"][0]["data"]["parts"][0]["shape"] = kKeyOfNothing;
+    const std::string withUnreadableFirst =
+        toFileBytes(unreadable.dump(), {{{}, file.blocks[0]}, {{}, file.blocks[1]}});
+    for (const auto& [bytes, damaged] : {std::pair{withoutFirst, 0U}, std::pair{withoutSecond, 1U},
+                                         std::pair{withWrongKeys, 1U}, std::pair{withUnreadableFirst, 0U}}) {
         SCOPED_TRACE(damaged);
         writeFileAtomically(m_design, bytes);
         ShapeStore shapes;

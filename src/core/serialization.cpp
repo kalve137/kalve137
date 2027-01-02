@@ -794,18 +794,41 @@ std::vector<ShapeBlock> blocksOf(const json& root, std::vector<std::string> pack
     return blocks;
 }
 
-Document documentIn(DesignFile file, ShapeStore& shapes, std::vector<ShapeBlock> kept)
+std::set<std::string> shapesMissing(const json& root, const ShapeBytes& bytes)
+{
+    std::set<std::string> missing;
+    for (const std::vector<std::string>& keys : shapesOfImports(root)) {
+        std::ranges::copy_if(keys, std::inserter(missing, missing.end()),
+                             [&bytes](const std::string& key) { return !bytes.contains(key); });
+    }
+    return missing;
+}
+
+Document documentIn(DesignFile file, ShapeStore& shapes, const FindShapes& findMissing)
 {
     const json root = parseDesign(file.text);
     std::vector<ShapeBlock> blocks = blocksOf(root, std::move(file.blocks));
-    std::ranges::move(kept, std::back_inserter(blocks));
-    if (blocks.empty()) {
-        return documentFrom(root, [&shapes](const std::string& key) { return shapes.get(key); });
+    const bool opensWithoutShapes = !blocks.empty() || !shapes.folder().empty();
+    ShapeBytes bytes = unpackIntact(blocks);
+    if (findMissing) {
+        if (std::set<std::string> missing = shapesMissing(root, bytes); !missing.empty()) {
+            std::vector<ShapeBlock> found = findMissing(std::move(missing));
+            bytes.merge(unpackIntact(found));
+            std::ranges::move(found, std::back_inserter(blocks));
+        }
     }
-    const ShapeBytes bytes = unpackIntact(blocks);
     Document document = documentFrom(root, [&](const std::string& key) {
-        const auto found = bytes.find(key);
-        return found == bytes.end() ? TopoDS_Shape() : shapes.restore(key, found->second);
+        try {
+            const auto found = bytes.find(key);
+            return found == bytes.end() ? shapes.get(key) : shapes.restore(key, found->second);
+        } catch (const std::runtime_error& error) {
+            if (!opensWithoutShapes) {
+                throw;
+            }
+            K137_INFO(Io, "A shape can't be read here: {}", error.what());
+            shapes.countLost();
+            return TopoDS_Shape();
+        }
     });
     shapes.hold(std::move(blocks));
     return document;
@@ -878,11 +901,11 @@ std::optional<FileStamp> saveDesign(const Document& document, const std::filesys
     return written;
 }
 
-Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes, std::vector<ShapeBlock> kept)
+Document loadDesign(const std::filesystem::path& path, ShapeStore& shapes, const FindShapes& findMissing)
 {
     const std::string contents = readFile(path);
     try {
-        Document document = documentIn(fromFileBytes(contents), shapes, std::move(kept));
+        Document document = documentIn(fromFileBytes(contents), shapes, findMissing);
         K137_INFO(Io, "Loaded {} features ({} bytes) from {}", document.features().size(), contents.size(),
                   log::utf8(path));
         return document;

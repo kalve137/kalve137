@@ -41,7 +41,12 @@ public:
 
     void prune(const std::set<std::string>& keep);
 
+    const std::vector<ShapeBlock>& blocks() const { return m_blocks; }
+
     std::size_t writes() const { return m_writes; }
+
+    void countLost() { ++m_lost; }
+    std::size_t lost() const { return m_lost; }
 
 private:
     std::filesystem::path pathOf(const std::string& key) const;
@@ -54,6 +59,7 @@ private:
     std::vector<ShapeBlock> m_blocks;
     std::set<std::string> m_packed;
     std::size_t m_writes = 0;
+    std::size_t m_lost = 0;
 };
 
 } // namespace kalve137::core
