@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -65,6 +66,27 @@ std::size_t fileCount(const std::filesystem::path& folder)
         count += entry.is_regular_file() ? 1 : 0;
     }
     return count;
+}
+
+std::filesystem::path unfinishedOf(const std::filesystem::path& file)
+{
+    for (const auto& entry : std::filesystem::directory_iterator(file.parent_path())) {
+        if (entry.path().extension() == ".saving") {
+            return entry.path();
+        }
+    }
+    throw std::runtime_error("No write is under way");
+}
+
+void changeAShapeIn(const std::filesystem::path& file)
+{
+    constexpr std::size_t kPastTheName = 100;
+    std::string bytes = readFile(file);
+    const std::size_t at = bytes.find("shapes/1.zst") + kPastTheName;
+    ASSERT_LT(at, bytes.size());
+    bytes[at] = static_cast<char>(bytes[at] ^ 1);
+    std::ofstream(file, std::ios::binary) << bytes;
+    ASSERT_EQ(textInFile(readFile(file)), textInFile(bytes));
 }
 
 class ShapeStoreTest : public ::testing::Test {
@@ -225,14 +247,17 @@ TEST_F(ShapeStoreTest, ASaveIsOneForcedFileAndLeavesNoRest)
     EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error);
     observeWrites([](WriteStep step, const std::filesystem::path& file) {
         if (step == WriteStep::Forced) {
-            for (const auto& entry : std::filesystem::directory_iterator(file.parent_path())) {
-                if (entry.path().extension() == ".saving") {
-                    std::filesystem::resize_file(entry.path(), entry.file_size() / 2);
-                }
-            }
+            const std::filesystem::path unfinished = unfinishedOf(file);
+            std::filesystem::resize_file(unfinished, std::filesystem::file_size(unfinished) / 2);
         }
     });
     EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error) << "The file was not read back";
+    observeWrites([](WriteStep step, const std::filesystem::path& file) {
+        if (step == WriteStep::Forced) {
+            changeAShapeIn(unfinishedOf(file));
+        }
+    });
+    EXPECT_THROW(saveDesign(importOf(1), m_design, shapes), std::runtime_error) << "The shapes were not compared";
     observeWrites({});
     EXPECT_FALSE(saveDesign(importOf(1), m_design, shapes, [] { return false; }));
     EXPECT_EQ(readFile(m_design), saved);
@@ -241,6 +266,36 @@ TEST_F(ShapeStoreTest, ASaveIsOneForcedFileAndLeavesNoRest)
     ShapeStore reopened;
     EXPECT_NEAR(totalVolume(recompute(loadDesign(m_design, reopened))), 4000.0, 1e-6)
         << "Shapes went with a save that failed";
+}
+
+TEST_F(ShapeStoreTest, ASaveOfShapesPastTheLimitFailsAndKeepsTheFile)
+{
+    const std::string half = "0000000000000001-77359400";
+    const std::string rest = "0000000000000002-77359400";
+    const std::string oneByte = "0000000000000003-1";
+    ShapeStore shapes;
+    saveDesign(importOf(1), m_design, shapes);
+    const std::string saved = readFile(m_design);
+    shapes.hold({{{half, rest}, "packed"}, {{oneByte}, "packed"}});
+    EXPECT_EQ(shapes.pack({{half, rest}}).size(), 1U) << "Shapes at the limit are refused";
+
+    shapes.hold({{{oneByte}, "packed"}});
+    Document doc;
+    ImportFeature import{"large.step", {}};
+    for (const std::string& key : {half, rest, oneByte}) {
+        const std::string brep = geometry::toBinaryBrep(geometry::makeBox(1.0, 1.0, 1.0));
+        import.parts.push_back({key, shapes.restore(key, brep)});
+    }
+    doc.add(std::move(import));
+    try {
+        saveDesign(doc, m_design, shapes);
+        ADD_FAILURE() << "The design was saved";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "The design was not saved, its imported shapes take more than 4 GB");
+    }
+    EXPECT_TRUE(readFile(m_design) == saved);
+    EXPECT_EQ(fileCount(m_folder), 1U);
+    EXPECT_EQ(shapes.pack({{half, rest}}).size(), 1U) << "The refused save lost shapes";
 }
 
 TEST_F(ShapeStoreTest, PruningKeepsOnlyWhatTheRecoveryNames)
