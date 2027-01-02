@@ -29,6 +29,8 @@ std::string readFile(const std::filesystem::path& path);
 std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, const std::string& contents,
                                              const std::function<bool()>& mayReplace = {});
 
+void writeFileUnforced(const std::filesystem::path& path, const std::string& contents);
+
 void removeUnfinishedWrites(const std::filesystem::path& folder, std::string_view nameStart, std::chrono::minutes age);
 
 enum class WriteStep { Forced, Replaced };

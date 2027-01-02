@@ -3,6 +3,7 @@
 
 #include "app/session/design_load.h"
 
+#include "core/history.h"
 #include "core/serialization.h"
 #include "geometry/body_mesh.h"
 #include "geometry/meshing.h"
@@ -74,7 +75,8 @@ std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, Load
                                  " is neither a design nor a STEP file, Kalve 137 opens .k137, .step and .stp");
     }
     auto design = std::make_unique<LoadedDesign>();
-    if (const std::optional<std::filesystem::path> original = core::designOfVersion(path)) {
+    const std::optional<std::filesystem::path> original = core::designOfVersion(path);
+    if (original) {
         design->copyOf = *original;
         design->shapes.setFolder(core::shapeFolder(*original));
     } else {
@@ -82,7 +84,7 @@ std::unique_ptr<LoadedDesign> readDesign(const std::filesystem::path& path, Load
         design->onDisk = core::stampOf(path);
         design->shapes.setFolder(core::shapeFolder(path));
     }
-    design->document = core::loadDesign(path, design->shapes);
+    design->document = original ? core::loadVersion(path, design->shapes) : core::loadDesign(path, design->shapes);
     progress.check();
     progress.report(kReadShare);
     return design;

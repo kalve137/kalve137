@@ -204,7 +204,7 @@ void MainWindow::showVersionHistory()
     }
     core::Document document;
     try {
-        document = core::loadDesign(*chosen, shapesOf(m_session->path()));
+        document = core::loadVersion(*chosen, shapesOf(m_session->path()));
     } catch (const std::exception& error) {
         reportFailure(this, tr("Restore Failed"), error);
         return;

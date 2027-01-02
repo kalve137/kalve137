@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -25,7 +26,7 @@ std::filesystem::path shapeFolder(const std::filesystem::path& design);
 
 using ShapeBytes = std::map<std::string, std::string>;
 
-ShapeBytes bytesIn(const std::vector<ShapeBlock>& blocks);
+ShapeBytes unpackIntact(std::vector<ShapeBlock>& blocks);
 
 class ShapeStore {
 public:
@@ -38,6 +39,8 @@ public:
     std::string put(const TopoDS_Shape& shape);
     TopoDS_Shape get(const std::string& key);
     TopoDS_Shape restore(const std::string& key, const std::string& bytes);
+
+    std::optional<ShapeBlock> packFiles(const std::set<std::string>& keys) const;
 
     void hold(std::vector<ShapeBlock> blocks);
     const std::vector<ShapeBlock>& pack(const std::vector<std::vector<std::string>>& imports);

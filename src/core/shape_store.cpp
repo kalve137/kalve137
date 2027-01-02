@@ -84,19 +84,21 @@ std::filesystem::path shapeFolder(const std::filesystem::path& design)
     return design.parent_path() / kShapeFolderName / design.filename();
 }
 
-ShapeBytes bytesIn(const std::vector<ShapeBlock>& blocks)
+ShapeBytes unpackIntact(std::vector<ShapeBlock>& blocks)
 {
     ShapeBytes shapes;
     std::uint64_t left = kMostUnpackedBytes;
-    for (const ShapeBlock& block : blocks) {
+    std::erase_if(blocks, [&](const ShapeBlock& block) {
         try {
             ShapeBytes unpacked = bytesIn(block, left);
             left -= sizeOf(block.keys, left);
             shapes.merge(unpacked);
+            return false;
         } catch (const std::runtime_error& error) {
-            K137_WARN(Io, "{} stored shapes can't be read: {}", block.keys.size(), error.what());
+            K137_INFO(Io, "{} shapes can't be read here: {}", block.keys.size(), error.what());
+            return true;
         }
-    }
+    });
     return shapes;
 }
 
@@ -194,9 +196,35 @@ TopoDS_Shape ShapeStore::restore(const std::string& key, const std::string& byte
     return shape;
 }
 
+std::optional<ShapeBlock> ShapeStore::packFiles(const std::set<std::string>& keys) const
+{
+    ShapeBlock block;
+    std::string joined;
+    for (const std::string& key : keys) {
+        if (!holds(key)) {
+            continue;
+        }
+        if (const std::string bytes = read(key); keyOf(bytes) == key) {
+            block.keys.push_back(key);
+            joined += bytes;
+        }
+    }
+    if (block.keys.empty()) {
+        return std::nullopt;
+    }
+    block.packed = packBlock(joined);
+    return block;
+}
+
 void ShapeStore::hold(std::vector<ShapeBlock> blocks)
 {
+    if (!m_folder.empty()) {
+        return;
+    }
     for (ShapeBlock& block : blocks) {
+        if (std::ranges::all_of(block.keys, [this](const std::string& key) { return m_packed.contains(key); })) {
+            continue;
+        }
         m_packed.insert(block.keys.begin(), block.keys.end());
         m_blocks.push_back(std::move(block));
     }

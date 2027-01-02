@@ -88,13 +88,15 @@ public:
 
     const std::filesystem::path& path() const { return m_file; }
 
-    void write(const std::string& contents)
+    enum class Force { Yes, No };
+
+    void write(const std::string& contents, Force force)
     {
         std::FILE* out = openForWriting(m_file);
         m_created = out != nullptr;
         bool written = m_created && std::fwrite(contents.data(), 1, contents.size(), out) == contents.size() &&
                        std::fflush(out) == 0;
-        const bool forced = written && forceToDisk(out);
+        const bool forced = written && force == Force::Yes && forceToDisk(out);
         written = m_created && std::fclose(out) == 0 && written;
         if (!written) {
             throw std::runtime_error("Could not write " + log::utf8(m_target));
@@ -177,7 +179,7 @@ std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, 
                                              const std::function<bool()>& mayReplace)
 {
     UnfinishedFile unfinished(path);
-    unfinished.write(contents);
+    unfinished.write(contents, UnfinishedFile::Force::Yes);
     const std::optional<FileStamp> stamp = stampOf(unfinished.path());
     if (!stamp) {
         throw std::runtime_error("Could not write " + log::utf8(path));
@@ -188,6 +190,13 @@ std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, 
     replace(unfinished.path(), path);
     tell(WriteStep::Replaced, path);
     return stamp;
+}
+
+void writeFileUnforced(const std::filesystem::path& path, const std::string& contents)
+{
+    UnfinishedFile unfinished(path);
+    unfinished.write(contents, UnfinishedFile::Force::No);
+    replace(unfinished.path(), path);
 }
 
 void removeUnfinishedWrites(const std::filesystem::path& folder, std::string_view nameStart, std::chrono::minutes age)
