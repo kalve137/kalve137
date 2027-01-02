@@ -376,15 +376,18 @@ void MainWindow::createMenus()
     createMenu->addSeparator();
     createMenu->addAction(m_extrude);
     createMenu->addAction(m_revolve);
-    createMenu->addAction(m_fillet);
-    createMenu->addAction(m_chamfer);
-    createMenu->addAction(m_shell);
     createMenu->addAction(m_hole);
     createMenu->addAction(m_pattern);
-    createMenu->addSeparator();
-    createMenu->addAction(m_pressPull);
-    createMenu->addAction(m_move);
-    createMenu->addAction(m_appearance);
+
+    QMenu* modifyMenu = menuBar()->addMenu(tr("&Modify"));
+    modifyMenu->addAction(m_fillet);
+    modifyMenu->addAction(m_chamfer);
+    modifyMenu->addAction(m_shell);
+    modifyMenu->addAction(m_pressPull);
+    modifyMenu->addSeparator();
+    modifyMenu->addAction(m_move);
+    modifyMenu->addSeparator();
+    modifyMenu->addAction(m_appearance);
 
     QMenu* constructMenu = menuBar()->addMenu(tr("C&onstruct"));
     constructMenu->addAction(m_offsetPlane);
@@ -444,12 +447,12 @@ void MainWindow::createToolBars()
     create->addSeparator();
     create->addAction(m_extrude);
     create->addAction(m_revolve);
-    create->addAction(m_fillet);
-    create->addAction(m_chamfer);
-    create->addAction(m_shell);
     create->addAction(m_hole);
     create->addAction(m_pattern);
     create->addSeparator();
+    create->addAction(m_fillet);
+    create->addAction(m_chamfer);
+    create->addAction(m_shell);
     create->addAction(m_pressPull);
     create->addAction(m_move);
     create->addAction(m_appearance);
