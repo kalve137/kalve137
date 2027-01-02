@@ -120,7 +120,8 @@ private:
     void updateHandles(const Resolved& resolved);
     void publishHandles();
     void onSelectionChanged();
-    bool changesSolids() const;
+    std::optional<core::BodyKey> bodyBefore(const Pick& pick, const QString& refusal);
+    QString bodyItem(const core::BodyKey& key) const;
     std::optional<BodyPick> pickedInBase(const Pick& pick, const gp_Pnt& point) const;
     void togglePick(const Pick& pick);
     bool handOffPressPull(const Pick& pick);

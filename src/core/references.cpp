@@ -635,18 +635,6 @@ std::vector<Found> find(ShapeAncestors& shapes, const TopoRef& ref, RefTo to, Ta
     return {std::move(found)};
 }
 
-Take takeOf(const FeatureData& data)
-{
-    if (std::holds_alternative<HoleFeature>(data)) {
-        return Take::Drilled;
-    }
-    const bool everyPiece =
-        std::holds_alternative<FilletFeature>(data) || std::holds_alternative<ChamferFeature>(data) ||
-        std::holds_alternative<ShellFeature>(data) || std::holds_alternative<OffsetFaceFeature>(data) ||
-        std::holds_alternative<AppearanceFeature>(data);
-    return everyPiece ? Take::EveryPiece : Take::One;
-}
-
 TopoRef refTo(ShapeAncestors& shapes, std::size_t body, const TopoDS_Shape& shape, RefTo to, const gp_Pnt& point)
 {
     TopoRef ref(point);

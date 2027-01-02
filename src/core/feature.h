@@ -277,7 +277,11 @@ using FeatureData = std::variant<SketchFeature, ExtrudeFeature, RevolveFeature, 
                                  ShellFeature, PatternFeature, ImportFeature, PlaneFeature, OffsetFaceFeature,
                                  HoleFeature, MoveFeature, AxisFeature, PointFeature, AppearanceFeature>;
 
+enum class Take { One, EveryPiece, Drilled };
+
 std::string_view typeName(const FeatureData& data);
+const std::vector<std::string_view>& typeNames();
+Take takeOf(const FeatureData& data);
 FeatureId profileSketchOf(const FeatureData& data);
 
 struct Feature {

@@ -3,6 +3,7 @@
 
 #include "app/feature/feature_panel.h"
 
+#include "app/feature/feature_facts.h"
 #include "app/feature/feature_panel_detail.h"
 #include "app/session/design_session.h"
 
@@ -92,74 +93,72 @@ FeaturePanel::Resolved FeaturePanel::resolve() const
         }
         resolved.complete = !refs.empty();
     };
-    std::visit(
-        core::Overloaded{
-            [](const core::SketchFeature&) {},
-            [&](const core::ExtrudeFeature& f) {
-                collectProfiles(f.profiles);
-                if (f.end == core::ExtrudeEnd::ToObject) {
-                    if (f.toFace) {
-                        if (const auto hit = core::resolveFace(shapes, *f.toFace)) {
-                            resolved.faces.push_back(hit->face);
-                        }
-                    }
-                    resolved.complete = resolved.complete && (f.toFace || f.toPlane != 0);
-                }
-            },
-            [&](const core::RevolveFeature& f) { collectProfiles(f.profiles); },
-            [&](const core::FilletFeature& f) {
-                const core::FilletSet& active = activeSet(f);
-                for (const core::FilletSet& set : f.sets) {
-                    if (&set == &active) {
-                        continue;
-                    }
-                    for (const core::TopoRef& ref : set.edges) {
-                        for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
-                            resolved.edges.push_back(piece.edge);
-                        }
-                    }
-                }
-                collectEdges(active.edges);
-                resolved.complete = std::ranges::any_of(f.sets, [](const auto& set) { return !set.edges.empty(); });
-            },
-            [&](const core::ChamferFeature& f) { collectEdges(f.edges); },
-            [&](const core::ShellFeature& f) { collectFaces(f.faces); },
-            [&](const core::PatternFeature& f) { resolved.complete = f.body.feature != 0; },
-            [](const core::ImportFeature&) {},
-            [&](const core::PlaneFeature& f) { resolvePlane(f, resolved); },
-            [&](const core::OffsetFaceFeature& f) { collectFaces(f.faces); },
-            [&](const core::HoleFeature& f) { resolveHole(f, resolved); },
-            [&](const core::MoveFeature& f) {
-                for (const core::MovedBody& moved : f.bodies) {
-                    const core::Body* body = m_baseModel.body(moved.key);
-                    resolved.items.push_back(body != nullptr ? QString::fromStdString(body->name) : tr("Missing body"));
-                }
-                resolved.complete = !f.bodies.empty();
-            },
-            [&](const core::AxisFeature& f) {
-                if (m_firstAxisPoint) {
-                    resolved.items.push_back(tr("First point"));
-                } else if (!f.baseName.empty()) {
-                    resolved.items.push_back(QString::fromStdString(f.baseName));
-                }
-                resolved.complete = !f.baseName.empty() && !m_firstAxisPoint;
-            },
-            [&](const core::PointFeature& f) {
-                if (!f.baseName.empty()) {
-                    resolved.items.push_back(QString::fromStdString(f.baseName));
-                }
-                resolved.complete = !f.baseName.empty();
-            },
-            [&](const core::AppearanceFeature& f) {
-                for (const core::BodyKey& key : f.bodies) {
-                    const core::Body* body = m_baseModel.body(key);
-                    resolved.items.push_back(body != nullptr ? QString::fromStdString(body->name) : tr("Missing body"));
-                }
-                collectFaces(f.faces);
-                resolved.complete = (!f.bodies.empty() || !f.faces.empty()) && (f.color || f.clear);
-            },
-        },
-        *m_data);
+    std::visit(core::Overloaded{
+                   [](const core::SketchFeature&) {},
+                   [&](const core::ExtrudeFeature& f) {
+                       collectProfiles(f.profiles);
+                       if (f.end == core::ExtrudeEnd::ToObject) {
+                           if (f.toFace) {
+                               if (const auto hit = core::resolveFace(shapes, *f.toFace)) {
+                                   resolved.faces.push_back(hit->face);
+                               }
+                           }
+                           resolved.complete = resolved.complete && (f.toFace || f.toPlane != 0);
+                       }
+                   },
+                   [&](const core::RevolveFeature& f) { collectProfiles(f.profiles); },
+                   [&](const core::FilletFeature& f) {
+                       const core::FilletSet& active = activeSet(f);
+                       for (const core::FilletSet& set : f.sets) {
+                           if (&set == &active) {
+                               continue;
+                           }
+                           for (const core::TopoRef& ref : set.edges) {
+                               for (const core::EdgeHit& piece : core::resolveEdges(shapes, ref)) {
+                                   resolved.edges.push_back(piece.edge);
+                               }
+                           }
+                       }
+                       collectEdges(active.edges);
+                       resolved.complete =
+                           std::ranges::any_of(f.sets, [](const auto& set) { return !set.edges.empty(); });
+                   },
+                   [&](const core::ChamferFeature& f) { collectEdges(f.edges); },
+                   [&](const core::ShellFeature& f) { collectFaces(f.faces); },
+                   [&](const core::PatternFeature& f) { resolved.complete = f.body.feature != 0; },
+                   [](const core::ImportFeature&) {},
+                   [&](const core::PlaneFeature& f) { resolvePlane(f, resolved); },
+                   [&](const core::OffsetFaceFeature& f) { collectFaces(f.faces); },
+                   [&](const core::HoleFeature& f) { resolveHole(f, resolved); },
+                   [&](const core::MoveFeature& f) {
+                       for (const core::MovedBody& moved : f.bodies) {
+                           resolved.items.push_back(bodyItem(moved.key));
+                       }
+                       resolved.complete = !f.bodies.empty();
+                   },
+                   [&](const core::AxisFeature& f) {
+                       if (m_firstAxisPoint) {
+                           resolved.items.push_back(tr("First point"));
+                       } else if (!f.baseName.empty()) {
+                           resolved.items.push_back(QString::fromStdString(f.baseName));
+                       }
+                       resolved.complete = !f.baseName.empty() && !m_firstAxisPoint;
+                   },
+                   [&](const core::PointFeature& f) {
+                       if (!f.baseName.empty()) {
+                           resolved.items.push_back(QString::fromStdString(f.baseName));
+                       }
+                       resolved.complete = !f.baseName.empty();
+                   },
+                   [&](const core::AppearanceFeature& f) {
+                       for (const core::BodyKey& key : f.bodies) {
+                           resolved.items.push_back(bodyItem(key));
+                       }
+                       collectFaces(f.faces);
+                       resolved.complete = (!f.bodies.empty() || !f.faces.empty()) && (f.color || f.clear);
+                   },
+               },
+               *m_data);
     return resolved;
 }
 
@@ -233,19 +232,10 @@ void FeaturePanel::onSelectionChanged()
     updatePreview();
 }
 
-bool FeaturePanel::changesSolids() const
-{
-    return std::holds_alternative<core::FilletFeature>(*m_data) ||
-           std::holds_alternative<core::ChamferFeature>(*m_data) ||
-           std::holds_alternative<core::ShellFeature>(*m_data) ||
-           std::holds_alternative<core::PatternFeature>(*m_data) ||
-           std::holds_alternative<core::OffsetFaceFeature>(*m_data) ||
-           std::holds_alternative<core::HoleFeature>(*m_data);
-}
-
 std::optional<FeaturePanel::BodyPick> FeaturePanel::pickedInBase(const Pick& pick, const gp_Pnt& point) const
 {
     const std::vector<core::Body>& bodies = m_baseModel.bodies;
+    const bool solidsOnly = factsOf(*m_data).changesSolids;
     std::vector<std::size_t> order(bodies.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     std::ranges::stable_sort(order, {}, [&](std::size_t i) {
@@ -254,7 +244,7 @@ std::optional<FeaturePanel::BodyPick> FeaturePanel::pickedInBase(const Pick& pic
     });
     for (const std::size_t i : order) {
         const TopoDS_Shape& shape = bodies[i].shape;
-        if (changesSolids() && !geometry::holdsSolid(shape)) {
+        if (solidsOnly && !geometry::holdsSolid(shape)) {
             continue;
         }
         if (pick.kind == Pick::Kind::Edge) {
@@ -272,7 +262,7 @@ void FeaturePanel::togglePick(const Pick& pick)
 {
     const bool onBody = pick.kind == Pick::Kind::Face || pick.kind == Pick::Kind::Edge;
     const core::Body* body = onBody ? m_baseModel.body(pick.body()) : nullptr;
-    if (body != nullptr && changesSolids() && !geometry::holdsSolid(body->shape)) {
+    if (body != nullptr && factsOf(*m_data).changesSolids && !geometry::holdsSolid(body->shape)) {
         if (!m_addOnly) {
             emit message(tr("Pick a solid body. This one is made of surfaces, which this tool can't change"));
         }

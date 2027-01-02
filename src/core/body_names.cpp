@@ -84,6 +84,21 @@ void reshape(Body& body, const TopoDS_Shape& shape, const BRepTools_History& his
     body.shape = shape;
 }
 
+void absorb(Body& body, Body& other, FeatureId id)
+{
+    if (geometry::sharesFaces(body.shape, other.shape)) {
+        giveOwnFaces(other);
+    }
+    BRepTools_History history;
+    const TopoDS_Shape fused = onBody(other, [&] { return geometry::fuse(body.shape, other.shape, &history); });
+    reshape(body, fused, history, id, other.shape, other.faceNames);
+    followColors(other, fused, history);
+    body.faceColors.merge(other.faceColors);
+    body.joined.merge(other.joined);
+    body.joined.insert(other.key());
+    body.joinedBeforeCut.merge(other.joinedBeforeCut);
+}
+
 void turnBody(Body& body, const gp_Trsf& placement)
 {
     body.shape = body.shape.Moved(TopLoc_Location(placement));

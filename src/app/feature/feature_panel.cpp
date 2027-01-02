@@ -4,6 +4,7 @@
 #include "app/feature/feature_panel.h"
 
 #include "app/feature/distance_handle.h"
+#include "app/feature/feature_facts.h"
 #include "app/feature/feature_panel_detail.h"
 #include "app/feature/value_edit.h"
 #include "app/session/design_session.h"
@@ -34,100 +35,21 @@
 
 namespace kalve137::app {
 
-QString feature_panel_detail::titleOf(const core::FeatureData& data)
-{
-    return std::visit(core::Overloaded{
-                          [](const core::SketchFeature&) { return FeaturePanel::tr("Sketch"); },
-                          [](const core::ExtrudeFeature&) { return FeaturePanel::tr("Extrude"); },
-                          [](const core::RevolveFeature&) { return FeaturePanel::tr("Revolve"); },
-                          [](const core::FilletFeature&) { return FeaturePanel::tr("Fillet"); },
-                          [](const core::ChamferFeature&) { return FeaturePanel::tr("Chamfer"); },
-                          [](const core::ShellFeature&) { return FeaturePanel::tr("Shell"); },
-                          [](const core::PatternFeature&) { return FeaturePanel::tr("Pattern"); },
-                          [](const core::ImportFeature&) { return FeaturePanel::tr("Import"); },
-                          [](const core::PlaneFeature& f) {
-                              switch (f.kind) {
-                              case core::PlaneKind::Offset:
-                                  return FeaturePanel::tr("Offset Plane");
-                              case core::PlaneKind::Angle:
-                                  return FeaturePanel::tr("Plane at Angle");
-                              case core::PlaneKind::Midplane:
-                                  return FeaturePanel::tr("Midplane");
-                              }
-                              return FeaturePanel::tr("Plane");
-                          },
-                          [](const core::OffsetFaceFeature&) { return FeaturePanel::tr("Press Pull"); },
-                          [](const core::HoleFeature&) { return FeaturePanel::tr("Hole"); },
-                          [](const core::MoveFeature&) { return FeaturePanel::tr("Move"); },
-                          [](const core::AxisFeature&) { return FeaturePanel::tr("Axis"); },
-                          [](const core::PointFeature&) { return FeaturePanel::tr("Point"); },
-                          [](const core::AppearanceFeature&) { return FeaturePanel::tr("Appearance"); },
-                      },
-                      data);
-}
-
 using feature_panel_detail::kMaxLength;
 using feature_panel_detail::kMinLength;
-using feature_panel_detail::titleOf;
 
 QString FeaturePanel::title() const
 {
     if (!m_data) {
         return {};
     }
-    return m_editing != 0 ? tr("Edit %1").arg(titleOf(*m_data)) : titleOf(*m_data);
+    return m_editing != 0 ? tr("Edit %1").arg(factsOf(*m_data).title) : factsOf(*m_data).title;
 }
 
 namespace {
 
 constexpr int kDragPreviewMs = 16;
 constexpr double kArcHandlePixels = 90.0;
-
-PickMode pickModeOf(const core::FeatureData& data)
-{
-    return std::visit(core::Overloaded{
-                          [](const core::SketchFeature&) { return PickMode::None; },
-                          [](const core::ExtrudeFeature&) { return PickMode::Profiles; },
-                          [](const core::RevolveFeature&) { return PickMode::ProfilesAndLines; },
-                          [](const core::FilletFeature&) { return PickMode::Edges; },
-                          [](const core::ChamferFeature&) { return PickMode::Edges; },
-                          [](const core::ShellFeature&) { return PickMode::Faces; },
-                          [](const core::PatternFeature&) { return PickMode::Faces; },
-                          [](const core::ImportFeature&) { return PickMode::None; },
-                          [](const core::PlaneFeature& f) {
-                              return f.kind == core::PlaneKind::Angle ? PickMode::Lines : PickMode::Planes;
-                          },
-                          [](const core::OffsetFaceFeature&) { return PickMode::Faces; },
-                          [](const core::HoleFeature&) { return PickMode::HolePlacement; },
-                          [](const core::MoveFeature&) { return PickMode::Faces; },
-                          [](const core::AxisFeature&) { return PickMode::AxisSources; },
-                          [](const core::PointFeature&) { return PickMode::PointSources; },
-                          [](const core::AppearanceFeature&) { return PickMode::Faces; },
-                      },
-                      data);
-}
-
-bool takesPreselection(const core::FeatureData& data)
-{
-    return std::visit(core::Overloaded{
-                          [](const core::SketchFeature&) { return false; },
-                          [](const core::ExtrudeFeature&) { return false; },
-                          [](const core::RevolveFeature&) { return false; },
-                          [](const core::FilletFeature&) { return true; },
-                          [](const core::ChamferFeature&) { return true; },
-                          [](const core::ShellFeature&) { return true; },
-                          [](const core::PatternFeature&) { return true; },
-                          [](const core::ImportFeature&) { return false; },
-                          [](const core::PlaneFeature&) { return true; },
-                          [](const core::OffsetFaceFeature&) { return true; },
-                          [](const core::HoleFeature&) { return false; },
-                          [](const core::MoveFeature&) { return true; },
-                          [](const core::AxisFeature&) { return true; },
-                          [](const core::PointFeature&) { return true; },
-                          [](const core::AppearanceFeature&) { return true; },
-                      },
-                      data);
-}
 
 bool needsBodyName(core::Operation op)
 {
@@ -212,7 +134,7 @@ QString FeaturePanel::unsavedTool()
     if (m_previewTimer->isActive()) {
         updatePreview();
     }
-    return isActive() && m_ok->isEnabled() && !changesNothing() ? titleOf(*m_data) : QString();
+    return isActive() && m_ok->isEnabled() && !changesNothing() ? factsOf(*m_data).title : QString();
 }
 
 void FeaturePanel::schedulePreview()
@@ -596,10 +518,10 @@ void FeaturePanel::startFresh(core::FeatureData featureData)
     m_expressions.clear();
     start(std::move(featureData), 0);
     const std::vector<Pick> preselection = m_scene.takePreselection();
-    if (preselection.empty() || !takesPreselection(*m_data)) {
+    if (preselection.empty() || !factsOf(*m_data).takesPreselection) {
         return;
     }
-    K137_DEBUG(Input, "{} takes {} preselected picks", titleOf(*m_data).toStdString(), preselection.size());
+    K137_DEBUG(Input, "{} takes {} preselected picks", factsOf(*m_data).title.toStdString(), preselection.size());
     for (const Pick& pick : preselection) {
         togglePick(pick);
     }
@@ -642,13 +564,13 @@ void FeaturePanel::start(core::FeatureData featureData, core::FeatureId editing)
 {
     m_data = std::move(featureData);
     m_editing = editing;
-    K137_INFO(App, "{} started{}", titleOf(*m_data).toStdString(), editing != 0 ? " as an edit" : "");
+    K137_INFO(App, "{} started{}", factsOf(*m_data).title.toStdString(), editing != 0 ? " as an edit" : "");
     m_firstAxisPoint.reset();
     const auto* appearance = std::get_if<core::AppearanceFeature>(&*m_data);
     m_appearanceFaces = appearance != nullptr && !appearance->faces.empty();
     m_operationChosen = editing != 0;
     buildForm();
-    m_scene.setPickMode(m_pressPull ? PickMode::PressPull : pickModeOf(*m_data));
+    m_scene.setPickMode(m_pressPull ? PickMode::PressPull : factsOf(*m_data).pickMode);
     updatePreview();
     emit activeChanged(true);
 }
@@ -668,7 +590,7 @@ void FeaturePanel::accept()
     core::FeatureData accepted = *m_data;
     std::map<std::string, std::string> expressions = m_expressions;
     const core::FeatureId editing = m_editing;
-    const QString title = titleOf(accepted);
+    const QString title = factsOf(accepted).title;
     K137_INFO(App, "{} accepted{}", title.toStdString(), editing != 0 ? " as an edit" : "");
 
     const auto nameBody = [](core::FeatureData& d, core::Document& document) {
@@ -747,7 +669,7 @@ void FeaturePanel::accept()
 void FeaturePanel::cancel()
 {
     if (isActive()) {
-        K137_INFO(App, "{} canceled", titleOf(*m_data).toStdString());
+        K137_INFO(App, "{} canceled", factsOf(*m_data).title.toStdString());
         finish();
     }
 }
@@ -889,7 +811,7 @@ void FeaturePanel::updatePreview()
 void FeaturePanel::setPickingTarget(bool picking)
 {
     m_pickingTarget = picking;
-    m_scene.setPickMode(picking ? PickMode::Planes : pickModeOf(*m_data));
+    m_scene.setPickMode(picking ? PickMode::Planes : factsOf(*m_data).pickMode);
 }
 
 core::FilletSet& FeaturePanel::activeSet(core::FilletFeature& fillet)
@@ -913,8 +835,7 @@ const core::FilletSet& FeaturePanel::activeSet(const core::FilletFeature& fillet
 std::set<core::BodyKey> FeaturePanel::previewBodies(const core::Model& model) const
 {
     std::set<core::BodyKey> keys;
-    if (!std::holds_alternative<core::ExtrudeFeature>(*m_data) &&
-        !std::holds_alternative<core::RevolveFeature>(*m_data)) {
+    if (!factsOf(*m_data).drawsGhosts) {
         return keys;
     }
     for (const core::Body& body : model.bodies) {
@@ -928,8 +849,7 @@ std::set<core::BodyKey> FeaturePanel::previewBodies(const core::Model& model) co
 
 QString FeaturePanel::hiddenChanges(const core::Model& model) const
 {
-    if (!std::holds_alternative<core::ExtrudeFeature>(*m_data) &&
-        !std::holds_alternative<core::RevolveFeature>(*m_data) && !std::holds_alternative<core::HoleFeature>(*m_data)) {
+    if (!factsOf(*m_data).changesOtherBodies) {
         return {};
     }
     QStringList names;

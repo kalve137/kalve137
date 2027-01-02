@@ -3,6 +3,8 @@
 
 #include "core/parameters.h"
 
+#include "core/feature.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -23,9 +25,6 @@ namespace {
 constexpr std::array<std::string_view, 24> kKeywords{
     "part", "param", "sketch",   "on",      "rect", "circle", "center", "size", "point", "line",  "arc",     "near",
     "from", "to",    "diameter", "extrude", "cut",  "fillet", "check",  "up",   "down",  "depth", "through", "radius"};
-constexpr std::array<std::string_view, 15> kFeatureKinds{"sketch", "extrude", "revolve", "fillet", "chamfer",
-                                                         "shell",  "pattern", "import",  "plane",  "offset_face",
-                                                         "hole",   "move",    "axis",    "point",  "appearance"};
 constexpr std::array<std::string_view, 5> kPlainOnlyFunctions{"sqrt", "sin", "cos", "tan", "pi"};
 constexpr std::array<std::string_view, 2> kPlainOnlyUnits{"um", "ft"};
 
@@ -180,7 +179,7 @@ std::optional<ExpressionError> checkParameterName(std::string_view name)
         return ExpressionError{"reserved", "'" + text + "' is a keyword and cannot name a parameter",
                                "Pick another name"};
     }
-    if (lists(kFeatureKinds, name)) {
+    if (lists(typeNames(), name)) {
         return ExpressionError{"reserved", "'" + text + "' is a kind of feature and cannot name a parameter",
                                "Pick another name"};
     }

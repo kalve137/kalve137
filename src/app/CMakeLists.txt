@@ -40,6 +40,8 @@ add_library(kalve137_app STATIC
     diagnostics/report_dialog.h
     feature/distance_handle.cpp
     feature/distance_handle.h
+    feature/feature_facts.cpp
+    feature/feature_facts.h
     feature/feature_panel.cpp
     feature/feature_panel.h
     feature/feature_panel_body.cpp
