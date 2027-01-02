@@ -121,7 +121,7 @@ void copyOrMoveUnreadable(const std::filesystem::path& file, const std::filesyst
 
 std::filesystem::path setAside(const std::filesystem::path& file)
 {
-    const std::filesystem::path kept = placeAside(file);
+    std::filesystem::path kept = placeAside(file);
     const std::filesystem::path shapes = core::shapeFolder(file);
     const std::filesystem::path keptShapes = core::shapeFolder(kept);
     std::error_code error;

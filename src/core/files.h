@@ -28,6 +28,8 @@ bool isYoungerThan(const std::filesystem::directory_entry& file, std::chrono::mi
 
 std::string readFile(const std::filesystem::path& path);
 
+std::filesystem::path linkTarget(const std::filesystem::path& path);
+
 std::optional<FileStamp> writeFileAtomically(const std::filesystem::path& path, const std::string& contents,
                                              const std::function<bool(const std::filesystem::path&)>& mayReplace = {});
 

@@ -18,6 +18,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
 using namespace kalve137;
@@ -81,6 +85,54 @@ TEST_F(History, PrunesOldestButNeverReusesNumbers)
     EXPECT_EQ(found[0].number, 5);
     EXPECT_EQ(found[2].number, 3);
     EXPECT_EQ(read(found[2].path), "save 3");
+}
+
+#ifdef _WIN32
+TEST_F(History, AFileThatReadsOnlyInPartIsNoVersion)
+{
+    constexpr DWORD kPart = 100'000;
+    const std::string whole(std::size_t{2} * kPart, 'a');
+    write(whole);
+    const HANDLE other = CreateFileW(m_design.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(other, INVALID_HANDLE_VALUE);
+    ASSERT_TRUE(LockFile(other, kPart, 0, kPart, 0));
+    EXPECT_THROW(readFile(m_design), std::runtime_error);
+    EXPECT_THROW(archiveVersion(m_design), std::runtime_error);
+    CloseHandle(other);
+    EXPECT_TRUE(versions(m_design).empty());
+    EXPECT_TRUE(readFile(m_design) == whole);
+}
+#endif
+
+TEST_F(History, ASaveThroughALinkWritesTheFileItPointsTo)
+{
+    std::filesystem::create_directories(m_folder / "synced");
+    const std::filesystem::path real = m_folder / "synced" / "real.k137";
+    ShapeStore shapes;
+    Document doc;
+    saveDesign(doc, real, shapes);
+    std::error_code refused;
+    std::filesystem::create_symlink(real, m_design, refused);
+    if (refused) {
+        GTEST_SKIP() << "This account may not make links";
+    }
+    std::filesystem::path unfinished;
+    const std::string before = readFile(real);
+    doc.add(PlaneFeature{});
+    const auto written = saveDesign(doc, m_design, shapes, [&] {
+        for (const auto& entry : std::filesystem::directory_iterator(real.parent_path())) {
+            unfinished = entry.path().extension() == ".saving" ? entry.path() : unfinished;
+        }
+        archiveVersion(m_design);
+        return true;
+    });
+    EXPECT_FALSE(unfinished.empty()) << "The unfinished file is not beside the file it replaces";
+    EXPECT_TRUE(std::filesystem::is_symlink(m_design));
+    EXPECT_EQ(peekDesign(real).features, 1U);
+    EXPECT_EQ(written, stampOf(m_design));
+    ASSERT_EQ(versions(m_design).size(), 1U);
+    EXPECT_EQ(readFile(versions(m_design).front().path), before);
 }
 
 TEST_F(History, ProjectsDoNotListHistoryAsDesigns)
@@ -250,6 +302,17 @@ TEST_F(VersionsWithShapes, ADamagedPackIsWrittenAgain)
     for (const Version& version : versions(m_design)) {
         EXPECT_GT(volumeOf(version.path), 0.0) << version.number;
     }
+
+    save(boxes(3));
+    archiveVersion(m_design);
+    const std::filesystem::path newest = versions(m_design).front().path;
+    for (const std::string& name : packs()) {
+        std::filesystem::remove(pack(name));
+    }
+    ASSERT_EQ(volumeOf(newest), 0.0);
+    archiveVersion(m_design);
+    EXPECT_EQ(versions(m_design).front().path, newest) << "The same design is kept twice";
+    EXPECT_NEAR(volumeOf(newest), 6 * kVolumePerBox, 1e-6);
 }
 
 TEST_F(VersionsWithShapes, ADesignWithADamagedBlockIsKeptWhole)

@@ -1970,22 +1970,23 @@ TEST_F(FilesTest, AWriteDuringASaveIsNotTakenForOurs)
     const QString question = QStringLiteral("part.k137 was changed outside this window. Replace it?");
     const auto featuresIn = [](const std::filesystem::path& file) { return core::peekDesign(file).features; };
     int hoursAgo = 0;
-    const auto changeWhen = [&design, &hoursAgo](core::WriteStep moment) {
-        core::observeWrites([&design, &hoursAgo, moment](core::WriteStep step, const std::filesystem::path& file) {
-            if (step == moment && file == design) {
-                core::observeWrites({});
-                std::filesystem::copy_file(sample(), design, std::filesystem::copy_options::overwrite_existing);
-                std::filesystem::last_write_time(design, std::filesystem::last_write_time(design) -
-                                                             std::chrono::hours(++hoursAgo));
-            }
-        });
+    const auto changeWhen = [&design, &hoursAgo](core::WriteStep moment, const std::filesystem::path& folder) {
+        core::observeWrites(
+            [&design, &hoursAgo, moment, folder](core::WriteStep step, const std::filesystem::path& file) {
+                if (step == moment && file.parent_path() == folder) {
+                    core::observeWrites({});
+                    std::filesystem::copy_file(sample(), design, std::filesystem::copy_options::overwrite_existing);
+                    std::filesystem::last_write_time(design, std::filesystem::last_write_time(design) -
+                                                                 std::chrono::hours(++hoursAgo));
+                }
+            });
     };
     const std::size_t foreign = featuresIn(sample());
     block(*ui);
     ASSERT_NE(foreign, 2U);
 
     answerFile(design);
-    changeWhen(core::WriteStep::Replaced);
+    changeWhen(core::WriteStep::Replaced, scratch());
     ui->trigger("Save");
     EXPECT_FALSE(ui->state()["dirty"]);
     answerReplace(question, "Cancel");
@@ -1998,7 +1999,7 @@ TEST_F(FilesTest, AWriteDuringASaveIsNotTakenForOurs)
     ASSERT_EQ(featuresIn(design), 2U);
     ASSERT_EQ(core::versions(design).size(), 1U);
     ui->session().setOriginVisible(true);
-    changeWhen(core::WriteStep::Forced);
+    changeWhen(core::WriteStep::Forced, scratch());
     answerReplace(question, "Cancel");
     ui->trigger("Save");
     EXPECT_EQ(pendingAnswers(), 0U) << "A write during the save was replaced unasked";
@@ -2006,13 +2007,20 @@ TEST_F(FilesTest, AWriteDuringASaveIsNotTakenForOurs)
     EXPECT_TRUE(ui->state()["dirty"]);
 
     answerReplace(question, "Replace");
-    changeWhen(core::WriteStep::Forced);
+    changeWhen(core::WriteStep::Forced, scratch());
     answerReplace(question, "Replace");
     ui->trigger("Save");
     EXPECT_EQ(pendingAnswers(), 0U);
     EXPECT_FALSE(ui->state()["dirty"]);
     EXPECT_EQ(featuresIn(design), 2U);
     EXPECT_EQ(featuresIn(core::versions(design).front().path), foreign) << "The replaced file is no version";
+
+    ui->session().setOriginVisible(false);
+    changeWhen(core::WriteStep::Replaced, core::historyFolder(design));
+    answerReplace(question, "Cancel");
+    ui->trigger("Save");
+    EXPECT_EQ(pendingAnswers(), 0U) << "A write while the version was kept was replaced unasked";
+    EXPECT_EQ(featuresIn(design), foreign);
 }
 
 TEST_F(FilesTest, TheRecoveryGoesOnlyAfterTheDesignIsOnDisk)
