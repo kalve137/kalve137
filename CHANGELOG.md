@@ -31,6 +31,7 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- Fillet, Chamfer, Shell, Press Pull, Move and Appearance have their own Modify menu and stand together in toolbar
 - Typed value in panel or at arrow previews after short pause instead of at every key
 - Create Sketch shows plane under cursor in gold and status bar names plane or face click would take
 - Open Design takes STEP files too and starts new design from them
