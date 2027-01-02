@@ -133,7 +133,7 @@ Handle(Geom_Surface) withSidesSwapped(const Handle(Geom_Surface)& surface)
     if (!swapped.IsNull()) {
         swapped->ExchangeUV();
     }
-    return swapped;
+    return Handle(Geom_Surface)(swapped);
 }
 
 std::vector<double> innerKnotsOfV(const Handle(Geom_Surface)& surface, const Patch& patch)
