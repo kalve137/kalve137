@@ -300,6 +300,7 @@ KindFacts factsOf(const FeatureData& data)
                           [](const AxisFeature&) -> KindFacts { return {"axis", Take::One}; },
                           [](const PointFeature&) -> KindFacts { return {"point", Take::One}; },
                           [](const AppearanceFeature&) -> KindFacts { return {"appearance", Take::EveryPiece}; },
+                          [](const CombineFeature&) -> KindFacts { return {"combine", Take::One}; },
                       },
                       data);
 }
@@ -342,6 +343,7 @@ FeatureId profileSketchOf(const FeatureData& data)
                           [](const AxisFeature&) -> FeatureId { return 0; },
                           [](const PointFeature&) -> FeatureId { return 0; },
                           [](const AppearanceFeature&) -> FeatureId { return 0; },
+                          [](const CombineFeature&) -> FeatureId { return 0; },
                       },
                       data);
 }

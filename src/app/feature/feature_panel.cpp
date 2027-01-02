@@ -35,6 +35,7 @@
 
 namespace kalve137::app {
 
+using feature_panel_detail::combinedBodies;
 using feature_panel_detail::kMaxLength;
 using feature_panel_detail::kMinLength;
 
@@ -207,6 +208,7 @@ void FeaturePanel::onHandleValue(double value)
                    [](core::AxisFeature&) {},
                    [](core::PointFeature&) {},
                    [](core::AppearanceFeature&) {},
+                   [](core::CombineFeature&) {},
                },
                *m_data);
 }
@@ -395,6 +397,7 @@ void FeaturePanel::updateHandles(const Resolved& resolved)
             [](const core::AxisFeature&) {},
             [](const core::PointFeature&) {},
             [](const core::AppearanceFeature&) {},
+            [](const core::CombineFeature&) {},
         },
         *m_data);
     if (!shown) {
@@ -468,6 +471,11 @@ void FeaturePanel::startHole()
 void FeaturePanel::startMove()
 {
     startFresh(core::MoveFeature{});
+}
+
+void FeaturePanel::startCombine()
+{
+    startFresh(core::CombineFeature{});
 }
 
 void FeaturePanel::startAppearance()
@@ -626,6 +634,7 @@ void FeaturePanel::accept()
                        [](core::AxisFeature&) {},
                        [](core::PointFeature&) {},
                        [](core::AppearanceFeature&) {},
+                       [](core::CombineFeature&) {},
                    },
                    d);
     };
@@ -891,6 +900,12 @@ std::vector<const core::Body*> FeaturePanel::highlightedBodies(const core::Model
                 if (const core::Body* body = model.body(moved.key)) {
                     bodies.push_back(body);
                 }
+            }
+        }
+    } else if (const auto* combine = std::get_if<core::CombineFeature>(&*m_data)) {
+        for (const core::BodyKey& key : combinedBodies(*combine)) {
+            if (const core::Body* body = model.body(key)) {
+                bodies.push_back(body);
             }
         }
     }

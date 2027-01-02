@@ -28,10 +28,11 @@ Notable changes per release. The format follows [Keep a Changelog](https://keepa
 - Designs save element visibility state
 - New view draws in software when no graphics card can start, with notice in status bar
 - Beta: AI agents and other local programs can read open design through local socket. Off until switched on under Preferences, Agents. Status bar says when one is reading
+- Combine joins body with others, cuts them out of it or keeps what they have in common
 
 ### Changed
 
-- Fillet, Chamfer, Shell, Press Pull, Move and Appearance have their own Modify menu and stand together in toolbar
+- Fillet, Chamfer, Shell, Press Pull, Move, Combine and Appearance have their own Modify menu and stand together in toolbar
 - Typed value in panel or at arrow previews after short pause instead of at every key
 - Create Sketch shows plane under cursor in gold and status bar names plane or face click would take
 - Open Design takes STEP files too and starts new design from them

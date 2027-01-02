@@ -100,6 +100,12 @@ FeatureFacts factsOf(const core::FeatureData& data)
                 return {
                     .title = FeaturePanel::tr("Appearance"), .pickMode = PickMode::Faces, .takesPreselection = true};
             },
+            [](const core::CombineFeature&) -> FeatureFacts {
+                return {.title = FeaturePanel::tr("Combine"),
+                        .pickMode = PickMode::Faces,
+                        .takesPreselection = true,
+                        .changesSolids = true};
+            },
         },
         data);
 }

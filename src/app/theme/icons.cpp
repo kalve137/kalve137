@@ -169,6 +169,7 @@ QString featureIconName(const core::FeatureData& data)
                           [](const core::AppearanceFeature&) { return QStringLiteral("appearance"); },
                           [](const core::AxisFeature&) { return QStringLiteral("axis"); },
                           [](const core::PointFeature&) { return QStringLiteral("construct_point"); },
+                          [](const core::CombineFeature&) { return QStringLiteral("combine"); },
                       },
                       data);
 }

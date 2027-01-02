@@ -415,6 +415,7 @@ void FeaturePanel::buildForm()
                    [](core::AxisFeature&) {},
                    [](core::PointFeature&) {},
                    [&](core::AppearanceFeature& f) { buildAppearanceForm(f, fields); },
+                   [&](core::CombineFeature& f) { buildCombineForm(f, fields); },
                },
                *m_data);
 

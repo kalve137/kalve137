@@ -64,6 +64,16 @@ std::string notClosedMessage(const std::vector<std::string>& open)
                                   " more are not closed solids, so this feature leaves them as they are";
 }
 
+std::string idleMessage(const std::vector<std::string>& idle, const std::string& target, Operation operation)
+{
+    const bool one = idle.size() == 1;
+    const std::string which = one ? idle.front() : idle.front() + " and " + std::to_string(idle.size() - 1) + " more";
+    return operation == Operation::Cut
+               ? which + (one ? " does" : " do") + " not intersect " + target + ", so " +
+                     (one ? "it cuts" : "they cut") + " nothing"
+               : which + (one ? " does" : " do") + " not touch " + target + ", so the result has separate pieces";
+}
+
 std::string sentences(const std::vector<std::string>& parts)
 {
     std::string text;
@@ -536,6 +546,67 @@ private:
         warnAboutPicks(feature.id, lost, "selected bodies and faces");
     }
 
+    void buildFeature(const Feature& feature, const CombineFeature& data)
+    {
+        if (data.target.feature == 0 || data.tools.empty() ||
+            std::ranges::find(data.tools, data.target) != data.tools.end()) {
+            throw FeatureError("Pick at least two bodies");
+        }
+        const Body* target = m_model.body(data.target);
+        if (target == nullptr) {
+            throw FeatureError("The body this combine keeps no longer exists");
+        }
+        requireClosed(*target);
+        Body combined = *target;
+        std::vector<BodyKey> used;
+        std::vector<std::string> idle;
+        std::vector<TopoDS_Shape> cutters;
+        for (std::size_t i = 0; i < data.tools.size(); ++i) {
+            const auto tool = std::ranges::find(m_model.bodies, data.tools.items()[i], &Body::key);
+            if (tool == m_model.bodies.end()) {
+                continue;
+            }
+            requireClosed(*tool);
+            const BodyKey copyKey{feature.id, data.tools.numbers()[i]};
+            const bool joins = data.operation == Operation::Join;
+            Body copy = joins && !data.keepTools ? *tool : copyOf(*tool, copyKey);
+            giveOwnFaces(copy);
+            if (joins && data.keepTools) {
+                markNames(*tool, copyMark(copyKey) + copyMark(copyKey));
+            }
+            if (!combineWith(combined, copy, data.operation, feature.id)) {
+                idle.push_back(tool->name);
+            }
+            if (!geometry::holdsSolid(combined.shape)) {
+                throw FeatureError((data.operation == Operation::Cut ? "The cut" : "The intersection") +
+                                   (" leaves nothing of " + target->name));
+            }
+            used.push_back(tool->key());
+            cutters.push_back(copy.shape);
+        }
+        if (used.empty()) {
+            throw FeatureError("The bodies this combine uses no longer exist");
+        }
+        if (data.operation == Operation::Cut && idle.size() == used.size()) {
+            throw FeatureError("The cut does not intersect " + target->name);
+        }
+        if (const std::size_t lost = data.tools.size() - used.size(); lost > 0) {
+            warn(feature.id, std::to_string(lost) + " of the selected bodies no longer exist");
+        }
+        const bool apart = geometry::solidCount(combined.shape) > geometry::solidCount(target->shape);
+        if (!idle.empty() && (data.operation == Operation::Cut || apart)) {
+            warn(feature.id, idleMessage(idle, target->name, data.operation));
+        }
+        *std::ranges::find(m_model.bodies, data.target, &Body::key) = std::move(combined);
+        if (!data.keepTools) {
+            std::erase_if(m_model.bodies,
+                          [&used](const Body& body) { return std::ranges::find(used, body.key()) != used.end(); });
+        }
+        if (data.operation == Operation::Cut && !data.keepTools) {
+            m_model.tool = {.feature = feature.id, .shape = geometry::compound(cutters), .caps = {}};
+        }
+    }
+
     void buildFeature(const Feature& feature, const PatternFeature& data)
     {
         if (data.count < kMinPatternCount) {
@@ -784,6 +855,14 @@ private:
     {
         if (!geometry::holdsSolid(body.shape)) {
             throw FeatureError("This feature uses a body made of surfaces, which it can't change");
+        }
+    }
+
+    static void requireClosed(const Body& body)
+    {
+        requireSolid(body);
+        if (!geometry::everySolidIsClosed(body.shape)) {
+            throw FeatureError(notClosedMessage({body.name}));
         }
     }
 

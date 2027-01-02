@@ -24,6 +24,8 @@ inline constexpr double kMaxLength = 100000.0;
 ValueEdit* makeLengthBox(double value, double minimum, QWidget* parent);
 ValueEdit* makeAngleBox(double value, double minimum, double maximum, QWidget* parent);
 
+std::vector<core::BodyKey> combinedBodies(const core::CombineFeature& combine);
+
 inline QString counted(std::size_t count, const QString& one, const QString& many)
 {
     return count == 1 ? one : many.arg(count);

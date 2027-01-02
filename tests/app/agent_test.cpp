@@ -5,6 +5,7 @@
 #include "app/agent/refs.h"
 #include "app/agent/talk.h"
 #include "app/session/design_session.h"
+#include "core/feature.h"
 #include "core/parameter_table.h"
 #include "core/serialization.h"
 #include "core/shape_store.h"
@@ -755,6 +756,14 @@ TEST_F(AgentTest, ContractNamesEveryRowOfMeasure)
     for (int row = 0; row <= static_cast<int>(geometry::MeasuredRow::Z); ++row) {
         const std::string name(toString(static_cast<geometry::MeasuredRow>(row)));
         EXPECT_NE(contract.find("`" + name + "`"), std::string::npos) << name;
+    }
+}
+
+TEST_F(AgentTest, ContractNamesEveryKindOfFeature)
+{
+    const std::string contract = contractText();
+    for (const std::string_view name : core::typeNames()) {
+        EXPECT_NE(contract.find("`" + std::string(name) + "`"), std::string::npos) << name;
     }
 }
 

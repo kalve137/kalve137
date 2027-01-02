@@ -5,6 +5,7 @@
 
 #include "core/naming.h"
 #include "geometry/modeling.h"
+#include "geometry/shapes.h"
 
 #include <TopLoc_Location.hxx>
 #include <gp_Quaternion.hxx>
@@ -12,10 +13,13 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace kalve137::core {
 
 namespace {
+
+constexpr double kSmallestCut = 1e-9;
 
 geometry::FaceNames namesOn(const TopoDS_Shape& shape, const std::vector<geometry::NamedShape>& inputs,
                             const BRepTools_History& history, FeatureId id)
@@ -99,6 +103,23 @@ void absorb(Body& body, Body& other, FeatureId id)
     body.joinedBeforeCut.merge(other.joinedBeforeCut);
 }
 
+bool combineWith(Body& body, Body& tool, Operation operation, FeatureId id)
+{
+    if (operation == Operation::Join) {
+        const std::size_t apart = geometry::solidCount(body.shape) + geometry::solidCount(tool.shape);
+        absorb(body, tool, id);
+        return geometry::solidCount(body.shape) < apart;
+    }
+    const double before = geometry::volume(body.shape);
+    BRepTools_History history;
+    const TopoDS_Shape result = onBody(body, [&] {
+        return operation == Operation::Cut ? geometry::cut(body.shape, tool.shape, &history)
+                                           : geometry::common(body.shape, tool.shape, &history);
+    });
+    reshape(body, result, history, id, tool.shape, tool.faceNames);
+    return operation == Operation::Intersect || before - geometry::volume(result) > before * kSmallestCut;
+}
+
 void turnBody(Body& body, const gp_Trsf& placement)
 {
     body.shape = body.shape.Moved(TopLoc_Location(placement));
@@ -106,17 +127,20 @@ void turnBody(Body& body, const gp_Trsf& placement)
     ++body.turns;
 }
 
+void markNames(Body& body, const std::string& mark)
+{
+    body.faceNames = body.faceNames.marked(mark);
+    for (const auto& [name, turns] : std::exchange(body.nameTurns, {})) {
+        body.nameTurns.emplace(name + mark, turns);
+    }
+}
+
 Body copyOf(const Body& body, BodyKey key)
 {
     Body copy = body;
-    const std::string mark = copyMark(key);
     copy.id = key.feature;
     copy.part = key.part;
-    copy.faceNames = body.faceNames.marked(mark);
-    copy.nameTurns.clear();
-    for (const auto& [name, turns] : body.nameTurns) {
-        copy.nameTurns.emplace(name + mark, turns);
-    }
+    markNames(copy, copyMark(key));
     copy.joined.clear();
     return copy;
 }

@@ -395,6 +395,29 @@ AppearanceFeature appearanceFrom(const json& j)
     return f;
 }
 
+json combineToJson(const CombineFeature& f)
+{
+    json result = {{"target", bodyToJson(f.target)},
+                   {"tools", bodiesToJson(f.tools.items())},
+                   {"operation", toString(f.operation)},
+                   {"keep_tools", f.keepTools}};
+    putNumbers(result, "tools", f.tools);
+    return result;
+}
+
+CombineFeature combineFrom(const json& j)
+{
+    CombineFeature f;
+    f.target = bodyFrom(j.at("target"));
+    f.tools = pickListFrom(j, "tools", bodiesFrom(j.at("tools")));
+    f.operation = operationFrom(j.at("operation"));
+    if (f.operation == Operation::NewBody) {
+        throw std::runtime_error("The design file is damaged: a combine can't make a new body");
+    }
+    f.keepTools = j.at("keep_tools").get<bool>();
+    return f;
+}
+
 json dataToJson(const FeatureData& data, ShapeStore& shapes)
 {
     return std::visit(
@@ -424,6 +447,7 @@ json dataToJson(const FeatureData& data, ShapeStore& shapes)
             },
             [](const PointFeature& f) -> json { return {{"point", toJson(f.point)}, {"base_name", f.baseName}}; },
             [](const AppearanceFeature& f) -> json { return appearanceToJson(f); },
+            [](const CombineFeature& f) -> json { return combineToJson(f); },
             [](const ExtrudeFeature& f) -> json {
                 json result = {{"profiles", profilesToJson(f.profiles)}, {"distance", f.distance},
                                {"extent", toString(f.extent)},           {"second_distance", f.secondDistance},
@@ -539,6 +563,9 @@ FeatureData dataFrom(const std::string& type, const json& j, const ShapeSource& 
     }
     if (type == "appearance") {
         return appearanceFrom(j);
+    }
+    if (type == "combine") {
+        return combineFrom(j);
     }
     if (type == "extrude") {
         ExtrudeFeature f;

@@ -77,17 +77,6 @@ namespace {
 constexpr double kStlDeflection = 0.01;
 constexpr double kStlAngle = 0.2;
 
-TopoDS_Compound compound(const std::vector<TopoDS_Shape>& shapes)
-{
-    BRep_Builder builder;
-    TopoDS_Compound result;
-    builder.MakeCompound(result);
-    for (const TopoDS_Shape& shape : shapes) {
-        builder.Add(result, shape);
-    }
-    return result;
-}
-
 std::string utf8(const std::filesystem::path& path)
 {
     const std::u8string text = path.u8string();

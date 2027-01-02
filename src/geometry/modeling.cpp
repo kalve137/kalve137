@@ -553,9 +553,29 @@ std::size_t touchSearches()
     return g_touchSearches;
 }
 
+TopoDS_Compound compound(const std::vector<TopoDS_Shape>& shapes)
+{
+    BRep_Builder builder;
+    TopoDS_Compound result;
+    builder.MakeCompound(result);
+    for (const TopoDS_Shape& shape : shapes) {
+        builder.Add(result, shape);
+    }
+    return result;
+}
+
 bool holdsSolid(const TopoDS_Shape& shape)
 {
     return !shape.IsNull() && TopExp_Explorer(shape, TopAbs_SOLID).More();
+}
+
+std::size_t solidCount(const TopoDS_Shape& shape)
+{
+    std::size_t solids = 0;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        ++solids;
+    }
+    return solids;
 }
 
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Edge>& edges, double radius,

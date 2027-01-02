@@ -33,6 +33,7 @@ bool usesSketch(const FeatureData& data, FeatureId sketch)
                           [](const AxisFeature&) { return false; },
                           [](const PointFeature&) { return false; },
                           [](const AppearanceFeature&) { return false; },
+                          [](const CombineFeature&) { return false; },
                       },
                       data);
 }

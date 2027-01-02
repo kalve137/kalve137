@@ -144,8 +144,12 @@ void FeaturePanel::showPreview(const core::Document& document, const core::Model
             }
         }
     }
-    const bool tooled = extrude != nullptr && model.tool.feature != 0 && !model.tool.shape.IsNull();
-    if (tooled && extrude->operation == core::Operation::Cut) {
+    const auto* combine = std::get_if<core::CombineFeature>(&*m_data);
+    const bool tooled =
+        (extrude != nullptr || combine != nullptr) && model.tool.feature != 0 && !model.tool.shape.IsNull();
+    const bool cuts = (extrude != nullptr && extrude->operation == core::Operation::Cut) ||
+                      (combine != nullptr && combine->operation == core::Operation::Cut);
+    if (tooled && cuts) {
         scene.bodies.push_back(toolGhost(model.tool));
     }
     picker->showModel(m_baseModel);

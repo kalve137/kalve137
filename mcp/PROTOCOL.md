@@ -191,7 +191,21 @@ The values of one feature that count now, each with the `key` that `edit_feature
 }}
 ```
 
-`bodies` lists the bodies that hold a face the feature made, copies of a pattern included.
+| `type` | `options` |
+|---|---|
+| `extrude` | `operation`, `extent`, `end` |
+| `revolve` | `operation`, `axis` |
+| `hole` | `kind`, `through`, `flip` |
+| `shell` | `inside` |
+| `pattern` | `kind`, `axis`, `body` |
+| `move` | `copy`, `translation`, `axis`, `angle`, `pivot` |
+| `combine` | `operation` is `join`, `cut` or `intersect`. `target` is the body that stays and `tools` lists the bodies it is combined with. `keep_tools` says whether they stay too |
+| `import` | `file` |
+| `plane`, `axis` | `kind` |
+| `point` | `at` |
+| `sketch`, `fillet`, `chamfer`, `offset_face`, `appearance` | none |
+
+`bodies` lists the bodies that hold a face the feature made, copies of a pattern included. For a combine it is the target.
 
 A sketch also answers with `plane`, `origin`, `x_axis`, `y_axis`, `normal`, `solve` and `profiles` in the form `add_sketch` uses. `plane` is null for a sketch on a face, the axes say where it lies. `solve` can also be `failed`. A sketch that wasn't built has no `solve` and no `profiles`. Its `entities`, `constraints`, the `outline` of its profiles and its dimensions in `values`, with keys such as `d1`, come with the version that has `add_sketch`.
 

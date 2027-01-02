@@ -186,6 +186,8 @@ std::vector<BodyKey> bodiesOf(const Model& model, const Feature& feature)
         std::ranges::transform(move->bodies, std::back_inserter(listed), &MovedBody::key);
     } else if (const auto* appearance = std::get_if<AppearanceFeature>(&feature.data)) {
         listed = appearance->bodies;
+    } else if (const auto* combine = std::get_if<CombineFeature>(&feature.data)) {
+        listed = {combine->target};
     }
     std::vector<BodyKey> keys;
     for (const Body& body : model.bodies) {
