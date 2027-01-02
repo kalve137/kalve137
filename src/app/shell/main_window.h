@@ -45,6 +45,10 @@ namespace kalve137::render {
 class Viewport;
 }
 
+namespace kalve137::app::agent {
+class Server;
+}
+
 namespace kalve137::app {
 
 class Autosave;
@@ -82,6 +86,7 @@ public:
     void openDesignAt(const std::filesystem::path& path);
     void openDesignWhenShown(const std::filesystem::path& path);
     bool isOpening() const { return m_opening.has_value(); }
+    QString busyReason() const;
     bool waitUntilOpened();
     void addImport(const std::filesystem::path& path, ImportedStep imported);
     viewer::OcctViewWidget* oldView() const { return m_view; }
@@ -218,6 +223,7 @@ private:
     Preferences m_savedPreferences;
     DesignSession* m_session = nullptr;
     Autosave* m_autosave = nullptr;
+    agent::Server* m_agents = nullptr;
     viewer::OcctViewWidget* m_view = nullptr;
     render::Viewport* m_viewport = nullptr;
     std::unique_ptr<render::Viewport> m_unshownViewport;

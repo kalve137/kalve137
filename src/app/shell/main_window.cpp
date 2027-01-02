@@ -3,6 +3,7 @@
 
 #include "app/shell/main_window.h"
 
+#include "app/agent/server.h"
 #include "app/diagnostics/diagnostics.h"
 #include "app/feature/feature_panel.h"
 #include "app/feature/measure_panel.h"
@@ -121,6 +122,10 @@ MainWindow::MainWindow(const StartupOptions& options, QWidget* parent) : QMainWi
         });
         connect(m_scene.get(), &Scene::pickModeChanged, this, &MainWindow::showPickModeOpacity);
     }
+    m_agents =
+        new agent::Server(*m_session, [this] { return busyReason(); }, [this] { return m_picks->selected(); }, this);
+    connect(m_agents, &agent::Server::failed, this,
+            [this] { statusBar()->showMessage(tr("AI agents can't connect, see log for reason"), kMessageTimeoutMs); });
     m_viewProjection = new ViewProjection(m_view, m_viewport, this);
     m_sketchEditor = new SketchEditor(*m_session, *m_scene, *m_viewProjection, this);
     m_cameraCommands = new CameraCommands(m_view, m_viewport, [this] { return sceneIsEmpty(); }, this);

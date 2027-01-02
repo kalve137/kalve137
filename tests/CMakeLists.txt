@@ -8,6 +8,7 @@ include(GoogleTest)
 set(font_dir "${PROJECT_SOURCE_DIR}/third_party/roboto")
 
 add_executable(kalve137_tests
+    app/agent_test.cpp
     app/badge_placement_test.cpp
     app/batch_import_test.cpp
     app/body_opacity_test.cpp
@@ -121,6 +122,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 add_executable(kalve137_uitests
     app/design_loader_test.cpp
     app/view_projection_test.cpp
+    ui/agent_ui_test.cpp
     ui/badge_pair_ui_test.cpp
     ui/box_compare_ui_test.cpp
     ui/camera_ui_test.cpp
@@ -247,6 +249,7 @@ set(ui_old_only
     SketchInputTest.HitsThroughTheCameraMatchTheView
 )
 set(ui_neutral
+    AgentSocketTest.*
     BoxCompareTest.*
     CameraTest.*TheOldView*
     DesignLoad.*

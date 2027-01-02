@@ -105,6 +105,12 @@ for file in bin/THIRD-PARTY-NOTICES.md bin/samples/dodecahedron.k137 "${desktop_
         missing=1
     fi
 done
+for unwanted in tls networkinformation; do
+    if [[ -e "$plugins/$unwanted" ]]; then
+        echo "Package carries $plugins/$unwanted" >&2
+        missing=1
+    fi
+done
 if command -v desktop-file-validate > /dev/null; then
     desktop-file-validate "$top/share/applications/kalve137.desktop" || missing=1
 fi

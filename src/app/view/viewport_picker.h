@@ -64,6 +64,7 @@ public:
     std::optional<std::vector<render::PickedItem>> boxIdItems(QPointF from, QPointF to) const;
     void boxSelect(QPointF from, QPointF to, Qt::KeyboardModifiers modifiers);
     bool canBox() const;
+    bool isBoxing() const { return m_boxing; }
 
 private:
     struct Found {

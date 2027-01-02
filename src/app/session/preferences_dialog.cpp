@@ -110,6 +110,15 @@ PreferencesDialog::PreferencesDialog(const Preferences& preferences, QWidget* pa
     grid->addRow(m_grid);
     addRow(grid, tr("Grid spacing adaptive fixed incremental move step angle snap"));
 
+    QFormLayout* agents = addPage(tr("Agents"));
+    m_agentsConnect = addCheck(agents, tr("Let AI agents connect (beta)"), tr("mcp assistant program socket local"));
+    auto* agentsHint = new QLabel(
+        tr("Programs you run can read and change the open design. Kalve itself sends nothing to the network."), this);
+    agentsHint->setObjectName("panelHint");
+    agentsHint->setWordWrap(true);
+    agents->addRow(agentsHint);
+    addRow(agents, tr("Let AI agents connect mcp assistant program socket local"));
+
     QFormLayout* diagnostics = addPage(tr("Diagnostics"));
     m_logLevels = new QLineEdit(this);
     m_logLevels->setPlaceholderText(QStringLiteral("info,viewer=debug"));
@@ -175,6 +184,7 @@ Preferences PreferencesDialog::preferences() const
     p.sketchGridLabels = m_sketchGridLabels->isChecked();
     p.sketchGridSnap = m_sketchGridSnap->isChecked();
     m_grid->apply(p);
+    p.agentsConnect = m_agentsConnect->isChecked();
     p.logLevels = m_logLevels->text().trimmed();
     return p;
 }
@@ -202,6 +212,7 @@ void PreferencesDialog::load(const Preferences& p)
     m_sketchGridLabels->setChecked(p.sketchGridLabels);
     m_sketchGridSnap->setChecked(p.sketchGridSnap);
     m_grid->load(p);
+    m_agentsConnect->setChecked(p.agentsConnect);
     m_logLevels->setText(p.logLevels);
     updatePresetHint();
 }

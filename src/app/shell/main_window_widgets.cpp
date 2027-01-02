@@ -3,6 +3,7 @@
 
 #include "app/shell/main_window.h"
 
+#include "app/agent/server.h"
 #include "app/diagnostics/diagnostics.h"
 #include "app/feature/feature_panel.h"
 #include "app/feature/measure_panel.h"
@@ -961,6 +962,7 @@ void MainWindow::applyPreferences()
 {
     theme::setScheme(m_preferences.colorScheme);
     diagnostics::applyLevels(m_preferences.logLevels);
+    m_agents->setListening(m_preferences.agentsConnect);
     m_cameraCommands->setNavigation(m_preferences.navigation);
     m_cameraCommands->setPerspective(m_preferences.perspective);
     render::GridSettings grid = m_grid;

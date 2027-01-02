@@ -69,6 +69,7 @@ ExpressionResult evaluateField(std::string_view text, Quantity quantity, const E
 std::string renameInExpression(std::string_view canonical, std::string_view from, std::string_view to);
 std::string formatNumber(double value);
 std::string formatParameterValue(const ParameterValue& value);
+std::string unitFor(Dim dim);
 std::string describeDim(Dim dim);
 
 } // namespace kalve137::core

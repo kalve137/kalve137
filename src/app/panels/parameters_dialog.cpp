@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -109,6 +110,11 @@ ParametersDialog::ParametersDialog(DesignSession& session, QWidget* parent) : QD
 QString ParametersDialog::errorText() const
 {
     return m_error->isHidden() ? QString() : m_error->text();
+}
+
+bool ParametersDialog::isTyping() const
+{
+    return std::ranges::any_of(m_table->viewport()->findChildren<QLineEdit*>(), &QWidget::isVisible);
 }
 
 void ParametersDialog::refresh()

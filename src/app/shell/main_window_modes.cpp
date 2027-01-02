@@ -5,6 +5,8 @@
 
 #include "app/feature/feature_panel.h"
 #include "app/feature/measure_panel.h"
+#include "app/panels/parameters_dialog.h"
+#include "app/panels/timeline_widget.h"
 #include "app/session/design_session.h"
 #include "app/view/camera_commands.h"
 #include "app/view/scene.h"
@@ -19,6 +21,7 @@
 #include <Bnd_Box.hxx>
 #include <TopoDS.hxx>
 
+#include <QApplication>
 #include <QStatusBar>
 #include <QStringList>
 
@@ -50,6 +53,44 @@ render::GridExtent previewGridExtent(const core::Model& model)
 }
 
 } // namespace
+
+QString MainWindow::busyReason() const
+{
+    if (QApplication::activePopupWidget() != nullptr) {
+        return tr("The user has a menu open");
+    }
+    if (QApplication::activeModalWidget() != nullptr) {
+        return tr("The user has a dialog open");
+    }
+    if (isOpening() || m_requestedDesign || m_opensWhenShown) {
+        return tr("A design is opening");
+    }
+    if (m_offeringRecoveries) {
+        return tr("Kalve is still starting");
+    }
+    if (m_readingStep) {
+        return tr("A STEP file is being imported");
+    }
+    if (m_featurePanel->isActive()) {
+        return tr("The user is in a tool");
+    }
+    if (m_sketchEditor->isActive()) {
+        return tr("The user is in a sketch");
+    }
+    if (m_pickingPlane) {
+        return tr("The user is picking a plane for a new sketch");
+    }
+    if (m_timeline->isDraggingMarker()) {
+        return tr("The user is moving the timeline marker");
+    }
+    if (m_viewportPicker != nullptr && m_viewportPicker->isBoxing()) {
+        return tr("The user is selecting with a box");
+    }
+    if (m_parameters != nullptr && m_parameters->isTyping()) {
+        return tr("The user is typing in Parameters");
+    }
+    return {};
+}
 
 QString MainWindow::idleSelectionSummary() const
 {

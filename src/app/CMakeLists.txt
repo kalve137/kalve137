@@ -1,7 +1,31 @@
 # SPDX-FileCopyrightText: 2026 Danius Kalvaitis
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+find_package(nlohmann_json CONFIG REQUIRED)
+
 add_library(kalve137_app STATIC
+    agent/connection.cpp
+    agent/connection.h
+    agent/hints.cpp
+    agent/hints.h
+    agent/lines.cpp
+    agent/lines.h
+    agent/memo.cpp
+    agent/memo.h
+    agent/methods.cpp
+    agent/methods.h
+    agent/read_body.cpp
+    agent/read_check.cpp
+    agent/read_design.cpp
+    agent/read_feature.cpp
+    agent/read_measure.cpp
+    agent/read_selection.cpp
+    agent/refs.cpp
+    agent/refs.h
+    agent/server.cpp
+    agent/server.h
+    agent/talk.cpp
+    agent/talk.h
     diagnostics/diagnostics.cpp
     diagnostics/diagnostics.h
     diagnostics/finding.cpp
@@ -198,7 +222,9 @@ target_link_libraries(kalve137_app PUBLIC
     kalve137_pick
     kalve137_render_rhi
     kalve137_viewer
+    nlohmann_json::nlohmann_json
     occt_qt
+    Qt6::Network
     Qt6::Svg
     Qt6::Widgets
     TKBRep

@@ -24,6 +24,7 @@
 #include <ElSLib.hxx>
 #include <Geom2d_Curve.hxx>
 #include <NCollection_Map.hxx>
+#include <OSD_Parallel.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
@@ -45,6 +46,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -120,19 +122,6 @@ void countAsRound(Item& item)
     } else {
         item.thing = item.hollow.value_or(false) ? MeasuredThing::Hole : MeasuredThing::Cylinder;
     }
-}
-
-bool facesAxis(const TopoDS_Face& face, const BRepAdaptor_Surface& surface, const gp_Ax1& axis)
-{
-    gp_Pnt point;
-    gp_Vec du;
-    gp_Vec dv;
-    surface.D1((surface.FirstUParameter() + surface.LastUParameter()) / 2.0,
-               (surface.FirstVParameter() + surface.LastVParameter()) / 2.0, point, du, dv);
-    const gp_Vec along(axis.Direction());
-    const gp_Vec offset(axis.Location(), point);
-    const double side = du.Crossed(dv).Dot(offset - along * offset.Dot(along));
-    return face.Orientation() == TopAbs_REVERSED ? side > 0.0 : side < 0.0;
 }
 
 Item edgeItem(const TopoDS_Edge& edge)
@@ -211,7 +200,7 @@ Item faceItem(const TopoDS_Face& face)
         item.along = extent.v;
         item.turn = extent.u;
         item.radius = cylinder.Radius();
-        item.hollow = facesAxis(face, surface, item.axis);
+        item.hollow = isHollow(face);
         countAsRound(item);
     }
     return item;
@@ -1159,6 +1148,32 @@ std::vector<MeasuredPick> ownCopies(std::vector<MeasuredPick> picks)
     return picks;
 }
 
+std::optional<Bnd_Box> tightBoxUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape)
+{
+    std::vector<TopoDS_Shape> faces;
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        faces.push_back(face.Current());
+    }
+    std::vector<Bnd_Box> boxes(faces.size());
+    std::atomic<bool> left = false;
+    OSD_Parallel::For(0, static_cast<int>(faces.size()), [&](int i) {
+        if (left || (stopped && stopped())) {
+            left = true;
+            return;
+        }
+        const auto index = static_cast<std::size_t>(i);
+        BRepBndLib::AddOptimal(faces[index], boxes[index], false, false);
+    });
+    if (left) {
+        return std::nullopt;
+    }
+    Bnd_Box whole;
+    for (const Bnd_Box& box : boxes) {
+        whole.Add(box);
+    }
+    return whole;
+}
+
 } // namespace
 
 const MeasuredValue* Measured::find(MeasuredRow row) const
@@ -1299,22 +1314,36 @@ OwnPicks::OwnPicks(const MeasuredPick& pick) : m_picks(ownCopies({pick})) {}
 
 OwnPicks::OwnPicks(const MeasuredPick& a, const MeasuredPick& b) : m_picks(ownCopies({a, b})) {}
 
-BodyProperties properties(const TopoDS_Shape& shape)
+std::optional<BodyProperties> propertiesUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape)
 {
     BodyProperties result;
     if (holdsSolid(shape)) {
-        const auto [amount, center] = volumeAndCenter(shape);
-        result.volume = amount;
-        result.centerOfMass = center;
+        const std::optional<Integrated> inside = volumeAndCenterUnless(stopped, shape);
+        if (!inside) {
+            return std::nullopt;
+        }
+        result.volume = inside->amount;
+        result.centerOfMass = inside->center;
     }
-    result.area = area(shape);
-    Bnd_Box box;
-    BRepBndLib::AddOptimal(shape, box, false, false);
-    if (!box.IsVoid()) {
-        result.boxMin = box.CornerMin();
-        result.boxMax = box.CornerMax();
+    const std::optional<Integrated> surface = areaAndCenterUnless(stopped, shape);
+    if (!surface) {
+        return std::nullopt;
+    }
+    result.area = surface->amount;
+    const std::optional<Bnd_Box> box = tightBoxUnless(stopped, shape);
+    if (!box) {
+        return std::nullopt;
+    }
+    if (!box->IsVoid()) {
+        result.boxMin = box->CornerMin();
+        result.boxMax = box->CornerMax();
     }
     return result;
+}
+
+BodyProperties properties(const TopoDS_Shape& shape)
+{
+    return *propertiesUnless({}, shape);
 }
 
 } // namespace kalve137::geometry

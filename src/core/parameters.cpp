@@ -158,23 +158,6 @@ std::optional<std::string> fixedText(double value)
     return std::nullopt;
 }
 
-std::string unitFor(Dim dim)
-{
-    if (dim == Dim{1, 0}) {
-        return "mm";
-    }
-    if (dim == Dim{2, 0}) {
-        return "mm2";
-    }
-    if (dim == Dim{3, 0}) {
-        return "mm3";
-    }
-    if (dim == Dim{0, 1}) {
-        return "deg";
-    }
-    return {};
-}
-
 } // namespace
 
 std::optional<ExpressionError> checkParameterName(std::string_view name)
@@ -257,6 +240,23 @@ std::string formatParameterValue(const ParameterValue& value)
     const std::string text = formatNumber(rounded == 0.0 ? 0.0 : rounded);
     const std::string unit = unitFor(value.dim);
     return unit.empty() ? text : text + " " + unit;
+}
+
+std::string unitFor(Dim dim)
+{
+    if (dim == Dim{1, 0}) {
+        return "mm";
+    }
+    if (dim == Dim{2, 0}) {
+        return "mm2";
+    }
+    if (dim == Dim{3, 0}) {
+        return "mm3";
+    }
+    if (dim == Dim{0, 1}) {
+        return "deg";
+    }
+    return {};
 }
 
 std::string describeDim(Dim dim)

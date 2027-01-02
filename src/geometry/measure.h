@@ -110,5 +110,6 @@ struct BodyProperties {
 };
 
 BodyProperties properties(const TopoDS_Shape& shape);
+std::optional<BodyProperties> propertiesUnless(const std::function<bool()>& stopped, const TopoDS_Shape& shape);
 
 } // namespace kalve137::geometry

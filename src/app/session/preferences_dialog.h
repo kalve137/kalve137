@@ -74,6 +74,7 @@ private:
     QCheckBox* m_sketchGridLabels = nullptr;
     QCheckBox* m_sketchGridSnap = nullptr;
     GridSettingsWidget* m_grid = nullptr;
+    QCheckBox* m_agentsConnect = nullptr;
     QLineEdit* m_logLevels = nullptr;
 };
 

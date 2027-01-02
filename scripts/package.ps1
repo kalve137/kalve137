@@ -58,6 +58,7 @@ try {
         'bin\vcruntime140.dll'
         'bin\msvcp140.dll'
         'bin\samples\dodecahedron.k137'
+        'bin\Qt6Network.dll'
         'plugins\platforms\qwindows.dll'
         'plugins\imageformats\qsvg.dll'
     )
@@ -122,7 +123,7 @@ try {
     }
     $unwanted = 'bin\kalve137.pdb', 'bin\vc_redist.x64.exe', 'bin\opengl32sw.dll', 'bin\opengl32.dll', 'translations'
     $unwanted += 'plugins\tls', 'plugins\networkinformation', 'plugins\generic\qtuiotouchplugin.dll'
-    $unwanted += Get-ChildItem -Path $top -Recurse -Include 'Qt6Network*', 'Qt6ShaderTools*', 'qsb*' |
+    $unwanted += Get-ChildItem -Path $top -Recurse -Include 'Qt6ShaderTools*', 'qsb*' |
         ForEach-Object { $_.FullName.Substring($top.Length + 1) }
     $present = $unwanted | Where-Object { Test-Path (Join-Path $top $_) }
     if ($present) {

@@ -78,6 +78,7 @@ function(kalve137_install_app target)
         NO_TRANSLATIONS
         NO_COMPILER_RUNTIME
         NO_UNSUPPORTED_PLATFORM_ERROR
+        EXCLUDE_PLUGIN_TYPES tls networkinformation
         DEPLOY_TOOL_OPTIONS ${kalve137_deploy_options}
     )
     install(SCRIPT ${deploy_script})

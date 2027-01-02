@@ -167,23 +167,6 @@ std::optional<std::string> fixedText(double value)
     return std::nullopt;
 }
 
-std::string unitFor(Dim dim)
-{
-    if (dim == Dim{1, 0}) {
-        return "mm";
-    }
-    if (dim == Dim{2, 0}) {
-        return "mm2";
-    }
-    if (dim == Dim{3, 0}) {
-        return "mm3";
-    }
-    if (dim == Dim{0, 1}) {
-        return "deg";
-    }
-    return {};
-}
-
 int editDistance(const std::string& a, const std::string& b)
 {
     std::vector<int> row(b.size() + 1);
