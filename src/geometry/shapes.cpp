@@ -21,11 +21,24 @@
 #include <BRepGProp_Vinert.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom2dAPI_InterCurveCurve.hxx>
 #include <Geom2d_Curve.hxx>
+#include <Geom2d_Line.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GeomAbs_Shape.hxx>
+#include <GeomAdaptor_Surface.hxx>
+#include <GeomConvert.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Geom_OffsetSurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_Surface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
+#include <Geom_SweptSurface.hxx>
+#include <NCollection_Array1.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <OSD_Parallel.hxx>
 #include <Precision.hxx>
@@ -51,8 +64,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numeric>
 #include <span>
+#include <utility>
 
 namespace kalve137::geometry {
 
@@ -74,38 +89,162 @@ double solidVolume(const TopoDS_Shape& shape)
     return total;
 }
 
-TopoDS_Face withLongSideAsV(const TopoDS_Face& face)
+struct Range {
+    double first = 0.0;
+    double last = 0.0;
+};
+
+struct Patch {
+    Range u;
+    Range v;
+};
+
+GeomAdaptor_Surface within(const Handle(Geom_Surface)& surface, const Patch& patch)
+{
+    return {surface, patch.u.first, patch.u.last, patch.v.first, patch.v.last};
+}
+
+Handle(Geom_Surface) withoutTrim(const Handle(Geom_Surface)& surface)
+{
+    const auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+    return trimmed.IsNull() ? surface : withoutTrim(trimmed->BasisSurface());
+}
+
+Handle(Geom_Surface) withKnotsShown(const Handle(Geom_Surface)& surface, const Patch& patch)
+{
+    if (const auto moved = Handle(Geom_OffsetSurface)::DownCast(surface); !moved.IsNull()) {
+        return new Geom_OffsetSurface(withKnotsShown(withoutTrim(moved->BasisSurface()), patch), moved->Offset(), true);
+    }
+    if (surface->IsKind(STANDARD_TYPE(Geom_SurfaceOfLinearExtrusion)) &&
+        within(surface, patch).NbUIntervals(GeomAbs_CN) > 1) {
+        return GeomConvert::SurfaceToBSplineSurface(
+            new Geom_RectangularTrimmedSurface(surface, patch.u.first, patch.u.last, patch.v.first, patch.v.last));
+    }
+    return surface;
+}
+
+Handle(Geom_Surface) withSidesSwapped(const Handle(Geom_Surface)& surface)
+{
+    if (const auto moved = Handle(Geom_OffsetSurface)::DownCast(surface); !moved.IsNull()) {
+        const Handle(Geom_Surface) basis = withSidesSwapped(moved->BasisSurface());
+        return basis.IsNull() ? basis : new Geom_OffsetSurface(basis, -moved->Offset(), true);
+    }
+    const auto swapped = Handle(Geom_BSplineSurface)::DownCast(surface->Copy());
+    if (!swapped.IsNull()) {
+        swapped->ExchangeUV();
+    }
+    return swapped;
+}
+
+std::vector<double> innerKnotsOfV(const Handle(Geom_Surface)& surface, const Patch& patch)
+{
+    const GeomAdaptor_Surface spans = within(surface, patch);
+    NCollection_Array1<double> bounds(1, spans.NbVIntervals(GeomAbs_CN) + 1);
+    spans.VIntervals(bounds, GeomAbs_CN);
+    return {std::next(bounds.begin()), std::prev(bounds.end())};
+}
+
+std::vector<Range> cutAtLevels(const Handle(Geom2d_Curve)& curve, const Range& range, const std::vector<double>& levels)
+{
+    std::vector<double> cuts{range.last};
+    const Handle(Geom2d_Curve) part = new Geom2d_TrimmedCurve(curve, range.first, range.last);
+    for (const double level : levels) {
+        const Geom2dAPI_InterCurveCurve meeting(part, new Geom2d_Line(gp_Pnt2d(0.0, level), gp_Dir2d(1.0, 0.0)),
+                                                Precision::PConfusion());
+        for (int i = 1; i <= meeting.NbPoints(); ++i) {
+            cuts.push_back(meeting.Intersector().Point(i).ParamOnFirst());
+        }
+    }
+    std::ranges::sort(cuts);
+    std::vector<Range> parts;
+    double from = range.first;
+    for (const double cut : cuts) {
+        if (cut - from > Precision::PConfusion() && (cut == range.last || range.last - cut > Precision::PConfusion())) {
+            parts.push_back({from, cut});
+            from = cut;
+        }
+    }
+    return parts;
+}
+
+struct Turned {
+    Handle(Geom_Surface) surface;
+    std::vector<double> hiddenKnots;
+    bool swaps = false;
+};
+
+std::optional<Turned> knotsAlongV(const TopoDS_Face& face, const Handle(Geom_Surface)& stored)
+{
+    if (const auto spline = Handle(Geom_BSplineSurface)::DownCast(stored); !spline.IsNull()) {
+        return spline->NbUKnots() > spline->NbVKnots() ? std::optional(Turned{withSidesSwapped(spline), {}, true})
+                                                       : std::nullopt;
+    }
+    const Handle(Geom_Surface) surface = withoutTrim(stored);
+    if (!surface->IsKind(STANDARD_TYPE(Geom_SweptSurface)) && !surface->IsKind(STANDARD_TYPE(Geom_OffsetSurface))) {
+        return std::nullopt;
+    }
+    Patch patch;
+    BRepTools::UVBounds(face, patch.u.first, patch.u.last, patch.v.first, patch.v.last);
+    const GeomAdaptor_Surface spans = within(surface, patch);
+    Turned turned;
+    turned.swaps = spans.NbUIntervals(GeomAbs_CN) > spans.NbVIntervals(GeomAbs_CN);
+    if (!turned.swaps && spans.NbVIntervals(GeomAbs_CN) == 1) {
+        return std::nullopt;
+    }
+    turned.surface = withKnotsShown(surface, patch);
+    if (turned.swaps) {
+        turned.surface = withSidesSwapped(turned.surface);
+        std::swap(patch.u, patch.v);
+    }
+    if (turned.surface.IsNull()) {
+        return std::nullopt;
+    }
+    if (!turned.surface->IsKind(STANDARD_TYPE(Geom_BSplineSurface))) {
+        turned.hiddenKnots = innerKnotsOfV(turned.surface, patch);
+    }
+    return turned;
+}
+
+TopoDS_Face withKnotsAlongV(const TopoDS_Face& face)
 {
     TopLoc_Location place;
-    const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face, place));
-    if (spline.IsNull() || spline->NbUKnots() <= spline->NbVKnots() || face.NbChildren() == 0) {
+    const std::optional<Turned> turned = knotsAlongV(face, BRep_Tool::Surface(face, place));
+    if (!turned || face.NbChildren() == 0) {
         return face;
     }
-    const Handle(Geom_BSplineSurface) turned = Handle(Geom_BSplineSurface)::DownCast(spline->Copy());
-    turned->ExchangeUV();
-    gp_Trsf2d swapUV;
-    swapUV.SetMirror(gp_Ax2d(gp_Pnt2d(0.0, 0.0), gp_Dir2d(1.0, 1.0)));
+    const Handle(Geom_Surface)& surface = turned->surface;
+    const bool swaps = turned->swaps;
+    gp_Trsf2d move;
+    if (swaps) {
+        move.SetMirror(gp_Ax2d(gp_Pnt2d(0.0, 0.0), gp_Dir2d(1.0, 1.0)));
+    }
+    const auto oriented = [swaps](const TopoDS_Shape& shape) {
+        return swaps ? TopAbs::Reverse(shape.Orientation()) : shape.Orientation();
+    };
     BRep_Builder builder;
     TopoDS_Face result;
-    builder.MakeFace(result, turned, place, Precision::Confusion());
+    builder.MakeFace(result, surface, place, Precision::Confusion());
     TopoDS_Wire border;
     builder.MakeWire(border);
-    for (TopExp_Explorer it(face.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
-        double first = 0.0;
-        double last = 0.0;
-        const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
-        if (curve.IsNull()) {
+    const TopoDS_Face forward = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+    for (TopExp_Explorer it(forward, TopAbs_EDGE); it.More(); it.Next()) {
+        Range range;
+        const Handle(Geom2d_Curve) side =
+            BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), forward, range.first, range.last);
+        if (side.IsNull()) {
             return face;
         }
-        TopoDS_Edge edge;
-        builder.MakeEdge(edge);
-        builder.UpdateEdge(edge, Handle(Geom2d_Curve)::DownCast(curve->Transformed(swapUV)), turned, place,
-                           Precision::Confusion());
-        builder.Range(edge, first, last);
-        builder.Add(border, edge.Oriented(TopAbs::Reverse(it.Current().Orientation())));
+        const Handle(Geom2d_Curve) curve = Handle(Geom2d_Curve)::DownCast(side->Transformed(move));
+        for (const Range& part : cutAtLevels(curve, range, turned->hiddenKnots)) {
+            TopoDS_Edge edge;
+            builder.MakeEdge(edge);
+            builder.UpdateEdge(edge, curve, surface, place, Precision::Confusion());
+            builder.Range(edge, part.first, part.last);
+            builder.Add(border, edge.Oriented(oriented(it.Current())));
+        }
     }
     builder.Add(result, border);
-    result.Orientation(TopAbs::Reverse(face.Orientation()));
+    result.Orientation(oriented(face));
     return result;
 }
 
@@ -132,7 +271,7 @@ std::vector<Border> borderPieces(const std::vector<TopoDS_Face>& faces)
 {
     std::vector<Border> pieces;
     for (const TopoDS_Face& original : faces) {
-        const TopoDS_Face face = withLongSideAsV(original);
+        const TopoDS_Face face = withKnotsAlongV(original);
         std::vector<TopoDS_Shape> edges;
         for (TopExp_Explorer it(face.Oriented(TopAbs_FORWARD), TopAbs_EDGE); it.More(); it.Next()) {
             edges.push_back(it.Current());
