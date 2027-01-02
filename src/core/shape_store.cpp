@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -200,6 +201,9 @@ const std::vector<ShapeBlock>& ShapeStore::pack(const std::vector<std::vector<st
     std::set<std::string> missing;
     for (const std::vector<std::string>& keys : imports) {
         missing.insert(keys.begin(), keys.end());
+    }
+    if (sizeOf({missing.begin(), missing.end()}, std::numeric_limits<std::uint64_t>::max()) > kMostUnpackedBytes) {
+        throw std::runtime_error("The design was not saved, its imported shapes take more than 4 GB");
     }
     const auto take = [&missing](const std::vector<std::string>& keys) {
         std::vector<std::string> taken;

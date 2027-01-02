@@ -863,7 +863,8 @@ std::optional<FileStamp> saveDesign(const Document& document, const std::filesys
     }
     const std::optional<FileStamp> written =
         writeFileAtomically(path, contents, [&](const std::filesystem::path& unfinished) {
-            if (textInFile(readFile(unfinished)) != text) {
+            const std::string onDisk = readFile(unfinished);
+            if (onDisk != contents || textInFile(onDisk) != text) {
                 throw std::runtime_error("Could not write " + log::utf8(path) + ", the disk gives back something else");
             }
             return !mayReplace || mayReplace();
